@@ -11,6 +11,16 @@ The `browser-use` skill bundles two things:
 
 There is no separate isolated browser profile and no other browser engine.
 
+`new_page` opens a separate, unfocused Chrome window by default, so it does not select a tab in the user's current window. It uses the same Chrome profile and signed-in state. Set `background: true` to open an inactive tab in the current window; set `phantom: false` to open an active tab there. Chrome still creates a normal window: `focused: false` does not guarantee it stays hidden or off-screen. Screenshots use CDP capture without activating Phantom tabs; screenshots of ordinary tabs retain the existing behavior and activate the target tab/window first. Background rendering can still be subject to Chrome's scheduling and rendering behavior.
+
+## Browser playbooks
+
+After a completed run, **Compile to Playbook** can save a supported workflow for deterministic replay. Browser steps currently support opening a Phantom page and semantic `click` or `fill` actions. A fresh page is opened on replay, then the recorded CSS locator and, when available, its accessibility role and name are tried on the same origin. If both fail before input, the model can propose a replacement which is validated before the action and saved only after success. A failed post-action assertion stops for review because the action may already have had an effect.
+
+Playbook replay uses the normal permissions and approvals. Unsupported actions, incomplete traces, sensitive inputs, and failures with an uncertain effect prevent compilation. A failed semantic lookup may be discarded when Monaw can prove no input was dispatched. Matching is by an exact or uniquely matching templated request, including scheduled requests. An unmatched request continues through the normal agent loop.
+
+Read-only tool results are not automatically substituted into later steps. For values that change between runs, such as dates or report names, inspect the compiled steps and use explicit playbook parameters; do not assume a previously observed value will be refreshed automatically.
+
 ## Setting Up the Extension
 
 Chrome 137 and later ignore the `--load-extension` flag, so the extension is loaded once by hand:
@@ -37,13 +47,13 @@ If the extension is not connected when a browser tool runs, Monaw opens Chrome n
 
 | Tool | Notes |
 | --- | --- |
-| `list_pages`, `select_page`, `new_page`, `navigate_page`, `close_page` | Pages have small numeric ids that stay stable while the tab is open. `navigate_page` takes `type` `url`, `back`, `forward`, or `reload`. The last open page cannot be closed. |
+| `list_pages`, `select_page`, `new_page`, `navigate_page`, `close_page` | Pages have small numeric ids that stay stable while the tab is open. `new_page` defaults to a separate unfocused window; `background: true` uses an inactive tab in the current window, and `phantom: false` uses an active tab there. `navigate_page` takes `type` `url`, `back`, `forward`, or `reload`. The last open page cannot be closed. |
 | `take_snapshot` | The main frame's accessibility tree as lines such as `uid=1_5 button "Submit"`. A node keeps its `uid` until the page navigates. Content inside iframes is not listed. |
 | `inspect_element` | Read one element's attributes, labels, visibility, validation errors and nearby elements by snapshot `uid` or a unique main-document CSS selector. Password and hidden-input values are redacted. |
 | `click`, `hover`, `drag` | Real mouse events at the element's centre. Click automatically waits for an enabled, unobstructed, stable target. Hidden checkboxes and radios can use a visible label; hidden controls without a usable label are not force-clicked. |
 | `fill`, `fill_form`, `type_text`, `press_key` | `fill` types into text fields, picks a `<select>` option by text or value, and takes `"true"` / `"false"` for checkboxes, radios, and switches. |
 | `handle_dialog` | Accepts or dismisses an open `alert` / `confirm` / `prompt`. While a dialog is open, other page tools report it instead of hanging. |
-| `take_screenshot` | Brings the tab to the front, then captures the viewport, the full page, or one element (`uid`). |
+| `take_screenshot` | Captures the viewport, the full page, or one element (`uid`). Activates ordinary tabs first; Phantom tabs use CDP capture without window activation. |
 | `wait_for` | Wait for text or an element condition: attached, detached, visible, hidden, enabled, disabled, editable or ready. CSS selectors are rechecked across DOM replacements; uids refer to the original node. |
 | `evaluate_script`, `upload_file` | Scripts are arbitrary code execution, never read-only DOM inspection, and require an explicit `pageId`. They may read authenticated data, issue requests or trigger actions. `upload_file` takes `filePaths`, a list of absolute local paths. |
 | `list_console_messages`, `get_console_message` | Console messages and uncaught errors, kept for the last three navigations. |

@@ -66,6 +66,7 @@ class FakeChrome:
         if method == "tabs.list":
             return list(self.tabs)
         if method == "tabs.create":
+            self.calls.append((method, params))
             tab = {"id": 8, "url": "about:blank", "title": "", "active": True, "focusedWindow": True}
             self.tabs.append(tab)
             return tab
@@ -284,8 +285,23 @@ def test_navigate_waits_for_load_and_lists_pages():
 def test_new_page_opens_a_tab_and_selects_it():
     tools, chrome = _tools()
     output = _run(tools, "new_page", url="https://example.org/")
+    assert output.structured_content["page_id"] == 2
+    assert "page_origin" in output.structured_content
+    assert ("tabs.create", {"active": True, "phantom": True}) in chrome.calls
     assert any("2: about:blank [selected]" in line for line in output.lines)
     assert output.lines[-1].startswith("## Latest page snapshot")
+
+
+def test_new_page_background_preserves_same_window_behavior():
+    tools, chrome = _tools()
+    _run(tools, "new_page", url="https://example.org/", background=True)
+    assert ("tabs.create", {"active": False, "phantom": False}) in chrome.calls
+
+
+def test_new_page_can_opt_out_of_phantom_window():
+    tools, chrome = _tools()
+    _run(tools, "new_page", url="https://example.org/", phantom=False)
+    assert ("tabs.create", {"active": True, "phantom": False}) in chrome.calls
 
 
 def test_close_page_refuses_the_last_page():
@@ -303,6 +319,15 @@ def test_screenshot_returns_an_image_block():
     output = _run(tools, "take_screenshot", fullPage=True)
     assert output.images == [{"data": "aGVsbG8=", "mimeType": "image/png"}]
     assert ("tabs.activate", {"tabId": 7}) in chrome.calls
+
+
+def test_phantom_screenshot_does_not_activate_its_window():
+    tools, chrome = _tools()
+    chrome.tabs[0]["phantom"] = True
+    output = _run(tools, "take_screenshot", pageId=1, fullPage=True)
+    assert output.images == [{"data": "aGVsbG8=", "mimeType": "image/png"}]
+    assert not any(method == "tabs.activate" for method, _ in chrome.calls)
+    assert any(method == "Page.captureScreenshot" for method, _ in chrome.calls)
 
 
 def test_wait_for_and_evaluate_script():

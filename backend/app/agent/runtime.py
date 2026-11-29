@@ -182,6 +182,8 @@ class AgentRuntime:
         steering: SteeringInbox | None = None,
         durable_run=None,
         durable_run_factory=None,
+        playbook_id: str | None = None,
+        playbook_parameters: dict | None = None,
     ) -> AsyncIterator[dict]:
         global _active_run_count
         conversation = get_db().get_conversation(conversation_id) or {}
@@ -279,6 +281,8 @@ class AgentRuntime:
                 **({"steering": steering} if steering is not None else {}),
                 **({"durable_run": durable_run} if durable_run is not None else {}),
                 **({"durable_run_factory": durable_run_factory} if durable_run is None and callable(durable_run_factory) else {}),
+                **({"playbook_id": playbook_id} if playbook_id else {}),
+                **({"playbook_parameters": playbook_parameters} if playbook_parameters else {}),
             ):
                 yield event
         finally:
@@ -425,6 +429,8 @@ async def run_agent_stream(
     steering: SteeringInbox | None = None,
     durable_run_id: str | None = None,
     durable_run=None,
+    playbook_id: str | None = None,
+    playbook_parameters: dict | None = None,
 ):
     session_token = set_current_control_session_id(control_session_id)
     source_token = set_current_execution_source(execution_source)
@@ -464,6 +470,8 @@ async def run_agent_stream(
                 durable_run=durable_run,
                 **({"durable_run_factory": durable_run_factory} if durable_run is None else {}),
                 **({"steering": steering} if steering is not None else {}),
+                **({"playbook_id": playbook_id} if playbook_id else {}),
+                **({"playbook_parameters": playbook_parameters} if playbook_parameters else {}),
             ):
                 yield event
         except Exception:

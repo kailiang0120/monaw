@@ -890,7 +890,7 @@ def _uia_open_and_select(folder: str, filename: str) -> str:
         )
 
     if not _uia_available():
-        return json.dumps({"status": "fallback_needed", "reason": "pywinauto not installed"})
+        return json.dumps({"status": "error", "reason": "pywinauto not installed"})
 
     full_path = os.path.join(folder, filename)
     if not os.path.exists(full_path):
@@ -945,7 +945,7 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
 
     if not _uia_available():
         return json.dumps({
-            "status": "fallback_needed",
+            "status": "error",
             "reason": "pywinauto not installed",
             "reason_code": "uia_unavailable",
             "policy_source": "settings.json",
@@ -1107,23 +1107,17 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                 child = candidates[occurrence]
                 summary = _element_summary(child, occurrence)
                 try:
-                    child.click_input()
-                    clicked_by = "uia"
-                except Exception:
-                    center = summary.get("center")
-                    if not center:
-                        raise
-                    click_result = json.loads(
-                        _screen_click(
-                            int(center["x"]),
-                            int(center["y"]),
-                            "left",
-                            _bypass_gate=True,
-                        )
-                    )
-                    if click_result.get("status") != "ok":
-                        return json.dumps(click_result)
-                    clicked_by = "bounds_center"
+                    child.invoke()
+                    clicked_by = "uia_invoke"
+                except Exception as exc:
+                    return json.dumps({
+                        "status": "error",
+                        "reason_code": "uia_invoke_unavailable",
+                        "error": "This control has no usable UIA Invoke pattern; focused pointer input was not attempted.",
+                        "detail": str(exc),
+                        "target": summary,
+                        "matched_window": matched_window,
+                    })
                 _audit.log("controller.uia_click", data={"app": alias, "element": element_name})
                 return json.dumps({
                     "status": "ok",
@@ -1203,10 +1197,6 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                     summary.get("is_password") or text_entry_error("", summary)):
                 return json.dumps({"status": "blocked", "reason_code": "credential_entry_restricted", "error": "Sensitive controls require direct local user control."})
             check_cancelled()
-            if action in {"type_element", "set_value", "invoke_element", "secondary_action", "select_option"}:
-                target_error = _mouse_target_error(int(target.handle))
-                if target_error:
-                    return json.dumps({"status": "blocked", "reason_code": "target_focus_changed", "error": target_error})
             value_before = _read_control_value(child)
             if action in {"type_element", "set_value"}:
                 text = str(params.get("text", ""))
@@ -1218,26 +1208,17 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                     return json.dumps({"status": "error", "reason_code": "verification_unavailable", "error": "The existing text cannot be read; append could not be verified."})
                 paste_meta: dict[str, Any] = {}
                 try:
+                    value_to_set = text if clear else (value_before + text if value_before is not None else None)
+                    if value_to_set is None:
+                        return json.dumps({"status": "error", "reason_code": "verification_unavailable",
+                            "error": "The current value cannot be read; append could not be completed without focused input."})
                     if clear:
                         check_cancelled()
-                        child.set_edit_text(text)
-                        method = "uia_value"
-                    else:
-                        check_cancelled()
-                        child.click_input()
-                        # The click leaves the caret at the click point; append
-                        # means the end of the existing text.
-                        moved = _safe_json(_ctrl_hotkey("ctrl+end", target_hwnd=int(target.handle), _bypass_gate=True))
-                        if moved.get("status") != "ok":
-                            return json.dumps(moved)
-                        paste_meta = _paste_text_via_clipboard(text, target_hwnd=int(target.handle), control=child)
-                        method = "uia_paste" if paste_meta.get("status") == "ok" else "uia_keys"
-                        if paste_meta.get("status") != "ok":
-                            if paste_meta.get("status") in {"blocked", "cancelled"}:
-                                return json.dumps(paste_meta)
-                            paste_meta = _type_text_via_keyboard(text, target_hwnd=int(target.handle), control=child)
-                            if paste_meta.get("status") != "ok":
-                                return json.dumps(paste_meta)
+                    check_cancelled()
+                    # set_edit_text uses the UIA Value pattern without focusing
+                    # the control. Append by setting the verified full value.
+                    child.set_edit_text(value_to_set)
+                    method = "uia_value"
                 except ToolCancelled:
                     raise
                 except Exception as exc:
@@ -1245,24 +1226,16 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                     # retried through a second input method. A missing pattern
                     # means no write was attempted, even if the value is unreadable.
                     from pywinauto.uia_defines import NoPatternInterfaceError
-                    if (not isinstance(exc, NoPatternInterfaceError) or not clear
+                    if (not isinstance(exc, NoPatternInterfaceError)
                             or (value_before is not None and _read_control_value(child) != value_before)):
                         return json.dumps({"status": "error", "reason_code": "action_completion_unknown", "error": "Text setter failed after a possible change. Inspect before retrying."})
-                    check_cancelled()
-                    child.click_input()
-                    if clear:
-                        for chord in ("ctrl+a", "backspace"):
-                            result = _safe_json(_ctrl_hotkey(chord, target_hwnd=int(target.handle), _bypass_gate=True))
-                            if result.get("status") != "ok":
-                                return json.dumps(result)
-                    paste_meta = _paste_text_via_clipboard(text, target_hwnd=int(target.handle), control=child)
-                    method = "uia_paste" if paste_meta.get("status") == "ok" else "uia_keys"
-                    if paste_meta.get("status") != "ok":
-                        if paste_meta.get("status") in {"blocked", "cancelled"}:
-                            return json.dumps(paste_meta)
-                        paste_meta = _type_text_via_keyboard(text, target_hwnd=int(target.handle), control=child)
-                        if paste_meta.get("status") != "ok":
-                            return json.dumps(paste_meta)
+                    return json.dumps({
+                        "status": "error",
+                        "reason_code": "uia_value_pattern_unavailable",
+                        "error": "This control has no UIA Value pattern; focused keyboard input was not attempted.",
+                        "target": summary,
+                        "matched_window": matched_window,
+                    })
                 verification = _verify_control_value(child, text if clear else value_before + text)
                 mismatch = verification.get("reason_code") == "verification_failed"
                 payload = {
@@ -1285,13 +1258,12 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                     payload["paste"] = paste_meta
                 return json.dumps(payload)
             if action in {"invoke_element", "secondary_action"}:
+                if action == "secondary_action":
+                    return json.dumps({"status": "error", "reason_code": "uia_secondary_action_unavailable",
+                        "error": "A non-focus UIA secondary action is unavailable for this control; pointer input was not attempted.",
+                        "target": summary, "matched_window": matched_window})
                 try:
                     check_cancelled()
-                    if action == "secondary_action":
-                        center = summary.get("center")
-                        if not center:
-                            return json.dumps({"status": "error", "reason_code": "element_bounds_missing"})
-                        return _screen_click(center["x"], center["y"], "right", target_hwnd=int(target.handle), _bypass_gate=True)
                     child.invoke()
                     method = "uia_invoke"
                 except ToolCancelled:
@@ -1353,9 +1325,8 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
             entry_error = text_entry_error(str(text), _element_summary(target, 0))
             if entry_error:
                 return json.dumps(entry_error)
-            check_cancelled()
-            target.click_input()
-            return _screen_type(str(text), target_hwnd=int(target.handle), _bypass_gate=True)
+            return json.dumps({"status": "error", "reason_code": "uia_target_control_required",
+                "error": "Use set_value on a specific UIA control; window-level text entry requires focused input."})
 
         elif action == "get_elements":
             elements = []
@@ -2609,7 +2580,7 @@ def _ctrl_screenshot_region(x: int, y: int, width: int, height: int, *, _above_h
 
 
 def _ctrl_screenshot_window(title: str = "", hwnd: int = 0) -> str:
-    """Capture a visible window by exact hwnd or title match."""
+    """Capture one window through PrintWindow without sampling the desktop."""
     dec = _gate(ActionType.READ)
     if dec.blocked:
         return _blocked_result(dec)
@@ -2632,17 +2603,31 @@ def _ctrl_screenshot_window(title: str = "", hwnd: int = 0) -> str:
             ensure_ascii=False,
         )
 
-    raw = _ctrl_screenshot_region(
-        int(rect.get("x", 0)),
-        int(rect.get("y", 0)),
-        width,
-        height,
-        _above_hwnd=int(window.get("hwnd") or window.get("handle") or 0),
-    )
+    target_hwnd = int(window.get("hwnd") or window.get("handle") or 0)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    filepath = configured_screenshots_dir() / f"window_{timestamp}.png"
     try:
-        payload = json.loads(raw)
-    except json.JSONDecodeError:
-        return raw
+        from app.skills.computer_use.background_capture import capture_background_window
+
+        captured_rect = capture_background_window(target_hwnd, filepath)
+        # Apply the same sensitive-window redaction policy used for screen
+        # captures before returning this image to the model.
+        redacted = redact_capture(
+            filepath,
+            origin_x=int(captured_rect["x"]),
+            origin_y=int(captured_rect["y"]),
+            above_hwnd=target_hwnd,
+        )
+        payload = {"status": "ok", "path": str(filepath),
+                   "region": {"x": captured_rect["x"], "y": captured_rect["y"],
+                              "width": width, "height": height},
+                   "size_kb": round(filepath.stat().st_size / 1024, 1),
+                   "redacted_windows": redacted}
+        _audit.log("controller.screenshot_window", data={"hwnd": target_hwnd, "path": str(filepath)})
+    except Exception as exc:
+        filepath.unlink(missing_ok=True)
+        return json.dumps({"status": "error", "reason_code": "background_capture_failed",
+                           "error": str(exc), "window": window}, ensure_ascii=False)
     if isinstance(payload, dict):
         payload["mode"] = "window"
         payload["window"] = window

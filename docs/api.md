@@ -72,6 +72,13 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/openai-account/login` | `settings:write` | `dict` |
 | `POST` | `/api/openai-account/logout` | `settings:write` | `dict` |
 | `GET` | `/api/openai-account/status` | `settings:read` | `dict` |
+| `GET` | `/api/playbooks` | `agent:run` | `stream/file/none` |
+| `POST` | `/api/playbooks/compile` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/compile-eligibility/{run_id}` | `agent:run` | `stream/file/none` |
+| `POST` | `/api/playbooks/import` | `agent:run` | `stream/file/none` |
+| `DELETE` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/{playbook_id}/export` | `agent:run` | `stream/file/none` |
 | `POST` | `/api/privacy/delete-data` | `agent:run` | `DataDeletionResult` |
 | `GET` | `/api/runs` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}` | `runs:read` | `stream/file/none` |
@@ -80,6 +87,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/runs/{run_id}/changes/undo-preview` | `files:mutate` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/events` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/events/stream` | `runs:read` | `stream/file/none` |
+| `GET` | `/api/runs/{run_id}/live-view` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/operations` | `runs:read` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/operations/{operation_id}/resolve` | `runs:control` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/pause` | `runs:control` | `stream/file/none` |

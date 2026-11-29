@@ -30,9 +30,10 @@ def turn(monkeypatch):
     """A scripted turn that waits on `release` before finishing."""
     from app.agent import runtime
 
-    state = SimpleNamespace(release=asyncio.Event(), finished=False, cancelled=False)
+    state = SimpleNamespace(release=asyncio.Event(), finished=False, cancelled=False, arguments={})
 
     async def fake_stream(**kwargs):
+        state.arguments.update(kwargs)
         yield {"event": "token", "data": {"content": "working"}}
         try:
             await state.release.wait()
@@ -46,6 +47,23 @@ def turn(monkeypatch):
     monkeypatch.setattr(chat_routes, "_prepare_conversation_workspace", lambda req, conv_id: None)
     monkeypatch.setattr(chat_routes, "publish_ui_event", lambda *args, **kwargs: None)
     return state
+
+
+def test_chat_route_forwards_selected_playbook_id_and_parameters(turn):
+    async def scenario():
+        response = await chat_routes.chat(
+            ChatRequest(message="run selected", conversation_id="chat-playbook", run_id="run-playbook",
+                        playbook_id="book-123", playbook_parameters={"term": "tea"}),
+            _request(),
+        )
+        body = response.body_iterator
+        await body.__anext__()
+        await body.__anext__()
+        assert turn.arguments["playbook_id"] == "book-123"
+        assert turn.arguments["playbook_parameters"] == {"term": "tea"}
+        turn.release.set()
+        await asyncio.gather(*[_inboxes["run-playbook"].task])
+    asyncio.run(scenario())
 
 
 def test_closing_the_stream_leaves_the_turn_running(turn):

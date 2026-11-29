@@ -44,7 +44,13 @@ interface ChatStreamHandlers {
   onStepComplete?: (data: StepEvent) => void
   onObservation?: (data: StepEvent) => void
   onRetry?: (data: StepEvent) => void
+  onPlaybookEvent?: (event: PlaybookStreamEvent) => void
 }
+
+export type PlaybookStreamEvent =
+  | { type: 'start'; playbook_id: string; name: string }
+  | { type: 'healed'; playbook_id: string; step: number; version: number }
+  | { type: 'complete'; playbook_id: string; status: 'ok' | 'error' | 'needs_review'; failed_step?: number; healed_steps: Array<{ step: number; version: number }> }
 
 interface DoneEvent {
   conversation_id?: string
@@ -151,6 +157,23 @@ function dispatchSseEvent(
     } else if (eventType === 'retry') {
       bumpEvt(state, 'retry')
       handlers.onRetry?.(json)
+    } else if (eventType === 'playbook_start' && typeof json.playbook_id === 'string' && typeof json.name === 'string') {
+      bumpEvt(state, 'playbook_start')
+      handlers.onPlaybookEvent?.({ type: 'start', playbook_id: json.playbook_id, name: json.name })
+    } else if (eventType === 'playbook_healed' && typeof json.playbook_id === 'string'
+      && Number.isInteger(json.step) && Number.isInteger(json.version)) {
+      bumpEvt(state, 'playbook_healed')
+      handlers.onPlaybookEvent?.({ type: 'healed', playbook_id: json.playbook_id, step: json.step, version: json.version })
+    } else if (eventType === 'playbook_complete' && typeof json.playbook_id === 'string'
+      && ['ok', 'error', 'needs_review'].includes(json.status) && Array.isArray(json.healed_steps)) {
+      const healedSteps = json.healed_steps.filter((item: unknown): item is { step: number; version: number } =>
+        !!item && typeof item === 'object' && Number.isInteger((item as { step?: unknown }).step)
+        && Number.isInteger((item as { version?: unknown }).version))
+      bumpEvt(state, 'playbook_complete')
+      handlers.onPlaybookEvent?.({
+        type: 'complete', playbook_id: json.playbook_id, status: json.status,
+        ...(Number.isInteger(json.failed_step) ? { failed_step: json.failed_step } : {}), healed_steps: healedSteps,
+      })
     } else if (eventType === 'access_grant_required') {
       bumpEvt(state, 'access_grant_required')
       handlers.onAccessGrantRequired?.(json)
@@ -249,6 +272,8 @@ export function chatStream(
   runId?: string,
   // Follow this already-running turn (replayed from its start) instead of starting one.
   followRunId?: string,
+  playbook?: { id: string; parameters?: Record<string, unknown> },
+  onPlaybookEvent?: (event: PlaybookStreamEvent) => void,
 ): () => void {
   const controller = new AbortController()
 
@@ -282,6 +307,7 @@ export function chatStream(
       onStepComplete,
       onObservation,
       onRetry,
+      onPlaybookEvent,
     }
 
     try {
@@ -290,7 +316,10 @@ export function chatStream(
         : await apiFetch(`${BASE}/api/chat`, {
           method: 'POST',
           headers: JSON_HEADERS,
-          body: JSON.stringify({ message, conversation_id: conversationId, run_id: runId, attachments, workspace_dir: workspaceDir }),
+          body: JSON.stringify({
+            message, conversation_id: conversationId, run_id: runId, attachments, workspace_dir: workspaceDir,
+            ...(playbook ? { playbook_id: playbook.id, playbook_parameters: playbook.parameters ?? {} } : {}),
+          }),
           signal: controller.signal,
         })
       if (controller.signal.aborted) return

@@ -89,6 +89,126 @@ def test_concurrent_turns_keep_repetition_policy_isolated():
     assert all(result[-1]["data"]["summary"] == "Finished" for result in results)
 
 
+def test_playbook_replay_uses_real_turn_runner_and_stops_after_first_failure():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    invoked = []
+    async def failing_step():
+        invoked.append("first")
+        return json.dumps({"status": "error", "error": "target missing", "retryable": False})
+    async def later_step():
+        invoked.append("later")
+        return json.dumps({"status": "ok"})
+
+    book = PlaybookStore(get_db()).save({
+        "name": "Two steps", "trigger_intent": "run playbook safely",
+        "parameters_schema": {"type": "object", "properties": {}},
+        "steps": [
+            {"tool": "first", "args_template": {}},
+            {"tool": "later", "args_template": {}},
+        ],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([
+        {"name": "first", "callable": failing_step, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "later", "callable": later_step, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run playbook safely", "playbook-test", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+    assert invoked == ["first"]
+    assert client.calls == 0
+    assert events[-1]["data"]["status"] in {"error", "paused"}
+    assert "Verify the current application state" in events[-1]["data"]["summary"]
+    complete = next(event["data"] for event in events if event.get("event") == "playbook_complete")
+    assert complete["status"] == "error"
+    assert complete["failed_step"] == 0 and complete["healed_steps"] == []
+
+
+def test_playbook_exact_match_runs_before_model_with_normal_tool_runner():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    called = []
+    async def read_step():
+        called.append(True)
+        return json.dumps({"status": "ok", "value": "ready"})
+
+    book = PlaybookStore(get_db()).save({
+        "name": "Read status", "trigger_intent": "read status now",
+        "parameters_schema": {"type": "object", "properties": {}},
+        "steps": [{"tool": "read_status", "args_template": {}}],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([{
+        "name": "read_status", "callable": read_step, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run selected workflow", "playbook-success-test", system_prompt="", playbook_id=book["id"])]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+    assert called == [True]
+    assert client.calls == 0
+    assert "Completed using playbook" in events[-1]["data"]["summary"]
+
+
+def test_playbook_template_intent_routes_scheduled_prompt_with_bound_parameters():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    received = []
+    async def search(query: str):
+        received.append(query)
+        return json.dumps({"status": "ok", "query": query})
+
+    store = PlaybookStore(get_db())
+    book = store.save({
+        "name": "Search site", "trigger_intent": "search site for {{term}}",
+        "parameters_schema": {"type": "object", "properties": {"term": {"type": "string"}}, "required": ["term"]},
+        "steps": [{"tool": "scheduled_search", "args_template": {"query": "{{term}}"}}],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([{
+        "name": "scheduled_search", "callable": search, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("Search site for quarterly revenue", "playbook-template-scheduled", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert received == ["quarterly revenue"]
+    assert client.calls == 0
+    assert "Completed using playbook" in events[-1]["data"]["summary"]
+
+
 def test_turn_loop_checks_live_tool_context_and_preserves_full_history(monkeypatch):
     from app.agent.harness import context_budget
     from app.agent.context_usage import estimate_message_tokens
@@ -3104,6 +3224,16 @@ def test_extract_image_attachments_supports_computer_window_state():
 
     assert extract_image_attachments("computer_functions_get_window_state", output) == [
         {"path": r"C:\tmp\desktop.png", "mime_type": "image/png"}
+    ]
+
+
+def test_extract_image_attachments_supports_computer_action_after_state():
+    output = json.dumps({"status": "error", "after_state": {
+        "status": "ok", "screenshot": {"path": r"C:\tmp\after-action.png"},
+    }})
+
+    assert extract_image_attachments("computer_functions_act", output) == [
+        {"path": r"C:\tmp\after-action.png", "mime_type": "image/png"}
     ]
 
 

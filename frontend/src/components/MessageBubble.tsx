@@ -212,6 +212,22 @@ export const MessageBubble = memo(function MessageBubble({
         ? <p key={item.id} className="text-sm leading-relaxed text-neutral-300" role="status" aria-live="polite">{item.content}</p>
         : <ToolActivityGroup key={item.id} messageId={message.id} toolCalls={item.toolCalls} />)}
 
+      {message.playbookRun && (
+        <section className="rounded-lg border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-xs" aria-label="Playbook replay status" role="status" aria-live="polite">
+          <p className={message.playbookRun.status === 'error' ? 'text-red-300' : message.playbookRun.status === 'needs_review' ? 'text-amber-200' : message.playbookRun.status === 'ok' ? 'text-emerald-200' : 'text-neutral-300'}>
+            {message.playbookRun.status === 'running' ? `Running playbook${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
+              : message.playbookRun.status === 'ok' ? `Playbook completed${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
+                : message.playbookRun.status === 'needs_review' ? `Playbook needs review${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`
+                  : `Playbook stopped with an error${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`}
+          </p>
+          {message.playbookRun.healedSteps.length > 0 && (
+            <p className="mt-1 text-neutral-400">
+              Repaired steps: {message.playbookRun.healedSteps.map(({ step, version }) => `${step + 1} (version ${version})`).join(', ')}
+            </p>
+          )}
+        </section>
+      )}
+
       {(runStatus === 'paused' || runStatus === 'error') && (
         <p className={runStatus === 'error' ? 'text-xs text-red-300' : 'text-xs text-amber-300'}>
           {runStatus === 'error' ? 'Stopped with an error' : 'Paused'}

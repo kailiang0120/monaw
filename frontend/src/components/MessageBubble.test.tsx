@@ -24,6 +24,15 @@ describe('MessageBubble', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows human-readable step numbers when replay needs review', () => {
+    render(<MessageBubble message={{ id: 'playbook-status', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', name: 'Report', status: 'needs_review', failedStep: 2,
+      healedSteps: [{ step: 0, version: 2 }],
+    } }} />)
+    expect(screen.getByText('Playbook needs review: Report at step 3')).toBeInTheDocument()
+    expect(screen.getByText('Repaired steps: 1 (version 2)')).toBeInTheDocument()
+  })
+
   it('renders assistant content without evidence cards', () => {
     render(
       <MessageBubble

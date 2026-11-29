@@ -166,13 +166,16 @@ def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
 def extract_image_attachments(tool_name: str, tool_output: str) -> list[dict]:
     if tool_name.startswith("mcp__"):
         return _extract_mcp_image_attachments(tool_output)
-    if tool_name != "computer_functions_get_window_state":
+    if tool_name not in {"computer_functions_get_window_state", "computer_functions_act"}:
         return []
     payload = parse_tool_json(tool_output)
-    screenshot = payload.get("screenshot") if isinstance(payload.get("screenshot"), dict) else {}
+    observation = payload
+    if tool_name == "computer_functions_act":
+        observation = payload.get("after_state") if isinstance(payload.get("after_state"), dict) else {}
+    screenshot = observation.get("screenshot") if isinstance(observation.get("screenshot"), dict) else {}
     path = str(
-        payload.get("screenshot_path")
-        or payload.get("path")
+        observation.get("screenshot_path")
+        or observation.get("path")
         or screenshot.get("screenshot_path")
         or screenshot.get("path")
         or ""

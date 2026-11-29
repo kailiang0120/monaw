@@ -12,6 +12,22 @@ from typing import Any
 _PAGE_ID = {"type": "number", "description": "Targets a specific page by ID from list_pages. Defaults to the selected page."}
 _UID = {"type": "string", "description": "The uid of an element on the page from the page content snapshot"}
 _SELECTOR = {"type": "string", "maxLength": 1000, "description": "CSS selector for one element in the main document. Use observed IDs/attributes; multiple matches are an error. Prefer uid for elements in snapshots or frames."}
+_SEMANTIC_LOCATOR = {
+    "type":"object", "additionalProperties":False,
+    "description":"Resolve this locator against a fresh accessibility snapshot within the explicitly selected page and origin. Ambiguous or inaccessible targets fail without dispatch.",
+    "properties":{
+        "cssSelector":{"type":"string", "minLength":1, "maxLength":1000},
+        "role":{"type":"string", "minLength":1, "maxLength":200},
+        "name":{"type":"string", "minLength":1, "maxLength":1000},
+        "origin":{"type":"string", "minLength":1, "maxLength":500,
+         "description":"Expected origin, for example https://example.com. The selected page/frame must match exactly."},
+    },
+    "required":["origin"],
+    "oneOf":[
+        {"required":["cssSelector"], "not":{"anyOf":[{"required":["role"]}, {"required":["name"]}]}},
+        {"required":["role", "name"], "not":{"required":["cssSelector"]}},
+    ],
+}
 _TIMEOUT = {
     "type": "integer",
     "description": "Maximum wait time in milliseconds. If set to 0, the default timeout will be used.",
@@ -30,9 +46,34 @@ def _schema(properties: dict[str, Any], required: list[str] | None = None) -> di
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
+        "name": "resolve_locator",
+        "description": "Resolve one unique CSS selector or exact accessibility role/name against a fresh page snapshot. Returns a current uid, page/frame identity and current URL; it never performs an action. CSS selectors are limited to the main document.",
+        "inputSchema": {
+            "type": "object", "additionalProperties": False,
+            "properties": {
+                "pageId": {"type": "number", "description": "Exact page ID from list_pages."},
+                "cssSelector": {"type": "string", "minLength": 1, "maxLength": 1000},
+                "role": {"type": "string", "minLength": 1, "maxLength": 200},
+                "name": {"type": "string", "maxLength": 1000},
+            },
+            "required": ["pageId"],
+            "oneOf": [
+                {"required": ["cssSelector"], "not": {"anyOf": [{"required": ["role"]}, {"required": ["name"]}]}},
+                {"required": ["role", "name"], "not": {"required": ["cssSelector"]}},
+            ],
+        },
+        "readOnly": True,
+    },
+    {
         "name": "list_pages",
         "description": "Get a list of pages open in the browser.",
         "inputSchema": _schema({}),
+        "readOnly": True,
+    },
+    {
+        "name": "get_page_info",
+        "description": "Read trusted current page identity and URL without looking up document elements. Requires an explicit pageId.",
+        "inputSchema": _schema({"pageId": {**_PAGE_ID, "description": "Exact page ID from list_pages."}}, ["pageId"]),
         "readOnly": True,
     },
     {
@@ -46,12 +87,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "new_page",
-        "description": "Open a new tab and load a URL.",
+        "description": "Open a new tab and load a URL. On success, structured results include a run-scoped page_id and canonical page_origin for later page-bound actions.",
         "inputSchema": _schema({
             "url": {"type": "string", "description": "URL to load in a new page."},
             "background": {
                 "type": "boolean",
-                "description": "Whether to open the page in the background without bringing it to the front. Default is false (foreground).",
+                "description": "Open a tab in the current Chrome window without activating it. This opts out of the default dedicated Phantom window. Default is false.",
+            },
+            "phantom": {
+                "type": "boolean",
+                "description": "Open the page in a separate, unfocused Chrome window dedicated to this automation. Defaults to true unless background is true. Set false to use the current window.",
             },
             "timeout": _TIMEOUT,
             "includeSnapshot": _INCLUDE_SNAPSHOT,
@@ -132,6 +177,12 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "readOnly": True,
     },
     {
+        "name": "capture_live_frame",
+        "description": "Capture an in-memory viewport image for a specified Phantom page owned by the active run. This read-only operation does not activate the page or write a screenshot file.",
+        "inputSchema": _schema({"pageId": {**_PAGE_ID, "description": "Exact page ID returned by this run's new_page action."}}),
+        "readOnly": True,
+    },
+    {
         "name": "wait_for",
         "description": "Wait for page text OR a specific element state. Use selector + hidden for loading overlays, editable for fields, or ready for a visible enabled element without a covering overlay. Returns a fresh snapshot by default. CSS targets are rechecked as the DOM changes; uid targets track the original node.",
         "inputSchema": _schema({
@@ -152,14 +203,17 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "click",
-        "description": "Click an element after automatically waiting for it to be enabled, unobstructed and stable. Returns an updated snapshot by default.",
+        "description": "Click an element after automatically waiting for it to be enabled, unobstructed and stable. Use either a fresh uid or a semantic locator with an explicit pageId/pageOrigin and expected frame origin. Ambiguous or changed targets fail before dispatch. Returns an updated snapshot by default.",
         "inputSchema": _schema({
             "pageId": _PAGE_ID,
+            "pageOrigin": {"type":"string", "minLength":1, "maxLength":500,
+                "description":"Select exactly one open page by canonical top-level origin. Ambiguity fails; no selected-tab fallback."},
             "timeout": _ACTION_TIMEOUT,
             "uid": _UID,
+            "locator": _SEMANTIC_LOCATOR,
             "dblClick": {"type": "boolean", "description": "Set to true for double clicks. Default is false."},
             "includeSnapshot": _INCLUDE_SNAPSHOT,
-        }, ["uid"]),
+        }),
     },
     {
         "name": "hover",
@@ -178,17 +232,20 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "name": "fill",
-        "description": "Fill a field or select an option after automatically waiting for the control to be usable. Returns an updated snapshot by default.",
+        "description": "Fill a field or select an option after automatically waiting for the control to be usable. Use either a fresh uid or a semantic locator with an explicit pageId/pageOrigin and expected frame origin. Ambiguous or changed targets fail before dispatch. Returns an updated snapshot by default.",
         "inputSchema": _schema({
             "pageId": _PAGE_ID,
+            "pageOrigin": {"type":"string", "minLength":1, "maxLength":500,
+                "description":"Select exactly one open page by canonical top-level origin. Ambiguity fails; no selected-tab fallback."},
             "timeout": _ACTION_TIMEOUT,
             "uid": _UID,
+            "locator": _SEMANTIC_LOCATOR,
             "value": {
                 "type": "string",
                 "description": 'The value to fill in. "true" or "false" for checkboxes and toggles, "true" for radio buttons.',
             },
             "includeSnapshot": _INCLUDE_SNAPSHOT,
-        }, ["uid", "value"]),
+        }, ["value"]),
     },
     {
         "name": "fill_form",
@@ -331,6 +388,11 @@ _EXPECTED_EFFECT = {
     }, "required":["type"],
 }
 for _tool in TOOL_DEFINITIONS:
+    if _tool["name"] in {"click", "fill"}:
+        _tool["inputSchema"]["oneOf"] = [
+            {"required":["uid"], "not":{"required":["locator"]}},
+            {"required":["locator"], "anyOf":[{"required":["pageId"]}, {"required":["pageOrigin"]}], "not":{"required":["uid"]}},
+        ]
     if not _tool.get("readOnly"):
         _tool["inputSchema"]["properties"]["expected_effect"] = _EXPECTED_EFFECT
     if _tool["name"] == "click":

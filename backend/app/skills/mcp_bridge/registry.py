@@ -372,9 +372,23 @@ def _blocked_scope(reason: str) -> str:
     return json.dumps({"status": "blocked", "reason_code": reason, "error": reason})
 
 
+class BrowserLocatorPreflightError(ValueError):
+    """Trusted browser semantic-locator failure before any action dispatch."""
+
+    def __init__(self, reason_code: str):
+        self.reason_code = reason_code
+        super().__init__(reason_code)
+
+
 def _browser_context(manager, tool_name: str, arguments: dict, upload_scope=None) -> dict:
     response = json.loads(manager.call_tool_sync("__monaw_action_context", {"tool_name": tool_name, "arguments": arguments,
                                                                           "upload_scope": upload_scope}))
+    structured = response.get("structured_content") or response.get("structuredContent") or {}
+    failure = structured.get("action_preflight_failure") if isinstance(structured, dict) else None
+    if response.get("is_error") is True and isinstance(failure, dict):
+        reason = str(failure.get("reason_code") or "")
+        if failure.get("action_executed") is False and reason in {"locator_not_found", "locator_ambiguous"}:
+            raise BrowserLocatorPreflightError(reason)
     context = (response.get("structured_content") or response.get("structuredContent") or {}).get("browser_action_context")
     if not isinstance(context, dict) or not context.get("context_token"):
         raise ValueError("browser_runtime_context_unavailable")
@@ -443,6 +457,13 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
             actual = {*destinations, *([canonical_origin(cfg.url)] if cfg.url else [])}
             if not actual.issubset(permitted):
                 return _blocked_scope("mcp_destination_not_allowed")
+    except BrowserLocatorPreflightError as exc:
+        return json.dumps({"status": "error", "is_error": True,
+                           "reason_code": exc.reason_code,
+                           "structured_content": {"action_preflight_failure": {
+                               "reason_code": exc.reason_code, "action_executed": False,
+                           }},
+                           "error": "The semantic browser locator did not resolve before any action was dispatched."})
     except (ValueError, TypeError, KeyError, OSError) as exc:
         return _blocked_scope(str(exc) if isinstance(exc, ValueError) else "browser_runtime_context_unavailable" if builtin else "mcp_destination_invalid")
     context = context or {}
@@ -580,6 +601,7 @@ def build_tool_entries(cfg: MCPServerConfig, manager, mcp_tools: list[Any]) -> l
                 "description": description or f"MCP tool '{tool_name}' from server '{cfg.name}'.",
                 "parameters": schema,
                 "callable": _callable,
+                "visible_to_model": not (cfg.name == "chrome-devtools" and tool_name == "capture_live_frame"),
                 "domain": "general",
                 "execution_mode": "sync_thread_affine",
                 "affinity_group": f"mcp:{cfg.name}",

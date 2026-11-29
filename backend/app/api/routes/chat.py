@@ -129,6 +129,8 @@ async def chat(req: ChatRequest, request: Request):
                 interactive=True,
                 steering=inbox,
                 durable_run_id=inbox.run_id,
+                **({"playbook_id": req.playbook_id} if req.playbook_id else {}),
+                **({"playbook_parameters": req.playbook_parameters} if req.playbook_parameters else {}),
             ):
                 event_name = event_dict.get("event", "message")
                 if event_name == "done":

@@ -797,16 +797,8 @@ def _computer_functions_act(
             else:
                 invalidate_window(int(selected["hwnd"]))
             check_cancelled()
-            focused = _json_loads(desktop_runtime.focus_window(hwnd=int(selected["hwnd"]), _bypass_gate=True), {})
-            if focused.get("status") == "cancelled":
-                return finish("cancelled", reason_code=focused.get("reason_code", "user_stopped"))
-            if focused.get("status") not in {"focused", "ok"}:
-                return finish("error", reason_code="target_window_not_focused", error=focused.get("error", "Could not focus target window."))
-            if state is not None and state.visual_sample is not None:
-                current_capture = _json_loads(window_ops._ctrl_screenshot_window(hwnd=int(selected["hwnd"])), {})
-                focused_sample = image_sample(current_capture)
-                if focused_sample is None or image_changed(state.visual_sample, focused_sample):
-                    return finish("error", reason_code="stale_state", error="The visible target changed on activation. Inspect a fresh state before input.")
+        focused = False
+        physical_input_kinds = {"click", "scroll", "drag", "type_text", "press_key"}
         for index, action in enumerate(actions):
             check_cancelled()
             kind = str(action["type"]).strip().lower()
@@ -815,7 +807,19 @@ def _computer_functions_act(
                 if error:
                     results.append({**error, "action_index": index, "action_type": kind})
                     return finish(error["status"], reason_code=error.get("reason_code"))
-                if not _active_window_matches(selected):
+                if kind in physical_input_kinds and not focused:
+                    activated = _json_loads(desktop_runtime.focus_window(hwnd=int(selected["hwnd"]), _bypass_gate=True), {})
+                    if activated.get("status") == "cancelled":
+                        return finish("cancelled", reason_code=activated.get("reason_code", "user_stopped"))
+                    if activated.get("status") not in {"focused", "ok"}:
+                        return finish("error", reason_code="target_window_not_focused", error=activated.get("error", "Could not focus target window."))
+                    focused = True
+                    if state is not None and state.visual_sample is not None:
+                        current_capture = _json_loads(window_ops._ctrl_screenshot_window(hwnd=int(selected["hwnd"])), {})
+                        focused_sample = image_sample(current_capture)
+                        if focused_sample is None or image_changed(state.visual_sample, focused_sample):
+                            return finish("error", reason_code="stale_state", error="The visible target changed on activation. Inspect a fresh state before input.")
+                if kind in physical_input_kinds and not _active_window_matches(selected):
                     results.append({"status": "blocked", "reason_code": "target_focus_changed", "action_index": index, "action_type": kind})
                     return finish("blocked", reason_code="target_focus_changed")
                 if index and kind in {"click", "scroll", "drag"} and state is not None:

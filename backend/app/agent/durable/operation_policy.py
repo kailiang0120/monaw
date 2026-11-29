@@ -39,6 +39,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "computer_functions_get_window_state",
         "computer_functions_list_processes",
         "computer_functions_diagnose",
+        "mcp__chrome-devtools__capture_live_frame",
     }
 )
 

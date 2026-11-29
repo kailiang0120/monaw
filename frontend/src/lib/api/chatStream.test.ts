@@ -23,6 +23,21 @@ describe('chat stream completion', () => {
     })
   })
 
+  it('includes an explicit playbook ID and parameters in a replay chat request', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response('event: done\ndata: {"status":"complete"}\n\n'))
+    const onDone = vi.fn()
+    chatStream('Generate the report', 'chat-a', [], vi.fn(), vi.fn(), vi.fn(), onDone, vi.fn(),
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      { id: 'selected-book', parameters: { report_date: '2026-11-12' } })
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))).toMatchObject({
+      message: 'Generate the report', conversation_id: 'chat-a',
+      playbook_id: 'selected-book', playbook_parameters: { report_date: '2026-11-12' },
+    })
+  })
+
   it.each([false, true])('requires a terminal event to report success (completed: %s)', async (completed) => {
     const token = 'event: token\ndata: {"content":"Partial answer"}\n\n'
     const done = 'event: done\ndata: {"conversation_id":"chat-a","status":"complete"}\n\n'

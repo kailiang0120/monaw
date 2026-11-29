@@ -746,6 +746,64 @@ async def get_run(run_id: str, request: Request):
     return _public_snapshot(snapshot, scope, request)
 
 
+@router.get("/{run_id}/live-view")
+async def get_run_live_view(run_id: str, request: Request):
+    scope, _snapshot = _authorized_scope_and_snapshot(run_id, request)
+    session_id = _session_id(request)
+    if not session_id or scope["control_session_id"] != session_id:
+        return {"available": False}
+    if get_active_lifecycle(run_id) is None:
+        from app.agent.live_view import clear_run_view
+
+        clear_run_view(run_id)
+        return {"available": False}
+    lifecycle = get_active_lifecycle(run_id)
+    browser_capture = getattr(lifecycle, "capture_browser_frame", None)
+    if callable(browser_capture):
+        try:
+            with _run_verification_context(scope, current_session_id=session_id):
+                frame = await browser_capture()
+        except Exception:
+            from app.agent.live_view import clear_run_view
+
+            clear_run_view(run_id)
+            frame = {"available": False}
+        if (
+            not isinstance(frame, dict)
+            or frame.get("available") is not True
+            or frame.get("freshness") != "live"
+            or frame.get("capture_mode") != "browser_live"
+            or not isinstance(frame.get("captured_at"), str)
+            or not isinstance(frame.get("image_base64"), str)
+            or not str(frame.get("mime_type") or "").startswith("image/")
+        ):
+            from app.agent.live_view import clear_run_view
+
+            clear_run_view(run_id)
+            frame = {"available": False}
+    else:
+        frame = await asyncio.to_thread(_refresh_run_live_view_in_scope, run_id, scope, session_id)
+    latest_scope, _latest_snapshot = _authorized_scope_and_snapshot(run_id, request)
+    if (
+        latest_scope["control_session_id"] != session_id
+        or latest_scope["owner_principal_id"] != scope["owner_principal_id"]
+        or latest_scope["workspace_dir"] != scope["workspace_dir"]
+        or get_active_lifecycle(run_id) is None
+    ):
+        from app.agent.live_view import clear_run_view
+
+        clear_run_view(run_id)
+        return {"available": False}
+    return frame
+
+
+def _refresh_run_live_view_in_scope(run_id: str, scope: dict[str, Any], session_id: str) -> dict[str, Any]:
+    from app.agent.live_view import refresh_desktop_frame
+
+    with _run_verification_context(scope, current_session_id=session_id):
+        return refresh_desktop_frame(run_id)
+
+
 @router.get("/{run_id}/operations")
 async def list_run_operations(
     run_id: str,

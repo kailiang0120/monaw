@@ -92,24 +92,34 @@ def redact_capture(path: str | Path, *, origin_x: int, origin_y: int, above_hwnd
     rects = blocked_window_rects(above_hwnd=above_hwnd)
     if not rects:
         return 0
-    from PIL import Image, ImageDraw
+    from PIL import Image
 
     redacted = 0
     with Image.open(path) as image:
         image.load()
-        width, height = image.size
-        draw = ImageDraw.Draw(image)
-        for left, top, right, bottom in rects:
-            box = (
-                max(0, left - origin_x),
-                max(0, top - origin_y),
-                min(width, right - origin_x),
-                min(height, bottom - origin_y),
-            )
-            if box[2] <= box[0] or box[3] <= box[1]:
-                continue
-            draw.rectangle(box, fill=(0, 0, 0))
-            redacted += 1
+        redacted = redact_capture_image(image, origin_x=origin_x, origin_y=origin_y, above_hwnd=above_hwnd, rects=rects)
         if redacted:
             image.save(path)
+    return redacted
+
+
+def redact_capture_image(image, *, origin_x: int, origin_y: int, above_hwnd: int = 0, rects=None) -> int:
+    """Redact blocked windows in an in-memory capture without persisting it."""
+    from PIL import ImageDraw
+
+    blocked_rects = blocked_window_rects(above_hwnd=above_hwnd) if rects is None else rects
+    width, height = image.size
+    draw = ImageDraw.Draw(image)
+    redacted = 0
+    for left, top, right, bottom in blocked_rects:
+        box = (
+            max(0, left - origin_x),
+            max(0, top - origin_y),
+            min(width, right - origin_x),
+            min(height, bottom - origin_y),
+        )
+        if box[2] <= box[0] or box[3] <= box[1]:
+            continue
+        draw.rectangle(box, fill=(0, 0, 0))
+        redacted += 1
     return redacted

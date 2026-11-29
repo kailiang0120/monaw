@@ -221,11 +221,11 @@ def test_setter_exception_with_unchanged_value_is_still_uncertain(uia):
     assert uia.clicks == 0
 
 
-def test_uia_provider_focus_change_refuses_input(uia, monkeypatch):
-    monkeypatch.setattr(ops, "_mouse_target_error", lambda *_: "Focus changed during provider lookup")
+def test_uia_value_pattern_does_not_require_foreground_focus(uia, monkeypatch):
+    monkeypatch.setattr(ops, "_mouse_target_error", lambda *_: pytest.fail("UIA Value must not depend on foreground focus"))
     result = interact("set_value", text="hello")
-    assert result["reason_code"] == "target_focus_changed"
-    assert uia.sets == 0
+    assert result["status"] == "ok"
+    assert uia.sets == 1
 
 
 def test_invoke_that_raises_is_not_followed_by_click(uia):
@@ -337,32 +337,56 @@ def test_invoking_password_related_link_is_not_credential_entry(uia):
     assert interact("read_element")["reason_code"] == "credential_entry_restricted"
 
 
-def test_missing_value_pattern_falls_back_even_when_value_is_unreadable(uia, monkeypatch):
+def test_missing_value_pattern_requests_focused_fallback_even_when_value_is_unreadable(uia, monkeypatch):
     error = sys.modules["pywinauto.uia_defines"].NoPatternInterfaceError
     def setter(text):
         raise error()
     uia.set_edit_text = setter
     monkeypatch.setattr(ops, "_read_control_value", lambda _: None)
-    monkeypatch.setattr(ops, "_ctrl_hotkey", lambda *a, **k: json.dumps({"status": "ok"}))
-    monkeypatch.setattr(ops, "_paste_text_via_clipboard", lambda text, **k: {"status": "ok", "typed_chars": len(text)})
     result = interact("set_value", text="hello")
+    assert result["status"] == "error"
+    assert result["reason_code"] == "uia_value_pattern_unavailable"
+    assert uia.clicks == 0
+
+
+def test_uia_click_uses_invoke_pattern_without_pointer_input(uia):
+    result = interact("click_element")
     assert result["status"] == "ok"
-    assert result["verification"]["verified"] is False
-    assert uia.clicks == 1
+    assert result["clicked_by"] == "uia_invoke"
+    assert uia.invokes == 1
+    assert uia.clicks == 0
 
 
-def test_append_moves_caret_to_end_before_pasting(uia, monkeypatch):
+def test_window_screenshot_uses_background_capture_and_redacts(monkeypatch, tmp_path):
+    from app.agent.controller_policy import PermissionDecision
+    monkeypatch.setattr(ops, "_gate", lambda *a, **k: PermissionDecision(allowed=True))
+    monkeypatch.setattr(ops, "get_window_rect", lambda **k: {"status": "ok", "window": {
+        "hwnd": 321, "title": "Covered app", "rect": {"x": 10, "y": 20, "width": 80, "height": 60}}})
+    monkeypatch.setattr(ops, "configured_screenshots_dir", lambda: tmp_path)
+    calls = []
+    def capture(hwnd, path):
+        calls.append((hwnd, path))
+        from PIL import Image
+        Image.new("RGB", (80, 60), "white").save(path)
+        return {"x": 10, "y": 20, "width": 80, "height": 60}
+    monkeypatch.setattr("app.skills.computer_use.background_capture.capture_background_window", capture)
+    monkeypatch.setattr(ops, "redact_capture", lambda path, **kwargs: [{"hwnd": 999}])
+    result = json.loads(ops._ctrl_screenshot_window(hwnd=321))
+    assert result["status"] == "ok"
+    assert result["mode"] == "window"
+    assert result["redacted_windows"] == [{"hwnd": 999}]
+    assert calls[0][0] == 321
+    assert result["path"].endswith(".png")
+
+
+def test_append_uses_uia_value_without_focus_or_keyboard(uia, monkeypatch):
     uia.value = "hello"
-    sent = []
-    monkeypatch.setattr(ops, "_ctrl_hotkey", lambda keys, **k: sent.append(keys) or json.dumps({"status": "ok"}))
-    def paste(text, **k):
-        assert sent == ["ctrl+end"]
-        uia.value += text
-        return {"status": "ok", "typed_chars": len(text)}
-    monkeypatch.setattr(ops, "_paste_text_via_clipboard", paste)
+    monkeypatch.setattr(ops, "_ctrl_hotkey", lambda *a, **k: pytest.fail("must not send global keys"))
+    monkeypatch.setattr(uia, "click_input", lambda: pytest.fail("must not focus control"))
     result = interact("type_element", text=" world", clear=False)
     assert result["verification"]["verified"] is True
     assert result["status"] == "ok"
+    assert uia.value == "hello world"
 
 
 def test_unverifiable_screen_typing_is_sent_not_failed(inputs, monkeypatch):

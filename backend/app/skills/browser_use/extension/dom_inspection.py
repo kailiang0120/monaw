@@ -96,3 +96,68 @@ ACTION_TARGET = r"""function(action) {
     coveringElement: state.coveringElement ? {tag: state.coveringElement.tag, id: state.coveringElement.id} : null
   };
 }""".replace('__READ_ELEMENT__', READ_ELEMENT)
+
+# Stable, value-free selector evidence for the exact DOM node selected by the
+# accessibility snapshot. Do not return form values, URLs, or arbitrary attrs.
+LOCATOR_FACTS = r"""function() {
+  const el = this.nodeType === Node.TEXT_NODE ? this.parentElement : this;
+  if (!el || el.nodeType !== Node.ELEMENT_NODE || !el.isConnected) return null;
+  const doc = el.ownerDocument;
+  const root = el.getRootNode();
+  const inDocument = root === doc;
+  const cssEscape = value => (doc.defaultView.CSS && doc.defaultView.CSS.escape)
+    ? doc.defaultView.CSS.escape(value) : String(value).replace(/[^a-zA-Z0-9_-]/g, ch => '\\' + ch);
+  const unique = selector => {
+    try { return doc.querySelectorAll(selector).length === 1; } catch (_) { return false; }
+  };
+  let css = '';
+  if (inDocument && el.id) {
+    const candidate = '#' + cssEscape(el.id);
+    if (unique(candidate)) css = candidate;
+  }
+  for (const attr of ['data-testid', 'data-test', 'data-qa']) {
+    if (!inDocument) break;
+    if (css || !el.hasAttribute(attr)) continue;
+    const value = el.getAttribute(attr);
+    const candidate = el.localName + '[' + attr + '="' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"]';
+    if (unique(candidate)) css = candidate;
+  }
+  if (inDocument && !css) {
+    const parts = [];
+    let current = el;
+    while (current && current.nodeType === Node.ELEMENT_NODE && parts.length < 8) {
+      let part = current.localName;
+      if (current.id) {
+        const idSelector = '#' + cssEscape(current.id);
+        if (unique(idSelector)) { parts.unshift(idSelector); break; }
+      }
+      const siblings = current.parentElement ? Array.from(current.parentElement.children).filter(s => s.localName === current.localName) : [];
+      if (siblings.length > 1) part += ':nth-of-type(' + (siblings.indexOf(current) + 1) + ')';
+      parts.unshift(part);
+      const candidate = parts.join(' > ');
+      if (unique(candidate)) { css = candidate; break; }
+      current = current.parentElement;
+    }
+    if (!css && parts.length) css = parts.join(' > ');
+  }
+  const path = [];
+  let current = el;
+  while (inDocument && current && current.nodeType === Node.ELEMENT_NODE) {
+    let part = current.localName;
+    if (current.parentElement) {
+      const siblings = Array.from(current.parentElement.children).filter(s => s.localName === current.localName);
+      part += '[' + (siblings.indexOf(current) + 1) + ']';
+    }
+    path.unshift(part);
+    current = current.parentElement;
+  }
+  const cssSelector = css && root.querySelectorAll(css).length === 1 && root.querySelector(css) === el ? css : null;
+  const sensitiveTerms = /password|passwd|secret|token|credential|api[_-]?key|cc[_-]?number|card[_-]?number|cvc|cvv|(?:^|[_-])otp(?:$|[_-])/i;
+  const autocomplete = String(el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
+  const sensitive = ['password', 'hidden', 'file'].includes(String(el.type || '').toLowerCase())
+    || autocomplete.some(value => ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc', 'cc-exp'].includes(value))
+    || ['id', 'name', 'aria-label', 'placeholder'].some(name => sensitiveTerms.test(String(el.getAttribute(name) || '')));
+  return {css_selector: cssSelector, xpath: inDocument && path.length ? '/' + path.join('/') : null, tag: el.localName, sensitive,
+    attributes: Object.fromEntries(['id', 'data-testid', 'data-test', 'data-qa', 'role', 'aria-label']
+      .filter(name => el.hasAttribute(name)).map(name => [name, String(el.getAttribute(name)).slice(0, 200)]))};
+}"""

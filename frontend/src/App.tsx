@@ -8,6 +8,10 @@ import { AccessGrantCard } from './components/AccessGrantCard'
 import { ExecutionTimeline } from './components/ExecutionTimeline'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
+import { BookOpen } from 'lucide-react'
+import { PhantomLiveView } from './components/PhantomLiveView'
+import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
+import { CompilePlaybookAction } from './components/CompilePlaybookAction'
 import type { RunAction } from './components/ExecutionTimeline'
 import { useChat } from './hooks/useChat'
 import { useRunController } from './hooks/useRunController'
@@ -103,6 +107,7 @@ export default function App() {
   const [savingWorkspace, setSavingWorkspace] = useState(false)
   const workspaceGenerationRef = useRef(0)
   const [showSettings, setShowSettings] = useState(false)
+  const [showPlaybooks, setShowPlaybooks] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | undefined>(undefined)
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
   const [guideDismissed, setGuideDismissed] = useState(readGuideDismissed)
@@ -516,7 +521,7 @@ export default function App() {
     }
   }
 
-  const handleSend = (text: string, attachments: UploadedAttachment[] = []) => {
+  const handleSend = (text: string, attachments: UploadedAttachment[] = [], playbookId?: string, playbookParameters?: Record<string, unknown>) => {
     if (savingWorkspace) return
     const generation = workspaceGenerationRef.current
     sendMessage(text, attachments, (newConvId) => {
@@ -525,7 +530,7 @@ export default function App() {
       activeConvIdRef.current = newConvId
       setActiveConvId(newConvId)
       loadConversations()
-    }, activeConvId ? undefined : draftWorkspaceDir || undefined)
+    }, activeConvId ? undefined : draftWorkspaceDir || undefined, undefined, playbookId ? { id: playbookId, parameters: playbookParameters } : undefined)
   }
 
   // A new chat gets its id from the server while its first reply runs.
@@ -670,7 +675,7 @@ export default function App() {
         status={!isBackendReady ? 'starting' : isStreaming ? 'working' : 'ready'}
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
-        actions={activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
+        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1.5 text-xs text-neutral-300 hover:bg-white/[0.06]" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
           legacyUndo={(() => {
                 const run = runController.snapshot
                 const lastMessage = messages[messages.length - 1]
@@ -687,7 +692,7 @@ export default function App() {
                   </details>
                 )
               })()}
-        />}
+        />}</>}
       />
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
@@ -738,6 +743,16 @@ export default function App() {
                   onDismiss={readiness.modelReady ? dismissGuide : undefined}
                 />
               ) : undefined}
+              afterMessages={(() => {
+                const latest = messages[messages.length - 1]
+                const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
+                const snapshot = runController.snapshot
+                const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
+                  && !isStreaming && (latest.runId === snapshot.run_id
+                    || String(snapshot.assistant_message_id ?? '') === latest.id))
+                if (!matchesRun || !snapshot || !sourcePrompt) return null
+                return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
+              })()}
             />
             {executionDetail === 'developer' && (
               <div className="max-h-64 shrink-0 overflow-y-auto pb-2">
@@ -826,6 +841,9 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      <PhantomLiveView run={runController.snapshot} />
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>

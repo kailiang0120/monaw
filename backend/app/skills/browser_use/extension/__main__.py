@@ -25,7 +25,7 @@ from .common import configured_port, installed_extension_dir, manifest_version, 
 from .install import ensure_pairing_port, write_connection_status
 from .session import ToolError
 from .tools_schema import TOOL_DEFINITIONS
-from .toolset import BrowserTools, ToolOutput
+from .toolset import ActionPreflightError, BrowserTools, ToolOutput
 
 logger = logging.getLogger("monaw.browser_extension")
 
@@ -88,6 +88,17 @@ def build_server(tools: BrowserTools, ensure_listening) -> Server:
             return _result(await tools.call(name, arguments or {}))
         except jsonschema.ValidationError:
             return _error("Browser arguments do not match the tool schema.")
+        except ActionPreflightError as exc:
+            if name == "__monaw_action_context" and exc.reason_code in {"locator_not_found", "locator_ambiguous"}:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=str(exc))],
+                    isError=True,
+                    structuredContent={"action_preflight_failure": {
+                        "reason_code": exc.reason_code,
+                        "action_executed": False,
+                    }},
+                )
+            return _error(str(exc), str((arguments.get("__monaw_authorization") or {}).get("action_id") or ""))
         except ToolError as exc:
             return _error(str(exc), str((arguments.get("__monaw_authorization") or {}).get("action_id") or ""))
         except ExtensionError as exc:

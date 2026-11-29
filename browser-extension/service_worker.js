@@ -25,6 +25,10 @@ let retryTimer = null;
 let retryDelay = 1000;
 let keepaliveTimer = null;
 const attached = new Set();
+// Service worker request handlers can overlap while awaiting Chrome APIs.
+// Serialize read-modify-write operations so concurrent window creation and
+// removal cannot overwrite each other's Phantom window IDs.
+let phantomWindowMutationQueue = Promise.resolve();
 
 async function readPairing() {
   try {
@@ -157,7 +161,7 @@ async function onClose(ws, event) {
   scheduleRetry();
 }
 
-function tabSummary(tab, focusedWindowId) {
+function tabSummary(tab, focusedWindowId, phantom = false) {
   return {
     id: tab.id,
     windowId: tab.windowId,
@@ -167,7 +171,41 @@ function tabSummary(tab, focusedWindowId) {
     focusedWindow: tab.windowId === focusedWindowId,
     status: tab.status || '',
     groupId: tab.groupId ?? -1,
+    phantom,
   };
+}
+
+async function readPhantomWindowIds() {
+  const stored = await chrome.storage.session.get('phantomWindowIds');
+  return new Set(Array.isArray(stored.phantomWindowIds) ? stored.phantomWindowIds : []);
+}
+
+async function getPhantomWindowIds() {
+  await phantomWindowMutationQueue;
+  return readPhantomWindowIds();
+}
+
+function updatePhantomWindow(windowId, shouldExist) {
+  const mutation = phantomWindowMutationQueue.then(async () => {
+    const ids = await readPhantomWindowIds();
+    if (shouldExist) {
+      // The window can close before its create request finishes. Do not write
+      // a stale ID after the onRemoved event has already run.
+      try {
+        await chrome.windows.get(windowId);
+      } catch {
+        ids.delete(windowId);
+        await chrome.storage.session.set({ phantomWindowIds: [...ids] });
+        return;
+      }
+      ids.add(windowId);
+    } else {
+      ids.delete(windowId);
+    }
+    await chrome.storage.session.set({ phantomWindowIds: [...ids] });
+  });
+  phantomWindowMutationQueue = mutation.catch(() => {});
+  return mutation;
 }
 
 async function focusedWindowId() {
@@ -222,12 +260,25 @@ async function handle(method, params) {
     case 'tabs.list': {
       const windowId = await focusedWindowId();
       const tabs = await chrome.tabs.query({});
-      return tabs.map((tab) => tabSummary(tab, windowId));
+      const phantomWindows = await getPhantomWindowIds();
+      return tabs.map((tab) => tabSummary(tab, windowId, phantomWindows.has(tab.windowId)));
     }
     case 'tabs.create': {
-      const tab = await chrome.tabs.create({ url: 'about:blank', active: params.active !== false });
+      let tab;
+      if (params.phantom === true) {
+        // A dedicated, unfocused window keeps automation tabs separate from
+        // the user's browsing window while retaining the same Chrome profile.
+        const window = await chrome.windows.create({
+          url: 'about:blank', focused: false, state: 'normal',
+        });
+        await updatePhantomWindow(window.id, true);
+        tab = window.tabs?.[0] || (await chrome.tabs.query({ windowId: window.id }))[0];
+        if (!tab?.id) throw new Error('Chrome did not create the Monaw background window tab.');
+      } else {
+        tab = await chrome.tabs.create({ url: 'about:blank', active: params.active !== false });
+      }
       await addToGroup(tab);
-      return tabSummary(tab, await focusedWindowId());
+      return tabSummary(tab, await focusedWindowId(), params.phantom === true);
     }
     case 'tabs.activate': {
       const tab = await chrome.tabs.update(requireTabId(params), { active: true });
@@ -263,6 +314,10 @@ chrome.debugger.onDetach.addListener((source, reason) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   attached.delete(tabId);
   if (socket) send(socket, { type: 'event', event: 'tab.removed', tabId });
+});
+
+chrome.windows.onRemoved.addListener((windowId) => {
+  updatePhantomWindow(windowId, false).catch(() => {});
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
