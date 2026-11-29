@@ -1216,8 +1216,21 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                         check_cancelled()
                     check_cancelled()
                     # set_edit_text uses the UIA Value pattern without focusing
-                    # the control. Append by setting the verified full value.
-                    child.set_edit_text(value_to_set)
+                    # the control. Non-Edit UIA controls (Document, ComboBox,
+                    # Spinner) expose iface_value.SetValue directly.
+                    if hasattr(child, "set_edit_text"):
+                        child.set_edit_text(value_to_set)
+                    else:
+                        from pywinauto.uia_defines import NoPatternInterfaceError
+
+                        if not (hasattr(type(child), "iface_value") or hasattr(child, "iface_value")):
+                            raise NoPatternInterfaceError("ValuePattern unavailable")
+                        iface_value = child.iface_value
+                        if iface_value is None:
+                            raise NoPatternInterfaceError("ValuePattern unavailable")
+                        if hasattr(child, "is_enabled") and not child.is_enabled():
+                            raise RuntimeError("The target control is disabled.")
+                        iface_value.SetValue(value_to_set)
                     method = "uia_value"
                 except ToolCancelled:
                     raise
@@ -1269,6 +1282,16 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                 except ToolCancelled:
                     raise
                 except Exception as exc:
+                    from pywinauto.uia_defines import NoPatternInterfaceError
+
+                    if isinstance(exc, NoPatternInterfaceError):
+                        return json.dumps({
+                            "status": "error",
+                            "reason_code": "uia_invoke_pattern_unavailable",
+                            "error": "This control has no UIA Invoke pattern; pointer input was not attempted.",
+                            "target": summary,
+                            "matched_window": matched_window,
+                        })
                     return json.dumps({"status": "error", "reason_code": "action_completion_unknown", "error": str(exc), "instruction": "Inspect current state before retrying; invocation may have completed."})
                 return json.dumps({
                     "status": "ok",

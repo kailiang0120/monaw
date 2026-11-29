@@ -49,9 +49,9 @@ interface ChatStreamHandlers {
 }
 
 export type PlaybookStreamEvent =
-  | { type: 'start'; playbook_id: string; name: string }
+  | { type: 'start'; playbook_id: string; name: string; match?: 'selected' | 'exact' | 'semantic' }
   | { type: 'healed'; playbook_id: string; step: number; version: number }
-  | { type: 'complete'; playbook_id: string; status: 'ok' | 'error' | 'needs_review'; failed_step?: number; healed_steps: Array<{ step: number; version: number }> }
+  | { type: 'complete'; playbook_id: string; status: 'ok' | 'error' | 'needs_review' | 'cancelled'; failed_step?: number; healed_steps: Array<{ step: number; version: number }> }
 
 interface DoneEvent {
   conversation_id?: string
@@ -162,13 +162,14 @@ function dispatchSseEvent(
       handlers.onRetry?.(json)
     } else if (eventType === 'playbook_start' && typeof json.playbook_id === 'string' && typeof json.name === 'string') {
       bumpEvt(state, 'playbook_start')
-      handlers.onPlaybookEvent?.({ type: 'start', playbook_id: json.playbook_id, name: json.name })
+      handlers.onPlaybookEvent?.({ type: 'start', playbook_id: json.playbook_id, name: json.name,
+        ...(['selected', 'exact', 'semantic'].includes(json.match) ? { match: json.match } : {}) })
     } else if (eventType === 'playbook_healed' && typeof json.playbook_id === 'string'
       && Number.isInteger(json.step) && Number.isInteger(json.version)) {
       bumpEvt(state, 'playbook_healed')
       handlers.onPlaybookEvent?.({ type: 'healed', playbook_id: json.playbook_id, step: json.step, version: json.version })
     } else if (eventType === 'playbook_complete' && typeof json.playbook_id === 'string'
-      && ['ok', 'error', 'needs_review'].includes(json.status) && Array.isArray(json.healed_steps)) {
+      && ['ok', 'error', 'needs_review', 'cancelled'].includes(json.status) && Array.isArray(json.healed_steps)) {
       const healedSteps = json.healed_steps.filter((item: unknown): item is { step: number; version: number } =>
         !!item && typeof item === 'object' && Number.isInteger((item as { step?: unknown }).step)
         && Number.isInteger((item as { version?: unknown }).version))

@@ -220,6 +220,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         }),
     },
     {
+        "name": "scroll",
+        "description": "Scroll the viewport of an explicit Phantom page using a bounded background wheel event at its center. This can also scroll a nested element under that point. It never activates the window.",
+        "inputSchema": _schema({
+            "pageId": _PAGE_ID,
+            "deltaX": {"type": "number", "minimum": -2000, "maximum": 2000, "description": "Horizontal scroll in CSS pixels; default 0."},
+            "deltaY": {"type": "number", "minimum": -2000, "maximum": 2000, "description": "Vertical scroll in CSS pixels; positive scrolls down."},
+            "includeSnapshot": _INCLUDE_SNAPSHOT,
+        }, ["pageId", "deltaY"]),
+    },
+    {
         "name": "hover",
         "description": "Hover over the provided element",
         "inputSchema": _schema({"pageId": _PAGE_ID, "uid": _UID, "includeSnapshot": _INCLUDE_SNAPSHOT}, ["uid"]),

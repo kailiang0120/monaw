@@ -682,7 +682,8 @@ class ToolBatchRunner:
         """
         results: list[dict] = []
         for call in calls:
-            if self.lifecycle.pause_requested or self.lifecycle.review_requested:
+            if (self.lifecycle.pause_requested or self.lifecycle.review_requested
+                    or (self.steering is not None and self.steering.pending)):
                 break
             prepared = self._prepare(call, {})
             if prepared.rejection is not None or not prepared.policy_decision.allowed:

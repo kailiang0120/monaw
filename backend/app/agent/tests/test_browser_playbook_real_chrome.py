@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -215,6 +216,12 @@ async def _record_compile_replay(page_websocket, fixture_url, tmp_path):
                 binding = context_result.structured_content["browser_action_context"]
                 result = await tools.call(short_name, {**args, "__monaw_authorization":binding})
                 payload = _serialized_tool_result(result)
+                if short_name == "take_screenshot" and result.images:
+                    image_path = tmp_path / "repair-real-chrome.png"
+                    image_path.write_bytes(base64.b64decode(result.images[0]["data"]))
+                    data = json.loads(payload)
+                    data["images"] = [{"path": str(image_path), "mime_type": result.images[0]["mimeType"]}]
+                    payload = json.dumps(data)
                 return [{"status":"complete", "output":payload}]
 
         runner = BrowserToolRunner()
@@ -235,9 +242,11 @@ async def _record_compile_replay(page_websocket, fixture_url, tmp_path):
         # bounded repair against Chrome's actual current DOM and resolver.
         class RepairModel:
             calls = 0
+            _supports_vision = True
             async def chat(self, **kwargs):
                 self.calls += 1
                 assert "fresh_page_snapshot" in kwargs["messages"][0]["content"]
+                assert kwargs["messages"][0]["images"][0]["path"] == str(tmp_path / "repair-real-chrome.png")
                 return json.dumps({"locator":{"cssSelector":"#email-v2", "origin":origin}})
 
         class ChangedBrowserRunner(BrowserToolRunner):
@@ -257,13 +266,135 @@ async def _record_compile_replay(page_websocket, fixture_url, tmp_path):
                 return response
 
         changed = ChangedBrowserRunner()
-        with patch("app.agent.database.get_db", return_value=database):
+        with patch("app.agent.database.get_db", return_value=database), patch(
+                "app.agent.tool_observations.configured_screenshots_dir", return_value=tmp_path):
             repaired = await replay_in_turn(book, {}, changed)
         assert repaired["status"] == "ok", repaired
         assert changed.llm_client.calls == 1
         assert repaired["healed_steps"] == [{"step":1, "version":2}]
         updated = store.get(book["id"])
         assert updated["steps"][1]["args_template"]["locator"]["cssSelector"] == "#email-v2"
+
+        # A missing assertion selector can use a pre-authorized alternative
+        # without repeating the save action that produced the success message.
+        assertion_book = dict(compiled)
+        assertion_book["steps"] = [dict(step) for step in compiled["steps"]]
+        assertion_book["steps"][-1]["assertions"] = [{
+            "type":"element_exists", "locator":{"origin":origin, "cssSelector":"#old-success"},
+            "secondary_locator":{"origin":origin, "cssSelector":"#success"},
+        }]
+        assertion_book = store.save(assertion_book)
+        class AssertionRunner(BrowserToolRunner):
+            def __init__(self):
+                self.names = []
+            async def replay_playbook_steps(self, calls):
+                self.names.append(calls[0]["name"])
+                try:
+                    return await super().replay_playbook_steps(calls)
+                except ToolError as exc:
+                    # The extension's MCP server serializes this same ToolError.
+                    return [{"status":"complete", "output":json.dumps({"is_error":True,
+                        "content":[{"type":"text", "text":str(exc)}]})}]
+        assertion_runner = AssertionRunner()
+        with patch("app.agent.database.get_db", return_value=database):
+            assertion_replay = await replay_in_turn(assertion_book, {}, assertion_runner)
+        assert assertion_replay["status"] == "ok", assertion_replay
+        assert assertion_runner.names.count("mcp__chrome-devtools__click") == 1
+        assert assertion_runner.names.count("mcp__chrome-devtools__resolve_locator") == 2
+        created = json.loads(assertion_replay["results"][0]["output"])["structured_content"]["page_id"]
+        assert await bridge.evaluate(tools.pages.tab_for_page(created), "window.sent") == 1
+        assert store.get(assertion_book["id"])["steps"][-1]["assertions"][0]["locator"]["cssSelector"] == "#success"
+
+        # The real page changes its URL after one save. A user-authorized
+        # alternate may update the assertion, but must never repeat the click.
+        url_book = dict(compiled)
+        url_book["steps"] = [dict(step) for step in compiled["steps"]]
+        url_book["steps"][-1]["assertions"] = [{"type":"url_contains", "origin":origin,
+                                                  "value":"/old-done", "secondary_value":"/done"}]
+        url_book = store.save(url_book)
+        url_runner = AssertionRunner()
+        with patch("app.agent.database.get_db", return_value=database):
+            url_replay = await replay_in_turn(url_book, {}, url_runner)
+        assert url_replay["status"] == "ok", url_replay
+        assert url_runner.names.count("mcp__chrome-devtools__click") == 1
+        created = json.loads(url_replay["results"][0]["output"])["structured_content"]["page_id"]
+        assert await bridge.evaluate(tools.pages.tab_for_page(created), "window.sent") == 1
+        assert store.get(url_book["id"])["steps"][-1]["assertions"][0]["value"] == "/done"
+
+        # The model may repair an assertion only when a freshly resolved CSS
+        # target has the exact role/name already supplied by the author.
+        semantic_book = dict(compiled)
+        semantic_book["steps"] = [dict(step) for step in compiled["steps"]]
+        semantic_book["steps"][-1]["assertions"] = [{
+            "type":"element_exists", "locator":{"origin":origin, "cssSelector":"#old-success"},
+            "secondary_locator":{"origin":origin, "role":"status", "name":"Export complete"},
+        }]
+        semantic_book = store.save(semantic_book)
+        class AssertionModel:
+            calls = 0
+            _supports_vision = True
+            async def chat(self, **kwargs):
+                self.calls += 1
+                request = json.loads(kwargs["messages"][0]["content"])
+                assert request["required_role"] == "status" and request["required_name"] == "Export complete"
+                assert kwargs["messages"][0]["images"][0]["path"] == str(tmp_path / "repair-real-chrome.png")
+                return json.dumps({"cssSelector":"#new-success"})
+        class SemanticAssertionRunner(AssertionRunner):
+            def __init__(self):
+                super().__init__()
+                self.llm_client = AssertionModel()
+                self.page_id = None
+            async def replay_playbook_steps(self, calls):
+                result = await super().replay_playbook_steps(calls)
+                name = calls[0]["name"]
+                if name.endswith("new_page"):
+                    self.page_id = json.loads(result[0]["output"])["structured_content"]["page_id"]
+                elif name.endswith("click"):
+                    tab = tools.pages.tab_for_page(self.page_id)
+                    await bridge.evaluate(tab, """(() => {
+                        for (const id of ['new-success', 'duplicate-success']) {
+                            const el = document.createElement('div'); el.id = id;
+                            el.setAttribute('role', 'status'); el.setAttribute('aria-label', 'Export complete');
+                            document.body.appendChild(el);
+                        }
+                    })()""")
+                return result
+        semantic_runner = SemanticAssertionRunner()
+        with patch("app.agent.database.get_db", return_value=database), patch(
+                "app.agent.tool_observations.configured_screenshots_dir", return_value=tmp_path):
+            semantic_replay = await replay_in_turn(semantic_book, {}, semantic_runner)
+        assert semantic_replay["status"] == "ok", semantic_replay
+        assert semantic_runner.llm_client.calls == 1
+        assert semantic_runner.names.count("mcp__chrome-devtools__click") == 1
+        assert await bridge.evaluate(tools.pages.tab_for_page(semantic_runner.page_id), "window.sent") == 1
+        stored_assertion = store.get(semantic_book["id"])["steps"][-1]["assertions"][0]
+        assert stored_assertion["locator"]["cssSelector"] == "#new-success"
+        assert stored_assertion["secondary_locator"]["name"] == "Export complete"
+
+        # Step-output dataflow against real Chrome: read the current page origin
+        # via get_page_info and bind it into the fill step and url_contains assertion.
+        dataflow_book = store.save({
+            "name": "Real Chrome dataflow",
+            "trigger_intent": "real chrome dataflow",
+            "steps": [
+                {"step_id": "open", "tool": "mcp__chrome-devtools__new_page",
+                 "args_template": {"url": fixture_url, "phantom": True, "includeSnapshot": False}},
+                {"step_id": "info", "tool": "mcp__chrome-devtools__get_page_info", "args_template": {},
+                 "outputs": {"page_origin": {"from": "json_path", "path": ["origin"], "max_length": 120}}},
+                {"step_id": "fill_note", "tool": "mcp__chrome-devtools__fill",
+                 "args_template": {"pageOrigin": origin, "locator": {"cssSelector": "#email", "origin": origin},
+                                   "value": "from-{{steps.info.page_origin}}", "includeSnapshot": False}},
+                {"step_id": "save_note", "tool": "mcp__chrome-devtools__click",
+                 "args_template": {"pageOrigin": origin, "locator": {"role": "button", "name": "Save draft", "origin": origin},
+                                   "includeSnapshot": False},
+                 "assertions": [{"type": "url_contains", "origin": origin, "value": "/done"}]},
+            ],
+        })
+        dataflow_runner = AssertionRunner()
+        dataflow_replay = await replay_in_turn(dataflow_book, {}, dataflow_runner)
+        assert dataflow_replay["status"] == "ok", dataflow_replay
+        dataflow_page = json.loads(dataflow_replay["results"][0]["output"])["structured_content"]["page_id"]
+        assert await bridge.evaluate(tools.pages.tab_for_page(dataflow_page), "document.querySelector('#email').value") == f"from-{origin}"
         database.close()
         bridge.reader.cancel()
         await asyncio.gather(bridge.reader, return_exceptions=True)

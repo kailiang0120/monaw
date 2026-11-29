@@ -96,6 +96,9 @@ unauthenticated runtime endpoint.
 | `DELETE` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}/export` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/parameter-sources` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/semantic-routing` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/trigger-examples` | `agent:run` | `stream/file/none` |
 | `POST` | `/api/privacy/delete-data` | `agent:run` | `DataDeletionResult` |
 | `GET` | `/api/runs` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}` | `runs:read` | `stream/file/none` |

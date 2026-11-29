@@ -8,6 +8,7 @@ import pytest
 from app.agent.database import Database
 from app.agent.playbooks import (PlaybookStore, bind_parameters, get_successful_trace,
                                  compile_trace_with_llm, match_playbook, record_tool_attempt,
+                                 match_playbook_semantically, match_playbook_with_ambiguity,
                                  replay_in_turn, replay_playbook, validate_playbook)
 from app.agent.migrations.runner import apply_migrations
 
@@ -16,6 +17,121 @@ def fixture_playbook():
     return {"name": "Search", "trigger_intent": "Search for a term", "parameters_schema": {
         "type": "object", "properties": {"term": {"type": "string"}}, "required": ["term"]},
         "steps": [{"tool": "browser_fetch", "args_template": {"url": "https://example.com/?q={{term}}"}}]}
+
+
+def test_semantic_matching_requires_opt_in_and_validates_model_output(tmp_path):
+    db = Database(tmp_path / "semantic.db")
+    db.init_db()
+    store = PlaybookStore(db)
+    book = fixture_playbook()
+    book["trigger_intent"] = "search for {{term}}"
+    book["steps"][0]["args_template"]["private_note"] = "do-not-send-to-model"
+    saved = store.save(book)
+
+    class Model:
+        response = ""
+        calls = 0
+        async def chat(self, messages, **_kwargs):
+            self.calls += 1
+            assert "do-not-send-to-model" not in messages[0]["content"]
+            return self.response
+    model = Model()
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, model)) is None
+    assert model.calls == 0
+    saved["parameters_schema"]["x-monaw-semantic-routing"] = True
+    saved = store.save(saved, saved["id"], expected_version=saved["version"])
+    for result in (
+        "not json", {"matches": []}, {"matches": [{"id": "missing", "parameters": {"term": "green tea"}}]},
+        {"matches": [{"id": saved["id"], "parameters": {"term": "invented"}}]},
+        {"matches": [{"id": saved["id"], "parameters": {"term": "green tea", "other": "tea"}}]},
+        {"matches": [{"id": saved["id"], "parameters": {"term": "green tea"}}] * 2},
+    ):
+        model.response = result if isinstance(result, str) else json.dumps(result)
+        assert asyncio.run(match_playbook_semantically("look up green tea", store, model)) is None
+    model.response = json.dumps({"matches": [{"id": saved["id"], "parameters": {"term": "green tea"}}]})
+    match = asyncio.run(match_playbook_semantically("look up green tea", store, model))
+    assert match["id"] == saved["id"] and match["_matched_parameters"] == {"term": "green tea"}
+
+    class ConcurrentChange(Model):
+        async def chat(self, messages, **kwargs):
+            item = store.get(saved["id"])
+            item["parameters_schema"]["x-monaw-semantic-routing"] = False
+            store.save(item, item["id"], expected_version=item["version"])
+            return model.response
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, ConcurrentChange())) is None
+    item = store.get(saved["id"])
+    item["parameters_schema"]["x-monaw-semantic-routing"] = True
+    store.save(item, item["id"], expected_version=item["version"])
+    class ConcurrentAddition(Model):
+        async def chat(self, *_args, **_kwargs):
+            other = fixture_playbook()
+            other["parameters_schema"]["x-monaw-semantic-routing"] = True
+            added = store.save(other)
+            self.added_id = added["id"]
+            return model.response
+    adding = ConcurrentAddition()
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, adding)) is None
+    store.delete(adding.added_id)
+    class NewExactMatch(Model):
+        async def chat(self, *_args, **_kwargs):
+            other = fixture_playbook()
+            other["trigger_intent"] = "look up {{term}}"
+            added = store.save(other)
+            self.added_id = added["id"]
+            return model.response
+    exact = NewExactMatch()
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, exact)) is None
+    store.delete(exact.added_id)
+    class BrokenModel(Model):
+        async def chat(self, *_args, **_kwargs):
+            raise TimeoutError("provider unavailable")
+    item = store.get(saved["id"])
+    item["parameters_schema"]["x-monaw-semantic-routing"] = True
+    item["parameters_schema"]["properties"]["term"]["maxLength"] = 3
+    store.save(item, item["id"], expected_version=item["version"])
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, model)) is None
+    assert asyncio.run(match_playbook_semantically("look up green tea", store, BrokenModel())) is None
+    db.close()
+
+
+def test_semantic_matching_preserves_ambiguous_exact_templates(tmp_path):
+    db = Database(tmp_path / "ambiguity.db")
+    db.init_db()
+    store = PlaybookStore(db)
+    book = fixture_playbook()
+    book["trigger_intent"] = "search {{term}}"
+    book["parameters_schema"]["x-monaw-semantic-routing"] = True
+    store.save(book)
+    store.save(book)
+    assert match_playbook_with_ambiguity("search tea", store) == (None, True)
+    store.save({"name": "Literal", "trigger_intent": "Compare tea and coffee and milk", "steps": [
+        {"tool": "browser_fetch", "args_template": {}}]})
+    store.save({"name": "Template", "trigger_intent": "Compare {{first}} and {{second}}",
+        "parameters_schema": {"type": "object", "properties": {"first": {"type": "string"}, "second": {"type": "string"}}},
+        "steps": [{"tool": "browser_fetch", "args_template": {}}]})
+    assert match_playbook_with_ambiguity("Compare tea and coffee and milk", store) == (None, True)
+    db.close()
+
+
+def test_semantic_routing_preference_uses_versioned_updates(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app.api.routes import playbooks as routes
+    db = Database(tmp_path / "semantic-api.db")
+    db.init_db()
+    monkeypatch.setattr(routes, "get_db", lambda: db)
+    store = PlaybookStore(db)
+    saved = store.save(fixture_playbook())
+    payload = routes.SemanticRoutingUpdate(expected_version=saved["version"], enabled=True)
+    updated = routes.update_semantic_routing(saved["id"], payload)
+    assert updated["parameters_schema"]["x-monaw-semantic-routing"] is True
+    with pytest.raises(HTTPException) as conflict:
+        routes.update_semantic_routing(saved["id"], payload)
+    assert conflict.value.status_code == 409
+    bad = fixture_playbook()
+    bad["parameters_schema"]["x-monaw-semantic-routing"] = "true"
+    with pytest.raises(ValueError, match="semantic routing must be a boolean"):
+        validate_playbook(bad)
+    db.close()
 
 
 def test_playbook_migration_and_store_roundtrip(tmp_path):
@@ -34,6 +150,88 @@ def test_parameters_are_typed_and_unknown_keys_rejected():
     assert bind_parameters(book["steps"][0]["args_template"], {"term": "tea"}, book["parameters_schema"])["url"].endswith("q=tea")
     with pytest.raises(ValueError):
         bind_parameters({}, {"unexpected": 1}, book["parameters_schema"])
+
+
+def test_explicit_date_source_is_resolved_at_replay_and_can_be_overridden(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 23, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.agent.playbooks.datetime", FrozenDatetime)
+    book = {"name": "Daily report", "trigger_intent": "prepare daily report",
+            "trigger_examples": ["create the daily report", "create report {{report_date}}"],
+            "parameters_schema": {"type": "object", "properties": {
+                "report_date": {"type": "string", "format": "date", "x-monaw-source": "utc_date"}},
+                "required": ["report_date"]},
+            "steps": [{"tool": "browser_fetch", "args_template": {"date": "{{report_date}}"}},
+                      {"tool": "browser_fetch", "args_template": {"date": "{{report_date}}"}}]}
+    db = Database(tmp_path / "dates.db")
+    db.init_db()
+    store = PlaybookStore(db)
+    store.save(book)
+    assert match_playbook("create the daily report", store) is not None
+    assert match_playbook("create report 2026-01-02", store)["_matched_parameters"] == {"report_date": "2026-01-02"}
+    assert match_playbook("create report tomorrow", store) is None
+    observed = []
+    async def invoke(_name, arguments):
+        observed.append(arguments["date"])
+        return {"status": "ok"}
+    assert asyncio.run(replay_playbook(book, {}, invoke))["status"] == "ok"
+    assert asyncio.run(replay_playbook(book, {"report_date": "2026-01-02"}, invoke))["status"] == "ok"
+    assert observed == ["2026-11-29", "2026-11-29", "2026-01-02", "2026-01-02"]
+    assert store.list()[0]["parameters_schema"]["properties"]["report_date"]["x-monaw-source"] == "utc_date"
+    db.close()
+
+
+def test_automatic_date_sources_must_be_explicit_valid_string_sources():
+    book = fixture_playbook()
+    for source in ("unknown", [], {"name": "utc_date"}):
+        book["parameters_schema"]["properties"]["term"]["x-monaw-source"] = source
+        with pytest.raises(ValueError, match="automatic parameter sources"):
+            validate_playbook(book)
+    book["parameters_schema"]["properties"]["term"] = {"type": "integer", "x-monaw-source": "utc_date"}
+    with pytest.raises(ValueError, match="automatic parameter sources"):
+        validate_playbook(book)
+
+
+def test_local_and_utc_dates_share_one_instant_per_replay(monkeypatch):
+    from datetime import datetime, timezone
+    class FrozenDatetime(datetime):
+        calls = 0
+        @classmethod
+        def now(cls, tz=None):
+            cls.calls += 1
+            return cls(2026, 11, 29, 23, 59, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.agent.playbooks.datetime", FrozenDatetime)
+    book = {"name": "Dates", "trigger_intent": "show dates", "parameters_schema": {
+        "type": "object", "properties": {
+            "local": {"type": "string", "x-monaw-source": "local_date"},
+            "utc": {"type": "string", "x-monaw-source": "utc_date"}}, "required": ["local", "utc"]},
+        "steps": [{"tool": "datetime", "args_template": {"local": "{{local}}", "utc": "{{utc}}"}}]}
+    seen = []
+    async def invoke(_tool, args):
+        seen.append(args)
+        return {"status": "ok"}
+    assert asyncio.run(replay_playbook(book, {}, invoke))["status"] == "ok"
+    assert FrozenDatetime.calls == 1
+    expected_local = datetime(2026, 11, 29, 23, 59, tzinfo=timezone.utc).astimezone().date().isoformat()
+    assert seen == [{"local": expected_local, "utc": "2026-11-29"}]
+
+
+def test_unavailable_clock_stops_before_any_replay_action(monkeypatch):
+    class BrokenClock:
+        @classmethod
+        def now(cls, _tz=None):
+            raise OSError("clock unavailable")
+    monkeypatch.setattr("app.agent.playbooks.datetime", BrokenClock)
+    book = {"name": "Today", "trigger_intent": "report", "parameters_schema": {
+        "type": "object", "properties": {"date": {"type": "string", "x-monaw-source": "utc_date"}}},
+        "steps": [{"tool": "datetime", "args_template": {"date": "{{date}}"}}]}
+    async def invoke(_tool, _args):
+        pytest.fail("no action should run when the clock is unavailable")
+    result = asyncio.run(replay_playbook(book, {}, invoke))
+    assert result["status"] == "error" and result["no_actions_run"] is True
 
 
 def test_parameter_schema_constraints_and_malformed_schemas_are_enforced():
@@ -86,6 +284,25 @@ def test_replay_stops_at_first_failed_step_without_retry():
     assert invoked == ["browser_fetch"]
 
 
+def test_replay_checks_all_parameter_bindings_before_any_action():
+    book = {"name": "Two steps", "trigger_intent": "run two steps", "parameters_schema": {
+        "type": "object", "properties": {"later": {"type": "string"}}}, "steps": [
+            {"tool": "datetime", "args_template": {}},
+            {"tool": "browser_fetch", "args_template": {"query": "{{later}}"}},
+        ]}
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        async def replay_playbook_steps(self, _calls):
+            pytest.fail("input must not be dispatched with an unbound later step")
+    result = asyncio.run(replay_in_turn(book, {}, Runner()))
+    assert result["status"] == "error" and result["no_actions_run"] is True
+    assert result["results"] == []
+    async def invoke(_tool, _args):
+        pytest.fail("input must not be dispatched with an unbound later step")
+    simple = asyncio.run(replay_playbook(book, {}, invoke))
+    assert simple["status"] == "error" and simple["no_actions_run"] is True
+
+
 def test_trace_blocks_compilation_after_unsupported_or_sensitive_steps():
     record_tool_attempt("run-a", "find the weather", "computer_functions_act", {"actions": []}, "{}", "ok")
     trace = get_successful_trace("run-a")
@@ -128,6 +345,45 @@ def test_desktop_trace_records_semantic_identity_without_runtime_ids():
                     "element_locator": {"automation_id": "editor", "control_type": "Edit"},
                     "action": {"type": "set_value", "value": "hello"}}
     validate_playbook({"name": "Notes", "trigger_intent": "write notes", "steps": trace["steps"]})
+
+
+def test_desktop_trace_splits_only_complete_supported_batches():
+    actions = [{"type": "set_value", "element_index": 1, "value": "first"},
+               {"type": "invoke", "element_index": 2}]
+    result = {"status": "ok", "window": {"process_name": "app.exe", "title": "Example"}, "results": [
+        {"action_index": 0, "action_type": "set_value", "input_completed": True,
+         "target": {"automation_id": "field", "control_type": "Edit", "is_password": False}},
+        {"action_index": 1, "action_type": "invoke", "input_completed": True,
+         "target": {"automation_id": "save", "control_type": "Button", "is_password": False}},
+    ]}
+    record_tool_attempt("desktop-batch-complete", "save", "computer_functions_act", {"actions": actions}, json.dumps(result), "ok")
+    trace = get_successful_trace("desktop-batch-complete")
+    assert not trace["compile_blocker"]
+    assert [step["args_template"]["element_locator"]["automation_id"] for step in trace["steps"]] == ["field", "save"]
+    assert [step["args_template"]["action"]["type"] for step in trace["steps"]] == ["set_value", "invoke"]
+    validate_playbook({"name": "Save", "trigger_intent": "save", "steps": trace["steps"]})
+
+    partial = {**result, "status": "error", "results": result["results"][:1]}
+    record_tool_attempt("desktop-batch-partial", "save", "computer_functions_act", {"actions": actions}, json.dumps(partial), "error")
+    trace = get_successful_trace("desktop-batch-partial")
+    assert trace["compile_blocker"] and not trace["steps"]
+    malformed = {**result, "results": [result["results"][0], {**result["results"][1], "input_completed": False}]}
+    record_tool_attempt("desktop-batch-malformed", "save", "computer_functions_act", {"actions": actions}, json.dumps(malformed), "ok")
+    trace = get_successful_trace("desktop-batch-malformed")
+    assert trace["compile_blocker"] and not trace["steps"]
+    inconsistent = {**result, "results": [result["results"][0], {**result["results"][1], "status": "error"}]}
+    record_tool_attempt("desktop-batch-inconsistent", "save", "computer_functions_act", {"actions": actions}, json.dumps(inconsistent), "ok")
+    trace = get_successful_trace("desktop-batch-inconsistent")
+    assert trace["compile_blocker"] and not trace["steps"]
+    unknown_target = {**result, "results": [result["results"][0], {**result["results"][1],
+        "target": {"automation_id": "save", "control_type": "Button"}}]}
+    record_tool_attempt("desktop-batch-unknown", "save", "computer_functions_act", {"actions": actions}, json.dumps(unknown_target), "ok")
+    trace = get_successful_trace("desktop-batch-unknown")
+    assert trace["compile_blocker"] and not trace["steps"]
+    unsupported_actions = [actions[0], {"type": "click", "x": 1, "y": 1}]
+    record_tool_attempt("desktop-batch-unsupported", "save", "computer_functions_act", {"actions": unsupported_actions}, json.dumps(result), "ok")
+    trace = get_successful_trace("desktop-batch-unsupported")
+    assert trace["compile_blocker"] and not trace["steps"]
 
 
 def test_desktop_replay_resolves_new_state_and_stops_for_ambiguous_controls():
@@ -183,7 +439,7 @@ def test_desktop_repair_rechecks_fresh_state_and_persists_only_locator(tmp_path,
             if call["name"] == "computer_functions_get_window_state":
                 payload = {"status": "ok", "state_id": "fresh", "window": {"process_name": "notepad.exe", "title": "Notes", "hwnd": 123},
                            "uia": {"status": "ok", "limit": 200, "elements": [
-                               {"index": 9, "automation_id": "new", "control_type": "Edit", "value": "private field value"}]}}
+                               {"index": 9, "automation_id": "new", "control_type": "Edit", "is_password": False, "value": "private field value"}]}}
             else:
                 payload = {"status": "ok", "completed_actions": 1}
             return [{"status": "complete", "output": json.dumps(payload)}]
@@ -290,6 +546,151 @@ def test_template_intent_router_binds_only_unique_string_parameters(tmp_path):
     db.close()
 
 
+def test_trigger_examples_route_only_unambiguous_valid_parameters(tmp_path):
+    db = Database(tmp_path / "examples.db")
+    db.init_db()
+    store = PlaybookStore(db)
+    book = fixture_playbook()
+    book["trigger_intent"] = "Search for {{term}}"
+    book["trigger_examples"] = ["Find {{term}}", "Search for {{term}}"]
+    book["parameters_schema"]["properties"]["term"]["maxLength"] = 12
+    saved = store.save(book)
+    assert store.get(saved["id"])["trigger_examples"] == book["trigger_examples"]
+    assert store.list()[0]["trigger_examples"] == book["trigger_examples"]
+    assert match_playbook("FIND green tea", store)["_matched_parameters"] == {"term": "green tea"}
+    assert match_playbook("Search for tea", store)["_matched_parameters"] == {"term": "tea"}
+    assert match_playbook("Find an excessively long search term", store) is None
+    other = fixture_playbook()
+    other["trigger_examples"] = ["Find {{term}}"]
+    store.save(other)
+    assert match_playbook("Find tea", store) is None
+    db.close()
+
+
+def test_trigger_examples_reject_unbounded_or_invalid_patterns():
+    book = fixture_playbook()
+    for example in ("{{term}}", "Find {{term}} and {{term}}", "Find {{other}}", "Find tea"):
+        book["trigger_examples"] = [example]
+        with pytest.raises(ValueError, match="trigger example"):
+            validate_playbook(book)
+
+
+def test_trigger_examples_api_updates_only_expected_version(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app.api.routes import playbooks as routes
+    db = Database(tmp_path / "trigger-api.db")
+    db.init_db()
+    monkeypatch.setattr(routes, "get_db", lambda: db)
+    saved = PlaybookStore(db).save(fixture_playbook())
+    payload = routes.TriggerExamplesUpdate(expected_version=saved["version"], trigger_examples=["Find {{term}}"])
+    updated = routes.update_trigger_examples(saved["id"], payload)
+    assert updated["trigger_examples"] == ["Find {{term}}"]
+    assert updated["steps"] == saved["steps"]
+    assert updated["version"] == saved["version"] + 1
+    with pytest.raises(HTTPException) as conflict:
+        routes.update_trigger_examples(saved["id"], payload)
+    assert conflict.value.status_code == 409
+    with pytest.raises(HTTPException) as invalid:
+        routes.update_trigger_examples(saved["id"], routes.TriggerExamplesUpdate(
+            expected_version=updated["version"], trigger_examples=["{{term}}"] ))
+    assert invalid.value.status_code == 422
+    assert PlaybookStore(db).get(saved["id"])["trigger_examples"] == ["Find {{term}}"]
+    db.close()
+
+
+def test_date_default_api_preserves_playbook_and_rejects_stale_updates(tmp_path, monkeypatch):
+    from fastapi import HTTPException
+    from app.api.routes import playbooks as routes
+    db = Database(tmp_path / "date-api.db")
+    db.init_db()
+    monkeypatch.setattr(routes, "get_db", lambda: db)
+    saved = PlaybookStore(db).save(fixture_playbook())
+    payload = routes.ParameterSourcesUpdate(expected_version=saved["version"], sources={"term": "local_date"})
+    updated = routes.update_parameter_sources(saved["id"], payload)
+    assert updated["parameters_schema"]["properties"]["term"]["x-monaw-source"] == "local_date"
+    assert updated["steps"] == saved["steps"]
+    with pytest.raises(HTTPException) as conflict:
+        routes.update_parameter_sources(saved["id"], payload)
+    assert conflict.value.status_code == 409
+    with pytest.raises(HTTPException) as invalid:
+        routes.update_parameter_sources(saved["id"], routes.ParameterSourcesUpdate(
+            expected_version=updated["version"], sources={"other": "utc_date"}))
+    assert invalid.value.status_code == 422
+    cleared = routes.update_parameter_sources(saved["id"], routes.ParameterSourcesUpdate(
+        expected_version=updated["version"], sources={"term": None}))
+    assert "x-monaw-source" not in cleared["parameters_schema"]["properties"]["term"]
+    restricted_book = fixture_playbook()
+    restricted_book["parameters_schema"]["properties"]["term"]["maxLength"] = 3
+    restricted = PlaybookStore(db).save(restricted_book)
+    with pytest.raises(HTTPException) as incompatible:
+        routes.update_parameter_sources(restricted["id"], routes.ParameterSourcesUpdate(
+            expected_version=restricted["version"], sources={"term": "utc_date"}))
+    assert incompatible.value.status_code == 422
+    assert "does not satisfy" in incompatible.value.detail
+    class BrokenClock:
+        @classmethod
+        def now(cls, _tz=None):
+            raise OSError("clock unavailable")
+    monkeypatch.setattr("app.agent.playbooks.datetime", BrokenClock)
+    with pytest.raises(HTTPException) as unavailable:
+        routes.update_parameter_sources(saved["id"], routes.ParameterSourcesUpdate(
+            expected_version=cleared["version"], sources={"term": "utc_date"}))
+    assert unavailable.value.status_code == 503
+    db.close()
+
+
+def test_playbook_settings_http_routes_require_agent_scope(tmp_path, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    from app.api.routes import playbooks as routes
+    from app.main import app
+    from app.security.control_plane import mint_control_token
+    db = Database(tmp_path / "http-playbooks.db")
+    db.init_db()
+    monkeypatch.setattr(routes, "get_db", lambda: db)
+    saved = PlaybookStore(db).save(fixture_playbook())
+    client = TestClient(app)
+    base = f"/api/playbooks/{saved['id']}"
+    body = {"expected_version": saved["version"], "sources": {"term": "utc_date"}}
+    assert client.patch(f"{base}/parameter-sources", json=body, headers={"Authorization": ""}).status_code == 401
+    semantic_body = {"expected_version": saved["version"], "enabled": True}
+    assert client.patch(f"{base}/semantic-routing", json=semantic_body, headers={"Authorization": ""}).status_code == 401
+    restricted = mint_control_token(os.environ["MONAW_CONTROL_SECRET"], scopes=["settings:read"],
+                                    session_id="read-only", profile_id="playbook-profile")
+    assert client.patch(f"{base}/parameter-sources", json=body, headers={"Authorization": f"Bearer {restricted}"}).status_code == 403
+    assert client.patch(f"{base}/semantic-routing", json=semantic_body, headers={"Authorization": f"Bearer {restricted}"}).status_code == 403
+    token = mint_control_token(os.environ["MONAW_CONTROL_SECRET"], scopes=["agent:run"],
+                               session_id="playbook-settings", profile_id="playbook-profile")
+    headers = {"Authorization": f"Bearer {token}"}
+    changed = client.patch(f"{base}/parameter-sources", json=body, headers=headers)
+    assert changed.status_code == 200, changed.text
+    examples = client.patch(f"{base}/trigger-examples", headers=headers, json={
+        "expected_version": changed.json()["version"], "trigger_examples": ["prepare today's report"]})
+    assert examples.status_code == 200, examples.text
+    assert examples.json()["parameters_schema"]["properties"]["term"]["x-monaw-source"] == "utc_date"
+    assert examples.json()["trigger_examples"] == ["prepare today's report"]
+    client.close()
+    db.close()
+
+
+def test_trigger_router_rejects_ambiguous_boundaries_and_interpretations(tmp_path):
+    db = Database(tmp_path / "ambiguity.db")
+    db.init_db()
+    store = PlaybookStore(db)
+    book = {"name": "Compare", "trigger_intent": "Compare {{first}} and {{second}}",
+            "trigger_examples": ["Compare {{second}} and {{first}}"],
+            "parameters_schema": {"type": "object", "properties": {
+                "first": {"type": "string"}, "second": {"type": "string"}}, "required": ["first", "second"]},
+            "steps": [{"tool": "datetime", "args_template": {}}]}
+    store.save(book)
+    assert match_playbook("Compare tea and coffee", store) is None
+    assert match_playbook("Compare tea and coffee and milk", store) is None
+    book["trigger_examples"] = ["Compare {{first}}{{second}}"]
+    with pytest.raises(ValueError, match="trigger example"):
+        validate_playbook(book)
+    db.close()
+
+
 def test_replay_binds_click_to_fresh_new_page_identity_in_memory():
     book = {"name": "Export", "trigger_intent": "export", "parameters_schema": {"type": "object", "properties": {}},
             "steps": [
@@ -361,6 +762,146 @@ def test_element_exists_assertion_uses_fresh_gated_resolver_binding():
     assert calls[-1]["arguments"] == {"pageId": 5, "role": "status", "name": "Export complete"}
 
 
+def test_assertion_uses_author_supplied_fallback_without_repeating_action(monkeypatch):
+    from app.agent.database import get_db
+    db = get_db()
+    store = PlaybookStore(db)
+    monkeypatch.setattr("app.agent.database.get_db", lambda: db)
+    origin = "https://example.test"
+    primary = {"origin": origin, "cssSelector": ".old-success"}
+    secondary = {"origin": origin, "role": "status", "name": "Export complete"}
+    book = store.save({"name": "Export", "trigger_intent": "export",
+        "parameters_schema": {"type": "object", "properties": {}}, "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin,
+                "locator": {"origin": origin, "role": "button", "name": "Export"}},
+             "assertions": [{"type": "element_exists", "locator": primary, "secondary_locator": secondary}]},
+        ]})
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        def __init__(self, failure="cssSelector did not match an element in the current page.", resolved_origin=origin):
+            self.calls = []
+            self.failure = failure
+            self.resolved_origin = resolved_origin
+        async def replay_playbook_steps(self, steps):
+            call = steps[0]
+            self.calls.append(call)
+            if call["name"].endswith("new_page"):
+                output = {"structured_content": {"page_id": 5}}
+            elif call["name"].endswith("resolve_locator") and "cssSelector" in call["arguments"]:
+                output = {"is_error": True, "content": [{"type": "text", "text": self.failure}]}
+            elif call["name"].endswith("resolve_locator"):
+                output = {"structured_content": {"resolved_locator": {"origin": self.resolved_origin, "uid": "fresh"}}}
+            else:
+                output = {}
+            return [{"status": "complete", "output": json.dumps(output)}]
+    try:
+        runner = Runner()
+        result = asyncio.run(replay_in_turn(book, {}, runner))
+        assert result["status"] == "ok"
+        assert [c["name"].rsplit("__", 1)[-1] for c in runner.calls] == [
+            "new_page", "click", "resolve_locator", "resolve_locator"]
+        assert book["steps"][1]["assertions"][0]["locator"] == primary
+        saved = store.get(book["id"])
+        assert saved["version"] == book["version"] + 1
+        assert saved["steps"][1]["assertions"][0]["locator"] == secondary
+        assert result["healed_steps"] == [{"step": 1, "version": saved["version"]}]
+
+        denied = Runner("permission denied")
+        assert asyncio.run(replay_in_turn(book, {}, denied))["status"] == "needs_review"
+        assert len(denied.calls) == 3
+        ambiguous = Runner("cssSelector matched multiple elements. Narrow it to one current element.")
+        assert asyncio.run(replay_in_turn(book, {}, ambiguous))["status"] == "needs_review"
+        assert len(ambiguous.calls) == 3
+        wrong_origin = Runner(resolved_origin="https://evil.test")
+        assert asyncio.run(replay_in_turn(book, {}, wrong_origin))["status"] == "needs_review"
+        stale = Runner()
+        conflict = asyncio.run(replay_in_turn(book, {}, stale))
+        assert conflict["status"] == "needs_review"
+        assert "could not be committed" in conflict["error"]
+        assert sum(call["name"].endswith("click") for call in stale.calls) == 1
+        assert store.get(book["id"])["version"] == saved["version"]
+    finally:
+        store.delete(book["id"])
+
+
+def test_assertion_fallback_must_have_same_origin():
+    book = {"name": "Check", "trigger_intent": "check", "steps": [
+        {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test"},
+         "assertions": [{"type": "element_exists", "locator": {"origin": "https://example.test", "cssSelector": ".done"},
+                         "secondary_locator": {"origin": "https://evil.test", "role": "status", "name": "Done"}}]},
+    ]}
+    with pytest.raises(ValueError, match="locator is malformed"):
+        validate_playbook(book)
+
+
+def test_assertion_model_repair_preserves_explicit_semantics_without_repeating_action(tmp_path, monkeypatch):
+    from app.agent import database
+    db = Database(tmp_path / "assertion-repair.db")
+    db.init_db()
+    monkeypatch.setattr(database, "get_db", lambda: db)
+    origin = "https://example.test"
+    book = PlaybookStore(db).save({"name": "Export", "trigger_intent": "export", "steps": [
+        {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+        {"tool": "mcp__chrome-devtools__click", "description": "Export report", "args_template": {
+            "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Export"}},
+         "assertions": [{"type": "element_exists", "locator": {"origin": origin, "cssSelector": "#old-status"},
+                         "secondary_locator": {"origin": origin, "role": "status", "name": "Export complete"}}]},
+        {"tool": "datetime", "args_template": {}},
+    ]})
+    class Model:
+        def __init__(self): self.calls = 0
+        async def chat(self, **kwargs):
+            self.calls += 1
+            request = json.loads(kwargs["messages"][0]["content"])
+            assert request["required_role"] == "status" and request["required_name"] == "Export complete"
+            return json.dumps({"cssSelector": "#new-status"})
+    class Runner:
+        def __init__(self, resolved_name="Export complete", fallback_error=None):
+            self.lifecycle = SimpleNamespace(review_requested=False)
+            self.llm_client = Model()
+            self.calls = []
+            self.resolved_name = resolved_name
+            self.fallback_error = fallback_error or "The accessibility role and name matched multiple elements. Use a unique CSS selector or a more specific accessible name."
+        async def replay_playbook_steps(self, calls):
+            call = calls[0]
+            self.calls.append(call)
+            if call["name"].endswith("new_page"):
+                output = {"structured_content": {"page_id": 5}}
+            elif call["name"].endswith("take_snapshot"):
+                output = {"content": [{"type": "text", "text": "status Export complete; status Export complete"}]}
+            elif call["name"].endswith("resolve_locator"):
+                if call["arguments"].get("cssSelector") == "#new-status":
+                    output = {"structured_content": {"resolved_locator": {"uid": "fresh", "origin": origin,
+                              "role": "status", "name": self.resolved_name}}}
+                else:
+                    text = ("cssSelector did not match an element in the current page."
+                            if call["arguments"].get("cssSelector") else self.fallback_error)
+                    output = {"is_error": True, "content": [{"type": "text", "text": text}]}
+            else:
+                output = {}
+            return [{"status": "complete", "output": json.dumps(output)}]
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "ok" and runner.llm_client.calls == 1
+    assert sum(call["name"].endswith("click") for call in runner.calls) == 1
+    assert runner.calls[-1]["name"] == "datetime"
+    saved = PlaybookStore(db).get(book["id"])
+    assert saved["version"] == book["version"] + 1
+    assert saved["steps"][1]["assertions"][0]["locator"] == {"origin": origin, "cssSelector": "#new-status"}
+    assert saved["steps"][1]["assertions"][0]["secondary_locator"]["name"] == "Export complete"
+
+    wrong = Runner(resolved_name="Export failed")
+    result = asyncio.run(replay_in_turn(book, {}, wrong))
+    assert result["status"] == "needs_review" and wrong.calls[-1]["name"].endswith("resolve_locator")
+    assert sum(call["name"].endswith("click") for call in wrong.calls) == 1
+    denied = Runner(fallback_error="permission denied")
+    assert asyncio.run(replay_in_turn(book, {}, denied))["status"] == "needs_review"
+    assert denied.llm_client.calls == 0
+    assert PlaybookStore(db).get(book["id"])["version"] == saved["version"]
+    db.close()
+
+
 def test_url_contains_assertion_uses_fresh_resolver_url_and_checks_origin():
     from app.agent.playbooks import validate_playbook
     book = {"name": "Export", "trigger_intent": "export", "parameters_schema": {"type": "object", "properties": {}},
@@ -399,7 +940,55 @@ def test_url_contains_assertion_uses_fresh_resolver_url_and_checks_origin():
     assert asyncio.run(replay_in_turn(book, {}, WrongOrigin()))["status"] == "needs_review"
 
 
-def test_safe_locator_preflight_failure_gets_one_verified_gated_repair(monkeypatch):
+def test_url_assertion_author_supplied_fallback_repairs_without_repeating_action(tmp_path, monkeypatch):
+    db = Database(tmp_path / "url-repair.db")
+    db.init_db()
+    monkeypatch.setattr("app.agent.database.get_db", lambda: db)
+    origin = "https://example.test"
+    book = PlaybookStore(db).save({"name": "Export", "trigger_intent": "export",
+        "steps": [{"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+                  {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin,
+                      "locator": {"origin": origin, "role": "button", "name": "Export"}},
+                   "assertions": [{"type": "url_contains", "origin": origin, "value": "/old-done", "secondary_value": "/new-done"}]}]})
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        def __init__(self, page_origin=origin):
+            self.calls = []
+            self.page_origin = page_origin
+        async def replay_playbook_steps(self, steps):
+            call = steps[0]
+            self.calls.append(call)
+            if call["name"].endswith("new_page"):
+                data = {"structured_content": {"page_id": 9}}
+            elif call["name"].endswith("get_page_info"):
+                data = {"structured_content": {"page_id": 9, "origin": self.page_origin,
+                        "url": self.page_origin + "/new-done", "phantom": True}}
+            else:
+                data = {}
+            return [{"status": "complete", "output": json.dumps(data)}]
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "ok" and len(result["healed_steps"]) == 1
+    assert sum(call["name"].endswith("click") for call in runner.calls) == 1
+    saved = PlaybookStore(db).get(book["id"])
+    assertion = saved["steps"][1]["assertions"][0]
+    assert assertion["value"] == "/new-done" and assertion["secondary_value"] == "/old-done"
+    wrong = Runner("https://evil.test")
+    assert asyncio.run(replay_in_turn(book, {}, wrong))["status"] == "needs_review"
+    assert sum(call["name"].endswith("click") for call in wrong.calls) == 1
+    assert PlaybookStore(db).get(book["id"])["version"] == saved["version"]
+    bad = dict(assertion, secondary_value="")
+    book["steps"][1]["assertions"] = [bad]
+    with pytest.raises(ValueError, match="url_contains assertion is malformed"):
+        validate_playbook(book)
+    db.close()
+
+
+def test_safe_locator_preflight_failure_gets_one_verified_gated_repair(monkeypatch, tmp_path):
+    from PIL import Image
+    screenshot = tmp_path / "repair.png"
+    Image.new("RGB", (64, 64), "white").save(screenshot)
+    monkeypatch.setattr("app.agent.tool_observations.configured_screenshots_dir", lambda: tmp_path)
     book = {"name": "Export", "trigger_intent": "export", "parameters_schema": {"type": "object", "properties": {}},
             "steps": [
                 {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test", "phantom": True}},
@@ -414,8 +1003,10 @@ def test_safe_locator_preflight_failure_gets_one_verified_gated_repair(monkeypat
     calls = []
     class Model:
         calls = 0
+        _supports_vision = True
         async def chat(self, **kwargs):
             self.calls += 1
+            assert kwargs["messages"][0]["images"] == [{"path": str(screenshot), "mime_type": "image/png"}]
             return json.dumps({"locator": {"origin": "https://example.test", "role": "button", "name": "Export"}})
     class Runner:
         lifecycle = SimpleNamespace(review_requested=False)
@@ -431,6 +1022,8 @@ def test_safe_locator_preflight_failure_gets_one_verified_gated_repair(monkeypat
                                      "structured_content": {"action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False}}})
             elif name.endswith("take_snapshot"):
                 output = json.dumps({"content": [{"type": "text", "text": "button Export"}]})
+            elif name.endswith("take_screenshot"):
+                output = json.dumps({"images": [{"path": str(screenshot), "mime_type": "image/png"}]})
             elif name.endswith("resolve_locator"):
                 output = json.dumps({"structured_content": {"resolved_locator": {"origin": "https://example.test", "uid": "fresh"}}})
             else:
@@ -440,7 +1033,7 @@ def test_safe_locator_preflight_failure_gets_one_verified_gated_repair(monkeypat
     result = asyncio.run(replay_in_turn(book, {}, runner))
     assert result["status"] == "ok"
     assert runner.llm_client.calls == 1
-    assert [call["name"].rsplit("__", 1)[-1] for call in calls] == ["new_page", "click", "take_snapshot", "resolve_locator", "click"]
+    assert [call["name"].rsplit("__", 1)[-1] for call in calls] == ["new_page", "click", "take_snapshot", "take_screenshot", "resolve_locator", "click"]
     persisted = store.get(book["id"])
     assert persisted["version"] == book["version"] + 1
     assert persisted["last_healed_at"]
@@ -486,6 +1079,98 @@ def test_uncertain_repair_retry_stops_and_marks_needs_review():
     assert [call["name"].rsplit("__", 1)[-1] for call in calls].count("click") == 2
     assert not any(call["name"].endswith("click") and "playbook-heal-retry" not in call["call_id"]
                    and call["arguments"].get("locator", {}).get("name") == "Next" for call in calls)
+
+
+def test_repair_does_not_invoke_model_or_input_when_screenshot_needs_review():
+    book = {"name": "Export", "trigger_intent": "export", "steps": [
+        {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test", "phantom": True}},
+        {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": "https://example.test",
+            "locator": {"origin": "https://example.test", "role": "button", "name": "Export"}}},
+    ]}
+    class Model:
+        _supports_vision = True
+        async def chat(self, **kwargs):
+            pytest.fail("model must not run while screenshot permission needs review")
+    class Runner:
+        def __init__(self):
+            self.lifecycle = SimpleNamespace(review_requested=False)
+            self.llm_client = Model()
+            self.names = []
+        async def replay_playbook_steps(self, steps):
+            name = steps[0]["name"]
+            self.names.append(name)
+            if name.endswith("new_page"):
+                output = {"structured_content": {"page_id": 12}}
+            elif name.endswith("click"):
+                output = {"is_error": True, "structured_content": {"action_preflight_failure": {
+                    "reason_code": "locator_not_found", "action_executed": False}}}
+            elif name.endswith("take_snapshot"):
+                output = {"content": [{"type": "text", "text": "button Export"}]}
+            else:
+                self.lifecycle.review_requested = True
+                return [{"status": "blocked", "output": "permission requires review"}]
+            return [{"status": "complete", "output": json.dumps(output)}]
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "needs_review"
+    assert runner.names.count("mcp__chrome-devtools__click") == 1
+    assert runner.names[-1].endswith("take_screenshot")
+
+
+def test_desktop_repair_uses_only_checked_window_image(monkeypatch, tmp_path):
+    from PIL import Image
+    from app.agent.playbooks import _repair_desktop_locator_once
+    screenshot = tmp_path / "desktop.png"
+    Image.new("RGB", (64, 64), "white").save(screenshot)
+    monkeypatch.setattr("app.agent.output_workspace.configured_screenshots_dir", lambda: tmp_path)
+    args = {"desktop_target": {"process_name": "example.exe", "title": "Example"},
+            "element_locator": {"automation_id": "old", "control_type": "Button"},
+            "action": {"type": "invoke"}}
+    elements = [{"automation_id": "new", "control_type": "Button", "name": "Run"}]
+    window = {"hwnd": 123, "pid": 456, "process_create_time": 789.0,
+              "process_name": "example.exe", "title": "Example"}
+    class Model:
+        _supports_vision = True
+        def __init__(self):
+            self.messages = []
+        async def chat(self, **kwargs):
+            self.messages.append(kwargs["messages"][0])
+            return json.dumps({"locator": {"automation_id": "new", "control_type": "Button"}})
+    class Runner:
+        def __init__(self, process="example.exe", blocked=False, pid=456):
+            self.lifecycle = SimpleNamespace(review_requested=False)
+            self.llm_client = Model()
+            self.process = process
+            self.blocked = blocked
+            self.pid = pid
+        async def replay_playbook_steps(self, calls):
+            assert calls[0]["name"] == "computer_functions_get_window_state"
+            assert calls[0]["arguments"]["include_screenshot"] is True
+            if self.blocked:
+                self.lifecycle.review_requested = True
+                return [{"status": "blocked", "output": "permission requires review"}]
+            return [{"status": "complete", "output": json.dumps({"status": "ok",
+                "window": {**window, "process_name": self.process, "pid": self.pid},
+                "screenshot": {"path": str(screenshot)}})}]
+    runner = Runner()
+    locator = asyncio.run(_repair_desktop_locator_once(args, elements, runner, window=window))
+    assert locator == {"automation_id": "new", "control_type": "Button"}
+    assert runner.llm_client.messages[0]["images"] == [{"path": str(screenshot), "mime_type": "image/png"}]
+    wrong = Runner(process="other.exe")
+    assert asyncio.run(_repair_desktop_locator_once(args, elements, wrong, window=window)) == locator
+    assert "images" not in wrong.llm_client.messages[0]
+    reused = Runner(pid=999)
+    assert asyncio.run(_repair_desktop_locator_once(args, elements, reused, window=window)) == locator
+    assert "images" not in reused.llm_client.messages[0]
+    restricted = tmp_path / "screenshots"
+    restricted.mkdir()
+    monkeypatch.setattr("app.agent.output_workspace.configured_screenshots_dir", lambda: restricted)
+    untrusted = Runner()
+    assert asyncio.run(_repair_desktop_locator_once(args, elements, untrusted, window=window)) == locator
+    assert "images" not in untrusted.llm_client.messages[0]
+    blocked = Runner(blocked=True)
+    assert asyncio.run(_repair_desktop_locator_once(args, elements, blocked, window=window)) is None
+    assert not blocked.llm_client.messages
 
 
 def test_permission_or_uncertain_failures_do_not_trigger_locator_repair():
@@ -565,6 +1250,46 @@ def test_compiler_parameterizes_values_but_cannot_change_step_identity():
     with pytest.raises(ValueError, match="tool identity"):
         asyncio.run(compile_trace_with_llm(trace, ChangesAction()))
 
+    class InventsTrigger(Compiler):
+        async def chat(self, **kwargs):
+            result = json.loads(await super().chat(**kwargs))
+            result["trigger_examples"] = ["delete everything {{month}}"]
+            return json.dumps(result)
+    with pytest.raises(ValueError, match="cannot add trigger examples"):
+        asyncio.run(compile_trace_with_llm(trace, InventsTrigger()))
+
+    class ChangesIntent(Compiler):
+        async def chat(self, **kwargs):
+            result = json.loads(await super().chat(**kwargs))
+            result["trigger_intent"] = "delete report for {{month}}"
+            return json.dumps(result)
+    with pytest.raises(ValueError, match="trigger must reproduce"):
+        asyncio.run(compile_trace_with_llm(trace, ChangesIntent()))
+
+    class InventsAutomaticSource(Compiler):
+        async def chat(self, **kwargs):
+            result = json.loads(await super().chat(**kwargs))
+            result["parameters_schema"]["properties"]["month"]["x-monaw-source"] = "utc_date"
+            return json.dumps(result)
+    with pytest.raises(ValueError, match="cannot add automatic parameter sources"):
+        asyncio.run(compile_trace_with_llm(trace, InventsAutomaticSource()))
+
+    class InventsSemanticRouting(Compiler):
+        async def chat(self, *args, **kwargs):
+            result = json.loads(await super().chat(*args, **kwargs))
+            result["parameters_schema"]["x-monaw-semantic-routing"] = True
+            return json.dumps(result)
+    with pytest.raises(ValueError, match="cannot enable semantic routing"):
+        asyncio.run(compile_trace_with_llm(trace, InventsSemanticRouting()))
+
+    class InvalidSchema(Compiler):
+        async def chat(self, **kwargs):
+            result = json.loads(await super().chat(**kwargs))
+            result["parameters_schema"]["properties"] = ["month"]
+            return json.dumps(result)
+    with pytest.raises(ValueError, match="typed JSON Schema"):
+        asyncio.run(compile_trace_with_llm(trace, InvalidSchema()))
+
     class ChangesLiteral(Compiler):
         async def chat(self, **kwargs):
             result = json.loads(await super().chat(**kwargs))
@@ -578,13 +1303,16 @@ def test_playbook_store_uses_version_cas_for_repair_updates():
     from app.agent.database import get_db
     from app.agent.playbooks import PlaybookStore
     store = PlaybookStore(get_db())
-    book = {"name": "CAS test", "trigger_intent": "cas test", "parameters_schema": {"type": "object", "properties": {}},
+    book = {"name": "CAS test", "trigger_intent": "cas test", "trigger_examples": ["run cas test"], "parameters_schema": {"type": "object", "properties": {
+                "date": {"type": "string", "x-monaw-source": "utc_date"}}},
             "steps": [{"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test", "phantom": True}}]}
     created = store.save(book)
     updated = {**created, "steps": [{"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test", "phantom": True}}]}
     healed = store.save(updated, created["id"], expected_version=created["version"], healed=True)
     assert healed["version"] == created["version"] + 1
     assert healed["last_healed_at"]
+    assert healed["trigger_examples"] == ["run cas test"]
+    assert healed["parameters_schema"]["properties"]["date"]["x-monaw-source"] == "utc_date"
     with pytest.raises(ValueError, match="version conflict"):
         store.save(updated, created["id"], expected_version=created["version"], healed=True)
     store.delete(created["id"])
@@ -613,3 +1341,292 @@ def test_agent_runtime_forwards_explicit_playbook_id_to_owned_turn_loop():
     assert result[-1]["data"]["status"] == "complete"
     assert captured["playbook_id"] == "chosen-id"
     assert captured["playbook_parameters"] == {"term": "tea"}
+
+
+def test_step_outputs_bind_readonly_json_and_text_forward_in_both_runners():
+    origin = "https://example.test"
+    book = {
+        "name": "Step dataflow",
+        "trigger_intent": "run step dataflow",
+        "steps": [
+            {"step_id": "clock", "tool": "datetime", "args_template": {},
+             "outputs": {"tz": {"from": "json_path", "path": ["timezone"], "max_length": 40, "pattern": "[A-Za-z0-9_/+:-]+"}}},
+            {"step_id": "calc", "tool": "calculator", "args_template": {"expression": "6 * 7"},
+             "outputs": {"total": {"from": "text", "max_length": 20, "pattern": "[0-9]+"}}},
+            {"step_id": "open", "tool": "mcp__chrome-devtools__new_page",
+             "args_template": {"url": f"{origin}/zone/{{{{steps.clock.tz}}}}", "phantom": True}},
+            {"step_id": "page_info", "tool": "mcp__chrome-devtools__get_page_info", "args_template": {},
+             "outputs": {"current_origin": {"from": "json_path", "path": ["origin"], "max_length": 100}}},
+            {"step_id": "fill_total", "tool": "mcp__chrome-devtools__fill",
+             "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "cssSelector": "#note"},
+                               "value": "Answer={{steps.calc.total}} from {{steps.page_info.current_origin}}"}},
+        ],
+    }
+    invoked = []
+    async def invoke(tool, args):
+        invoked.append((tool, dict(args)))
+        if tool == "datetime":
+            return {"status": "ok", "output": json.dumps({"timezone": "UTC"})}
+        if tool == "calculator":
+            return {"status": "ok", "output": "42"}
+        if tool == "mcp__chrome-devtools__get_page_info":
+            return {"status": "ok", "output": json.dumps({"structured_content": {"origin": origin}})}
+        return {"status": "ok"}
+
+    direct = asyncio.run(replay_playbook(book, {}, invoke))
+    assert direct["status"] == "ok"
+    assert invoked[2][1]["url"] == f"{origin}/zone/UTC"
+    assert invoked[4][1]["value"] == f"Answer=42 from {origin}"
+
+    turn_calls = []
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        async def replay_playbook_steps(self, calls):
+            call = calls[0]
+            turn_calls.append(call)
+            name = call["name"]
+            if name == "datetime":
+                output = json.dumps({"timezone": "UTC"})
+            elif name == "calculator":
+                output = "42"
+            elif name.endswith("new_page"):
+                output = json.dumps({"structured_content": {"page_id": 77}})
+            elif name.endswith("get_page_info"):
+                assert call["arguments"]["pageId"] == 77
+                output = json.dumps({"structured_content": {"origin": origin}})
+            else:
+                output = json.dumps({"status": "ok"})
+            return [{"status": "complete", "output": output}]
+
+    in_turn = asyncio.run(replay_in_turn(book, {}, Runner()))
+    assert in_turn["status"] == "ok"
+    assert turn_calls[2]["arguments"]["url"] == f"{origin}/zone/UTC"
+    assert turn_calls[3]["arguments"]["pageId"] == 77
+    assert turn_calls[4]["arguments"]["pageId"] == 77
+    assert turn_calls[4]["arguments"]["value"] == f"Answer=42 from {origin}"
+
+
+def test_step_outputs_reject_unsafe_bindings_and_compiler_inventions():
+    origin = "https://example.test"
+    with pytest.raises(ValueError, match="cannot export"):
+        validate_playbook({"name": "Bad", "trigger_intent": "bad", "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin,
+                "locator": {"origin": origin, "cssSelector": "#go"}},
+             "outputs": {"x": {"from": "text"}}},
+        ]})
+    with pytest.raises(ValueError, match="undeclared or future"):
+        validate_playbook({"name": "SelfRef", "trigger_intent": "self", "steps": [
+            {"step_id": "calc", "tool": "calculator", "args_template": {"expression": "{{steps.calc.res}}"},
+             "outputs": {"res": {"from": "text"}}},
+        ]})
+    with pytest.raises(ValueError, match="target locators or origins"):
+        validate_playbook({"name": "BadLocator", "trigger_intent": "loc", "steps": [
+            {"step_id": "calc", "tool": "calculator", "args_template": {"expression": "1+1"},
+             "outputs": {"sel": {"from": "text"}}},
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin,
+                "locator": {"origin": origin, "cssSelector": "{{steps.calc.sel}}"}}},
+        ]})
+    with pytest.raises(ValueError, match="freeze the page origin"):
+        validate_playbook({"name": "BadOrigin", "trigger_intent": "orig", "steps": [
+            {"step_id": "calc", "tool": "calculator", "args_template": {"expression": "1+1"},
+             "outputs": {"host": {"from": "text"}}},
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://{{steps.calc.host}}/x"}},
+        ]})
+    with pytest.raises(ValueError, match="json_path is malformed"):
+        validate_playbook({"name": "SensPath", "trigger_intent": "sens", "steps": [
+            {"step_id": "dt", "tool": "datetime", "args_template": {},
+             "outputs": {"val": {"from": "json_path", "path": ["token"]}}},
+        ]})
+
+    secret_book = {
+        "name": "SecretRuntime",
+        "trigger_intent": "secret runtime",
+        "steps": [
+            {"step_id": "calc", "tool": "calculator", "args_template": {"expression": "1+1"},
+             "outputs": {"val": {"from": "text", "max_length": 200}}},
+            {"step_id": "open", "tool": "mcp__chrome-devtools__new_page",
+             "args_template": {"url": f"{origin}/{{{{steps.calc.val}}}}"}},
+        ],
+    }
+    called = []
+    async def secret_invoke(tool, _args):
+        called.append(tool)
+        return {"status": "ok", "output": "Bearer secret_token_123456"}
+    secret_result = asyncio.run(replay_playbook(secret_book, {}, secret_invoke))
+    assert secret_result["status"] == "error" and called == ["calculator"]
+
+    async def length_invoke(tool, _args):
+        called.append(tool)
+        return {"status": "ok", "output": "x" * 201}
+    called.clear()
+    assert asyncio.run(replay_playbook(secret_book, {}, length_invoke))["status"] == "error"
+    assert called == ["calculator"]
+
+    from app.agent.playbooks import _check_bound_new_page_url
+    injection_book = {
+        "name": "OriginInject",
+        "trigger_intent": "origin inject",
+        "parameters_schema": {"type": "object", "properties": {"path": {"type": "string"}}},
+        "steps": [{"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test{{path}}"}}],
+    }
+    with pytest.raises(ValueError, match="freeze the page origin"):
+        validate_playbook(injection_book)
+    with pytest.raises(ValueError, match="approved origin"):
+        _check_bound_new_page_url("https://example.test/{{path}}", "https://evil.test/steal")
+
+    trace = {"trigger_intent": "run calc", "steps": [{"tool": "calculator", "args_template": {"expression": "1+1"}, "locators": {}}]}
+    class BadCompiler:
+        async def chat(self, **_kwargs):
+            return json.dumps({
+                "name": "Bad", "trigger_intent": "run calc",
+                "parameters_schema": {"type": "object", "properties": {}},
+                "steps": [{"step_id": "s1", "tool": "calculator", "args_template": {"expression": "1+1"},
+                           "locators": {}, "outputs": {"v": {"from": "text"}}}],
+            })
+    with pytest.raises(ValueError, match="cannot add step outputs"):
+        asyncio.run(compile_trace_with_llm(trace, BadCompiler()))
+
+
+def test_parameterized_url_contains_assertion_heals_without_persisting_runtime_values(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from app.agent import database
+    db = Database(tmp_path / "url-param.db")
+    db.init_db()
+    monkeypatch.setattr(database, "get_db", lambda: db)
+    origin = "https://example.test"
+    book = PlaybookStore(db).save({
+        "name": "Daily report",
+        "trigger_intent": "export daily report",
+        "parameters_schema": {
+            "type": "object",
+            "properties": {"report_date": {"type": "string", "x-monaw-source": "utc_date"}},
+        },
+        "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {
+                "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Export"}},
+             "assertions": [{"type": "url_contains", "origin": origin,
+                             "value": "/reports/{{report_date}}",
+                             "secondary_value": "/archive/{{report_date}}"}]},
+        ],
+    })
+    expected_today = datetime.now(timezone.utc).date().isoformat()
+    calls = []
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        async def replay_playbook_steps(self, steps):
+            call = steps[0]
+            calls.append(call["name"])
+            if call["name"].endswith("new_page"):
+                output = {"structured_content": {"page_id": 8}}
+            elif call["name"].endswith("get_page_info"):
+                output = {"structured_content": {
+                    "page_id": 8, "phantom": True, "origin": origin,
+                    "url": f"{origin}/archive/{expected_today}"}}
+            else:
+                output = {}
+            return [{"status": "complete", "output": json.dumps(output)}]
+
+    result = asyncio.run(replay_in_turn(book, {}, Runner()))
+    assert result["status"] == "ok"
+    assert calls.count("mcp__chrome-devtools__click") == 1
+    saved = PlaybookStore(db).get(book["id"])
+    assert saved["steps"][1]["assertions"][0]["value"] == "/archive/{{report_date}}"
+    assert saved["steps"][1]["assertions"][0]["secondary_value"] == "/reports/{{report_date}}"
+    assert expected_today not in json.dumps(saved["steps"])
+    db.close()
+
+
+def test_primary_semantic_assertion_repairs_when_ambiguous_without_repeating_action(tmp_path, monkeypatch):
+    from app.agent import database
+    db = Database(tmp_path / "primary-ax-heal.db")
+    db.init_db()
+    monkeypatch.setattr(database, "get_db", lambda: db)
+    origin = "https://example.test"
+    book = PlaybookStore(db).save({
+        "name": "Primary AX",
+        "trigger_intent": "export primary ax",
+        "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {
+                "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Export"}},
+             "assertions": [{"type": "element_exists",
+                             "locator": {"origin": origin, "role": "status", "name": "Export complete"}}]},
+        ],
+    })
+    class Model:
+        calls = 0
+        async def chat(self, **kwargs):
+            self.calls += 1
+            request = json.loads(kwargs["messages"][0]["content"])
+            assert request["required_role"] == "status" and request["required_name"] == "Export complete"
+            return json.dumps({"cssSelector": "#new-status"})
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        llm_client = Model()
+        names = []
+        async def replay_playbook_steps(self, calls):
+            call = calls[0]
+            self.names.append(call["name"])
+            if call["name"].endswith("new_page"):
+                output = {"structured_content": {"page_id": 5}}
+            elif call["name"].endswith("take_snapshot"):
+                output = {"content": [{"type": "text", "text": "status Export complete; status Export complete"}]}
+            elif call["name"].endswith("resolve_locator"):
+                if call["arguments"].get("cssSelector") == "#new-status":
+                    output = {"structured_content": {"resolved_locator": {"uid": "fresh", "origin": origin,
+                              "role": "status", "name": "Export complete"}}}
+                else:
+                    output = {"is_error": True, "content": [{"type": "text",
+                              "text": "The accessibility role and name matched multiple elements. Use a unique CSS selector or a more specific accessible name."}]}
+            else:
+                output = {}
+            return [{"status": "complete", "output": json.dumps(output)}]
+
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "ok"
+    assert runner.llm_client.calls == 1
+    assert runner.names.count("mcp__chrome-devtools__click") == 1
+    saved = PlaybookStore(db).get(book["id"])
+    assert saved["steps"][1]["assertions"][0]["locator"] == {"origin": origin, "cssSelector": "#new-status"}
+    assert saved["steps"][1]["assertions"][0]["secondary_locator"] == {"origin": origin, "role": "status", "name": "Export complete"}
+    db.close()
+
+
+def test_steering_before_fallback_or_repair_stops_cleanly_without_calling_model():
+    origin = "https://example.test"
+    book = {
+        "name": "Steer repair",
+        "trigger_intent": "steer repair",
+        "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {
+                "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Old"}},
+             "locators": {"secondary": {"origin": origin, "role": "button", "name": "Fallback"}}},
+        ],
+    }
+    class Model:
+        async def chat(self, **_kwargs):
+            pytest.fail("model must not run after user steering arrives")
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+        steering = SimpleNamespace(pending=False)
+        llm_client = Model()
+        names = []
+        async def replay_playbook_steps(self, calls):
+            call = calls[0]
+            self.names.append(call["name"])
+            if call["name"].endswith("new_page"):
+                return [{"status": "complete", "output": json.dumps({"structured_content": {"page_id": 3}})}]
+            self.steering.pending = True
+            return [{"status": "complete", "output": json.dumps({
+                "is_error": True,
+                "structured_content": {"action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False}},
+            })}]
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "error"
+    assert runner.names == ["mcp__chrome-devtools__new_page", "mcp__chrome-devtools__click"]

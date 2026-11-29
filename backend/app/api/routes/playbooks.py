@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.agent.database import get_db
 from app.agent.playbooks import PlaybookStore, compile_trace_with_llm, validate_playbook
@@ -14,8 +14,24 @@ class PlaybookPayload(BaseModel):
     run_id: str | None = None
     name: str | None = None
     trigger_intent: str | None = None
+    trigger_examples: list[str] | None = None
     parameters_schema: dict | None = None
     steps: list[dict] | None = None
+
+
+class TriggerExamplesUpdate(BaseModel):
+    expected_version: int = Field(ge=1)
+    trigger_examples: list[str]
+
+
+class ParameterSourcesUpdate(BaseModel):
+    expected_version: int = Field(ge=1)
+    sources: dict[str, str | None]
+
+
+class SemanticRoutingUpdate(BaseModel):
+    expected_version: int = Field(ge=1)
+    enabled: bool
 
 
 @router.get("")
@@ -92,6 +108,8 @@ async def compile_playbook(payload: PlaybookPayload, request: Request):
             )
             if payload.parameters_schema:
                 body["parameters_schema"] = payload.parameters_schema
+            if payload.trigger_examples is not None:
+                body["trigger_examples"] = payload.trigger_examples
         return PlaybookStore(get_db()).save(body)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -111,6 +129,65 @@ def export_playbook(playbook_id: str):
     if item is None:
         raise HTTPException(404, "Playbook not found")
     return JSONResponse(item, headers={"Content-Disposition": f'attachment; filename="{playbook_id}.playbook.json"'})
+
+
+@router.patch("/{playbook_id}/trigger-examples")
+def update_trigger_examples(playbook_id: str, payload: TriggerExamplesUpdate):
+    store = PlaybookStore(get_db())
+    item = store.get(playbook_id)
+    if item is None:
+        raise HTTPException(404, "Playbook not found")
+    item["trigger_examples"] = payload.trigger_examples
+    try:
+        return store.save(item, playbook_id, expected_version=payload.expected_version)
+    except ValueError as exc:
+        raise HTTPException(409 if "version conflict" in str(exc) else 422, str(exc)) from exc
+
+
+@router.patch("/{playbook_id}/parameter-sources")
+def update_parameter_sources(playbook_id: str, payload: ParameterSourcesUpdate):
+    store = PlaybookStore(get_db())
+    item = store.get(playbook_id)
+    if item is None:
+        raise HTTPException(404, "Playbook not found")
+    properties = item["parameters_schema"].get("properties", {})
+    if len(payload.sources) > 100 or any(
+        key not in properties or not isinstance(properties[key], dict) or properties[key].get("type") != "string"
+        or source not in {None, "local_date", "utc_date"} for key, source in payload.sources.items()
+    ):
+        raise HTTPException(422, "Date defaults require declared string parameters and a supported source")
+    for key, source in payload.sources.items():
+        if source is None:
+            properties[key].pop("x-monaw-source", None)
+        else:
+            properties[key]["x-monaw-source"] = source
+    from jsonschema import Draft202012Validator, FormatChecker
+    from app.agent.playbooks import _resolve_runtime_parameters
+    try:
+        resolved = _resolve_runtime_parameters(item["parameters_schema"], {})
+    except ValueError as exc:
+        raise HTTPException(503 if "date source is unavailable" in str(exc) else 422, str(exc)) from exc
+    for error in Draft202012Validator(item["parameters_schema"], format_checker=FormatChecker()).iter_errors(resolved):
+        path = list(error.absolute_path)
+        if path and payload.sources.get(str(path[0])) is not None:
+            raise HTTPException(422, f"Today's date does not satisfy the constraints for parameter '{path[0]}'")
+    try:
+        return store.save(item, playbook_id, expected_version=payload.expected_version)
+    except ValueError as exc:
+        raise HTTPException(409 if "version conflict" in str(exc) else 422, str(exc)) from exc
+
+
+@router.patch("/{playbook_id}/semantic-routing")
+def update_semantic_routing(playbook_id: str, payload: SemanticRoutingUpdate):
+    store = PlaybookStore(get_db())
+    item = store.get(playbook_id)
+    if item is None:
+        raise HTTPException(404, "Playbook not found")
+    item["parameters_schema"]["x-monaw-semantic-routing"] = payload.enabled
+    try:
+        return store.save(item, playbook_id, expected_version=payload.expected_version)
+    except ValueError as exc:
+        raise HTTPException(409 if "version conflict" in str(exc) else 422, str(exc)) from exc
 
 
 @router.delete("/{playbook_id}")

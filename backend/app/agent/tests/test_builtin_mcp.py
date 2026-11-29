@@ -156,7 +156,7 @@ def test_devtools_reads_never_prompt_and_are_observations(runtime_settings):
 
 def test_devtools_interactions_run_without_prompt_but_not_unattended(runtime_settings):
     calls = []
-    expected_actions = {"click": "click", "hover": "click", "drag": "click", "handle_dialog": "click",
+    expected_actions = {"click": "click", "scroll": "click", "hover": "click", "drag": "click", "handle_dialog": "click",
                         "fill": "type", "fill_form": "type", "type_text": "type", "press_key": "type",
                         "navigate_page": "launch_app", "new_page": "launch_app", "close_page": "launch_app"}
     entries = _devtools_entries(*expected_actions, calls=calls)

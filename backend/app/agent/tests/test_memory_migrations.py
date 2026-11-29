@@ -44,7 +44,7 @@ def test_fresh_database_has_no_sqlite_memory_tables(tmp_path):
     assert "conversation_compactions" in tables
     # Memory lives in markdown files; no memory table survives the migrations.
     assert not {name for name in tables if name.startswith("memor")}
-    assert versions == list(range(5, 34))
+    assert versions == list(range(5, 35))
     assert {"connector_accounts", "composio_configuration", "composio_auth_configs"}.issubset(tables)
     assert "task_progress" in tables
     assert {"playbooks", "playbook_runs"}.issubset(tables)

@@ -379,6 +379,34 @@ def test_real_chrome_live_frame_is_memory_only_and_phantom_scoped(tmp_path):
         asyncio.run(capture(socket_url, url))
 
 
+def test_real_chrome_phantom_wheel_scrolls_without_window_activation(tmp_path):
+    async def scroll(socket_url, url):
+        async with websockets.connect(socket_url, origin='http://localhost') as socket:
+            bridge = RealCDPBridge(socket)
+            bridge.phantom = True
+            tools = BrowserTools(bridge)
+            await tools.call('navigate_page', {'pageId': 1, 'url': url, 'includeSnapshot': False})
+            await bridge.evaluate("document.body.style.height='5000px'")
+            tools.require_authorization = True
+            args = {'pageId': 1, 'deltaY': 600, 'includeSnapshot': False}
+            context = (await tools.call('__monaw_action_context', {'tool_name': 'scroll', 'arguments': args})).structured_content['browser_action_context']
+            assert context['side_effect'] == 'unknown'
+            output = await tools.call('scroll', {**args, '__monaw_authorization': {**context, 'action_id': 'wheel-test'}})
+            assert output.action_outcome['action_executed'] is True
+            for _ in range(20):
+                if await bridge.evaluate('window.scrollY') > 0:
+                    break
+                await asyncio.sleep(.05)
+            assert await bridge.evaluate('window.scrollY') > 0
+            wheel = [args for method, args in bridge.calls if method == 'Input.dispatchMouseEvent' and args.get('type') == 'mouseWheel']
+            assert len(wheel) == 1 and wheel[0]['deltaY'] == 600
+            assert not any(method in {'tabs.activate', 'Page.bringToFront'} for method, _ in bridge.calls)
+            bridge.reader.cancel()
+            await asyncio.gather(bridge.reader, return_exceptions=True)
+    with isolated_chrome(tmp_path) as (socket_url, url):
+        asyncio.run(scroll(socket_url, url))
+
+
 def test_real_chrome_live_frame_callback_uses_registry_and_executor(tmp_path, monkeypatch):
     async def capture(socket_url, url):
         from types import SimpleNamespace

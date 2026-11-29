@@ -5,7 +5,10 @@ import ctypes
 import ctypes.wintypes
 from pathlib import Path
 
+from app.skills.computer_use.screen_geometry import physical_pixels
 
+
+@physical_pixels
 def capture_background_window_image(hwnd: int):
     """Use PrintWindow(PW_RENDERFULLCONTENT) and return pixels without writing a file.
 
@@ -22,6 +25,8 @@ def capture_background_window_image(hwnd: int):
 
     if not win32gui.IsWindow(hwnd):
         raise ValueError("The target window no longer exists.")
+    if getattr(win32gui, "IsIconic", None) and win32gui.IsIconic(hwnd):
+        raise ValueError("The target window is minimized and cannot be captured in the background.")
     left, top, right, bottom = win32gui.GetWindowRect(hwnd)
     width, height = right - left, bottom - top
     if width <= 0 or height <= 0:

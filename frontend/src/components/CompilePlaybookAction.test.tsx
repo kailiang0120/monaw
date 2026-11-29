@@ -8,7 +8,7 @@ vi.mock('../lib/api/playbooks', () => ({ compilePlaybookFromRun: vi.fn() }))
 
 const run = { run_id: 'run-compile' } as RunSnapshot
 const saved = {
-  id: 'book-1', name: 'Find invoices', trigger_intent: 'Find invoices', version: 1,
+  id: 'book-1', name: 'Find invoices', trigger_intent: 'Find invoices', trigger_examples: [], version: 1,
   success_count: 0, last_healed_at: null, parameters_schema: { type: 'object', properties: {} }, steps: [],
 }
 

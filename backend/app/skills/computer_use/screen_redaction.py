@@ -12,6 +12,7 @@ import ctypes
 from pathlib import Path
 
 from app.agent.controller_policy import is_blocked_process_alias
+from app.skills.computer_use.screen_geometry import physical_pixels
 
 # Title fallback for windows whose owning process cannot be inspected
 # (elevated shells surface with an empty process name).
@@ -47,6 +48,7 @@ def _is_blocked_window(win32gui, win32process, hwnd: int) -> bool:
     return any(pattern in title for pattern in _BLOCKED_TITLE_PATTERNS)
 
 
+@physical_pixels
 def blocked_window_rects(*, above_hwnd: int = 0) -> list[Rect]:
     """Screen rects of visible blocked windows, top of the Z-order first.
 

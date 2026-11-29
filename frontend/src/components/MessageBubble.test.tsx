@@ -42,6 +42,20 @@ describe('MessageBubble', () => {
     expect(screen.getByText('Repaired steps: 1 (version 2)')).toBeInTheDocument()
   })
 
+  it('identifies a playbook selected by the model', () => {
+    render(<MessageBubble message={{ id: 'playbook-meaning', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', name: 'Report', status: 'running', match: 'semantic', healedSteps: [],
+    } }} />)
+    expect(screen.getByText('Matched by meaning using the model.')).toBeInTheDocument()
+  })
+
+  it('explains when a playbook stops for a new instruction', () => {
+    render(<MessageBubble message={{ id: 'playbook-interrupted', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', status: 'cancelled', healedSteps: [],
+    } }} />)
+    expect(screen.getByText('Playbook stopped for a new instruction')).toBeInTheDocument()
+  })
+
   it('renders assistant content without evidence cards', () => {
     render(
       <MessageBubble

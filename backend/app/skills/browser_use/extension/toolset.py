@@ -51,7 +51,7 @@ class ActionPreflightError(ToolError):
         self.reason_code = reason_code
 
 
-_MUTATING = {"click", "hover", "drag", "fill", "fill_form", "type_text", "press_key", "upload_file",
+_MUTATING = {"click", "scroll", "hover", "drag", "fill", "fill_form", "type_text", "press_key", "upload_file",
              "evaluate_script", "handle_dialog", "navigate_page", "new_page", "close_page"}
 _TARGET_FACTS = r"""function(action) {
  let el = this.nodeType === 3 ? this.parentElement : this;
@@ -94,7 +94,7 @@ _TARGET_FACTS = r"""function(action) {
 CLOSE_PAGE_ERROR = "The last open page cannot be closed. It is fine to keep it open."
 # These tools would hang while a JavaScript dialog blocks the page.
 _DIALOG_BLOCKED = {
-    "take_snapshot", "get_page_info", "inspect_element", "take_screenshot", "capture_live_frame", "wait_for", "click", "hover", "drag", "fill", "fill_form",
+    "take_snapshot", "get_page_info", "inspect_element", "take_screenshot", "capture_live_frame", "wait_for", "click", "scroll", "hover", "drag", "fill", "fill_form",
     "type_text", "press_key", "upload_file", "evaluate_script",
 }
 
@@ -585,7 +585,7 @@ class BrowserTools:
         kind = "submit" if external_submit else {"evaluate_script":"execute_code", "upload_file":"upload",
                  "navigate_page":"navigate", "fill":"type", "fill_form":"type", "type_text":"type"}.get(name, "click" if name in _MUTATING else "read")
         ping_urls = [str(item) for item in target.get("ping_urls") or []] if name == "click" else []
-        side_effect = "external_mutation" if external_submit or ping_urls else "unknown" if name in {"evaluate_script", "click", "press_key", "handle_dialog", "drag"} else "local_mutation" if name in _MUTATING else "none"
+        side_effect = "external_mutation" if external_submit or ping_urls else "unknown" if name in {"evaluate_script", "click", "scroll", "press_key", "handle_dialog", "drag"} else "local_mutation" if name in _MUTATING else "none"
         if name == "upload_file":
             side_effect = "external_mutation"  # onchange handlers can transmit immediately.
         if name == "navigate_page" and arguments.get("url"):
@@ -928,6 +928,12 @@ class BrowserTools:
             attempt.session = session
         timeout = _timeout_seconds(arguments.get("timeout"), DEFAULT_NAVIGATION_TIMEOUT_S)
         result, loaded, _handled = await self._run_navigation(session, "Page.navigate", {"url": url}, timeout, "accept")
+        if session.phantom and loaded and not result.get("errorText"):
+            # Chrome's debugger banner can resize a new window shortly after
+            # attachment. Let that initial viewport change settle before the
+            # next action is authorized; the normal freshness check still
+            # rejects any later change.
+            await self._settle_new_phantom_viewport(session)
         output = ToolOutput()
         if result.get("errorText"):
             output.add(f"Unable to load {url}: {result['errorText']}.")
@@ -941,6 +947,26 @@ class BrowserTools:
             })
         output.add(await self.pages.format_pages())
         return await self._with_snapshot(output, session, arguments.get("includeSnapshot", True) is not False)
+
+    async def _settle_new_phantom_viewport(self, session: TabSession) -> None:
+        started = time.monotonic()
+        last = None
+        stable_since = started
+        while time.monotonic() - started < 1.5:
+            try:
+                metrics = await session.send("Page.getLayoutMetrics", timeout=2.0)
+                viewport = metrics.get("cssLayoutViewport") or {}
+                size = (viewport.get("clientWidth"), viewport.get("clientHeight"))
+                if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0 for value in size):
+                    return
+            except (ToolError, ExtensionError, TimeoutError):
+                return  # Readiness remains subject to the normal action preflight.
+            now = time.monotonic()
+            if size != last:
+                last, stable_since = size, now
+            if now - started >= .5 and now - stable_since >= .3:
+                return
+            await asyncio.sleep(.1)
 
     async def _tool_navigate_page(self, arguments: dict[str, Any]) -> ToolOutput:
         page_id, session = await self._page(arguments, "navigate_page")
@@ -1369,6 +1395,29 @@ class BrowserTools:
         await session.settle_after_action()
         output.add("Successfully double clicked on the element" if double else "Successfully clicked on the element")
         return await self._with_snapshot(output, session, arguments.get("includeSnapshot", True) is not False)
+
+    async def _tool_scroll(self, arguments: dict[str, Any]) -> ToolOutput:
+        if arguments.get("pageId") is None:
+            raise ToolError("Scrolling requires an explicit Phantom pageId.")
+        delta_x, delta_y = arguments.get("deltaX", 0), arguments.get("deltaY")
+        if (any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+                or abs(value) > 2000 for value in (delta_x, delta_y)) or not (delta_x or delta_y)):
+            raise ToolError("Scroll deltas must be finite, nonzero in at least one axis, and within ±2000 CSS pixels.")
+        _, session = await self._page(arguments, "scroll")
+        if not session.phantom:
+            raise ToolError("Background scrolling requires a Phantom page.")
+        metrics = await session.send("Page.getLayoutMetrics")
+        viewport = metrics.get("cssLayoutViewport") or {}
+        width, height = viewport.get("clientWidth"), viewport.get("clientHeight")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0
+               for value in (width, height)):
+            raise ToolError("The Phantom viewport size is unavailable; no input was dispatched.")
+        opened_dialog = await self._mouse(session, "mouseWheel", width / 2, height / 2, deltaX=delta_x, deltaY=delta_y)
+        if opened_dialog:
+            return ToolOutput(["Dispatched one wheel event and it opened a dialog.", self._dialog_message(session)])
+        await session.settle_after_action()
+        return await self._with_snapshot(ToolOutput(["Dispatched one wheel event in the Phantom viewport."]),
+                                         session, arguments.get("includeSnapshot", True) is not False)
 
     async def _tool_hover(self, arguments: dict[str, Any]) -> ToolOutput:
         _page_id_value, session = await self._page(arguments, "hover")

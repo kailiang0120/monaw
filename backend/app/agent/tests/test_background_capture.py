@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,7 @@ def capture_win32(monkeypatch):
 
     gui = SimpleNamespace(
         IsWindow=lambda hwnd: hwnd == 123,
+        IsIconic=lambda _hwnd: False,
         GetWindowRect=lambda _hwnd: (10, 20, 12, 22),
         GetWindowDC=lambda _hwnd: 321,
         ReleaseDC=lambda hwnd, dc: released.append(("release_dc", hwnd, dc)),
@@ -127,6 +129,14 @@ def test_compatible_dc_allocation_failure_releases_window_and_source_dc(capture_
     assert capture_win32 == [("release_dc", 123, 321)]
 
 
+def test_minimized_window_is_rejected_without_allocating_gdi_resources(capture_win32, monkeypatch):
+    gui = sys.modules["win32gui"]
+    monkeypatch.setattr(gui, "IsIconic", lambda _hwnd: True)
+    with pytest.raises(ValueError, match="minimized"):
+        background_capture.capture_background_window_image(123)
+    assert capture_win32 == []
+
+
 @pytest.mark.skipif(sys.platform != "win32" or os.environ.get("MONAW_TEST_REAL_UIA") != "1",
                     reason="Opt in to the real Windows UIA acceptance test")
 def test_real_background_window_trace_and_replay_without_foreground_change(monkeypatch, tmp_path):
@@ -169,7 +179,9 @@ win32gui.PumpMessages()
         monkeypatch.setattr(window_ops, "get_effective_app_rule", lambda *_args: None)
         monkeypatch.setattr(tools, "resolve_permission", lambda *_args, **_kwargs: PermissionDecision(allowed=True))
         monkeypatch.setattr("app.agent.action_security.authorize_action", lambda *_args, **_kwargs: None)
-        # The test captures PrintWindow separately and avoids writing a screenshot file.
+        screenshot_window = window_ops._ctrl_screenshot_window
+        # Avoid a screenshot for the initial action; the repair test below
+        # captures the disposable window into the temporary test directory.
         monkeypatch.setattr(window_ops, "_ctrl_screenshot_window", lambda **_kwargs: '{"status":"skipped"}')
         state = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd, include_text=True, include_screenshot=False))
         assert state["status"] == "ok", state
@@ -179,6 +191,7 @@ win32gui.PumpMessages()
         args = {"state_id": state["state_id"], "actions": [action]}
         result = json.loads(tools._computer_functions_act(**args))
         assert result["status"] == "ok", result
+        first_image, _ = background_capture.capture_background_window_image(hwnd)
         record_tool_attempt("real-uia-acceptance", "write fixture", "computer_functions_act", args, json.dumps(result), "ok")
         trace = get_successful_trace("real-uia-acceptance")
         assert not trace["compile_blocker"] and len(trace["steps"]) == 1
@@ -200,13 +213,22 @@ win32gui.PumpMessages()
         assert replay["status"] == "ok", (replay, runner.outputs)
         after = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd, include_text=True, include_screenshot=False))
         assert next(item for item in after["uia"]["elements"] if item.get("control_type") == "Edit")["value"] == "replayed"
+        from PIL import ImageChops
+        replay_image, _ = background_capture.capture_background_window_image(hwnd)
+        assert ImageChops.difference(first_image, replay_image).getbbox() is not None, "Background capture did not reflect the edited control"
 
         class RepairModel:
             calls = 0
-            async def chat(self, **_kwargs):
+            _supports_vision = True
+            async def chat(self, **kwargs):
                 self.calls += 1
+                images = kwargs["messages"][0]["images"]
+                assert len(images) == 1 and Path(images[0]["path"]).parent == tmp_path
                 return json.dumps({"locator": {"automation_id": element["automation_id"], "control_type": "Edit"}})
 
+        monkeypatch.setattr(window_ops, "_ctrl_screenshot_window", screenshot_window)
+        monkeypatch.setattr(window_ops, "configured_screenshots_dir", lambda: tmp_path)
+        monkeypatch.setattr("app.agent.output_workspace.configured_screenshots_dir", lambda: tmp_path)
         book["steps"][0]["args_template"]["element_locator"]["automation_id"] = "old-id"
         book["steps"][0]["args_template"]["action"]["value"] = "repaired"
         runner.llm_client = RepairModel()
@@ -214,6 +236,22 @@ win32gui.PumpMessages()
         assert repaired["status"] == "ok" and runner.llm_client.calls == 1, repaired
         after = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd, include_text=True, include_screenshot=False))
         assert next(item for item in after["uia"]["elements"] if item.get("control_type") == "Edit")["value"] == "repaired"
+
+        edit = next(item for item in after["uia"]["elements"] if item.get("control_type") == "Edit")
+        batch_args = {"state_id": after["state_id"], "actions": [
+            {"type": "set_value", "element_index": edit["index"], "value": "batch one"},
+            {"type": "set_value", "element_index": edit["index"], "value": "batch two"},
+        ]}
+        batch_result = json.loads(tools._computer_functions_act(**batch_args))
+        assert batch_result["status"] == "ok", batch_result
+        record_tool_attempt("real-uia-batch", "write batch", "computer_functions_act", batch_args, json.dumps(batch_result), "ok")
+        batch_trace = get_successful_trace("real-uia-batch")
+        assert not batch_trace["compile_blocker"] and len(batch_trace["steps"]) == 2
+        batch_book = {"name": "Batch", "trigger_intent": "write batch", "steps": batch_trace["steps"]}
+        batch_replay = asyncio.run(replay_in_turn(batch_book, {}, runner))
+        assert batch_replay["status"] == "ok", batch_replay
+        after_batch = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd, include_text=True, include_screenshot=False))
+        assert next(item for item in after_batch["uia"]["elements"] if item.get("control_type") == "Edit")["value"] == "batch two"
         image, _rect = background_capture.capture_background_window_image(hwnd)
         assert image.width > 0 and image.height > 0
         assert image.getbbox() is not None, "PrintWindow returned a completely black image"

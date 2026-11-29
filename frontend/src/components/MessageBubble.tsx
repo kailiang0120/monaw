@@ -224,9 +224,11 @@ export const MessageBubble = memo(function MessageBubble({
           <p className={message.playbookRun.status === 'error' ? 'text-red-300' : message.playbookRun.status === 'needs_review' ? 'text-amber-200' : message.playbookRun.status === 'ok' ? 'text-emerald-200' : 'text-neutral-300'}>
             {message.playbookRun.status === 'running' ? `Running playbook${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
               : message.playbookRun.status === 'ok' ? `Playbook completed${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
+                : message.playbookRun.status === 'cancelled' ? 'Playbook stopped for a new instruction'
                 : message.playbookRun.status === 'needs_review' ? `Playbook needs review${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`
                   : `Playbook stopped with an error${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`}
           </p>
+          {message.playbookRun.match === 'semantic' && <p className="mt-1 text-neutral-400">Matched by meaning using the model.</p>}
           {message.playbookRun.healedSteps.length > 0 && (
             <p className="mt-1 text-neutral-400">
               Repaired steps: {message.playbookRun.healedSteps.map(({ step, version }) => `${step + 1} (version ${version})`).join(', ')}

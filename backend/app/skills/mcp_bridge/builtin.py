@@ -64,6 +64,7 @@ BUILTIN_TOOL_POLICIES: dict[str, dict[str, BuiltinToolPolicy]] = {
         "list_console_messages": _read(),
         "get_console_message": _read(),
         "click": _act(ActionType.CLICK),
+        "scroll": _act(ActionType.CLICK),
         "hover": _act(ActionType.CLICK),
         "drag": _act(ActionType.CLICK),
         "handle_dialog": _act(ActionType.CLICK),

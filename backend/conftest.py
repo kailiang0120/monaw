@@ -95,6 +95,7 @@ TEST_GROUPS = {
         "test_browser_locator_metadata.py",
         "test_browser_playbook_real_chrome.py",
         "test_browser_real_chrome.py",
+        "test_browser_real_extension.py",
         "test_browser_adversarial_submission.py",
         "test_browser_action_verification.py",
         "test_local_chrome_launch.py",

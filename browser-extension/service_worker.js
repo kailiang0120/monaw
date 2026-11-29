@@ -25,6 +25,7 @@ let retryTimer = null;
 let retryDelay = 1000;
 let keepaliveTimer = null;
 const attached = new Set();
+const pendingAttach = new Map();
 // Service worker request handlers can overlap while awaiting Chrome APIs.
 // Serialize read-modify-write operations so concurrent window creation and
 // removal cannot overwrite each other's Phantom window IDs.
@@ -230,12 +231,19 @@ async function addToGroup(tab) {
 
 async function ensureAttached(tabId) {
   if (attached.has(tabId)) return;
-  await chrome.debugger.attach({ tabId }, DEBUGGER_VERSION);
-  attached.add(tabId);
+  if (pendingAttach.has(tabId)) return pendingAttach.get(tabId);
+  const task = chrome.debugger.attach({ tabId }, DEBUGGER_VERSION).then(() => {
+    attached.add(tabId);
+  }).finally(() => {
+    pendingAttach.delete(tabId);
+  });
+  pendingAttach.set(tabId, task);
+  return task;
 }
 
 async function detach(tabId) {
   attached.delete(tabId);
+  pendingAttach.delete(tabId);
   try {
     await chrome.debugger.detach({ tabId });
   } catch {
@@ -283,7 +291,8 @@ async function handle(method, params) {
     case 'tabs.activate': {
       const tab = await chrome.tabs.update(requireTabId(params), { active: true });
       await chrome.windows.update(tab.windowId, { focused: true });
-      return tabSummary(tab, tab.windowId);
+      const phantomWindows = await getPhantomWindowIds();
+      return tabSummary(tab, tab.windowId, phantomWindows.has(tab.windowId));
     }
     case 'tabs.close': {
       const tabId = requireTabId(params);
@@ -313,6 +322,7 @@ chrome.debugger.onDetach.addListener((source, reason) => {
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   attached.delete(tabId);
+  pendingAttach.delete(tabId);
   if (socket) send(socket, { type: 'event', event: 'tab.removed', tabId });
 });
 

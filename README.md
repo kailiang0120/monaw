@@ -36,9 +36,9 @@
 
 Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. During an active run, **Phantom Live View** shows the latest available browser or desktop frame. Supported successful workflows can be compiled into playbooks and replayed through the normal permission checks; a missing locator can be repaired at the interrupted step.
 
-![An isolated Chrome page is filled and a report is prepared](docs/assets/phantom-demo.gif)
+![An isolated browser editor beside the Phantom Live View component during a background workflow](docs/assets/phantom-demo.gif)
 
-This recording shows real CDP frames from an isolated, headless Chrome session using Monaw's browser tools and a local demo page. It does not show the desktop picture-in-picture view. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py`. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+This comparison captures the actual extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The captured frames are replayed in Monaw's actual Phantom Live View component; this does not demonstrate physical desktop input or the user's signed-in profile. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
 
 ## What you can do
 

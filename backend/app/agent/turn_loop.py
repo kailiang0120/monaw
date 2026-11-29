@@ -487,7 +487,7 @@ class TurnLoop:
             # ToolBatchRunner, policy, approval gates, cancellation, and durable journal.
             selected_playbook = None
             from app.agent.database import get_db
-            from app.agent.playbooks import PlaybookStore, match_playbook, replay_in_turn
+            from app.agent.playbooks import PlaybookStore, match_playbook_with_ambiguity, match_playbook_semantically, replay_in_turn
             if playbook_id:
                 try:
                     book = PlaybookStore(get_db()).get(playbook_id)
@@ -503,12 +503,22 @@ class TurnLoop:
             elif not attachments and not lifecycle.is_continuation and not recovery_context:
                 book = None
                 try:
-                    book = match_playbook(message, PlaybookStore(get_db()))
+                    store = PlaybookStore(get_db())
+                    book, ambiguous = match_playbook_with_ambiguity(message, store)
+                    if book is None and not ambiguous:
+                        if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
+                            book = await match_playbook_semantically(message, store, self.llm_client)
+                            if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested
+                                    or (self.max_tokens_per_turn and _turn_usage().total_tokens >= self.max_tokens_per_turn)):
+                                book = None
                 except Exception:
                     # A lookup problem is safe to ignore because no replay has started.
+                    book = None
                     logger.exception("playbook lookup failed; continuing with regular agent flow")
                 selected_playbook = book
             else:
+                selected_playbook = None
+            if selected_playbook is not None and (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
                 selected_playbook = None
             if selected_playbook is not None:
                 book = selected_playbook
@@ -516,7 +526,8 @@ class TurnLoop:
                 with get_db().transaction() as conn:
                     conn.execute("INSERT INTO playbook_runs (id,playbook_id,status,started_at) VALUES (?,?,?,?)",
                                  (replay_id, book["id"], "running", datetime.now(timezone.utc).isoformat()))
-                _put({"event": "playbook_start", "data": {"playbook_id": book["id"], "name": book["name"]}})
+                _put({"event": "playbook_start", "data": {"playbook_id": book["id"], "name": book["name"],
+                                                           "match": "selected" if playbook_id else "semantic" if book.get("_semantic_match") else "exact"}})
                 try:
                     effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
                     replay = await replay_in_turn(book, effective_parameters, tool_runner)
@@ -528,19 +539,31 @@ class TurnLoop:
                         "playbook_id": book["id"], "step": healed.get("step"),
                         "version": healed.get("version"),
                     }})
-                if replay["status"] == "ok":
+                if replay["status"] == "error" and steering is not None and steering.pending and not lifecycle.review_requested:
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', current_step=?, finished_at=?, error=? WHERE id=?",
+                                     (int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), "Stopped for a new user instruction.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "failed_step": replay.get("failed_step"),
+                                                                     "healed_steps": replay.get("healed_steps", [])}})
+                    _apply_steering()
+                elif replay["status"] == "ok":
                     final_text = f"Completed using playbook: {book['name']}."
                     completed_normally = True
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbooks SET success_count=success_count+1, updated_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), book["id"]))
                         conn.execute("UPDATE playbook_runs SET status='complete', current_step=?, finished_at=? WHERE id=?",
-                                     (len(replay.get("results", [])), datetime.now(timezone.utc).isoformat(), replay_id))
+                                     (len(book.get("steps", [])), datetime.now(timezone.utc).isoformat(), replay_id))
                     _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "ok",
                                                                       "healed_steps": replay.get("healed_steps", [])}})
+                    if _apply_steering():
+                        completed_normally = False
                 else:
                     terminal_error = True
                     incomplete_reason_code = "external_effect_unknown" if replay["status"] == "needs_review" else "playbook_step_failed"
-                    final_text = "The playbook stopped at a failed step. Verify the current application state before continuing."
+                    final_text = ("The playbook could not start because its parameters are missing or invalid. No actions were run."
+                                  if replay.get("no_actions_run") else
+                                  "The playbook stopped at a failed step. Verify the current application state before continuing.")
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbook_runs SET status=?, current_step=?, finished_at=?, error=? WHERE id=?",
                                      (replay["status"], int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), final_text, replay_id))

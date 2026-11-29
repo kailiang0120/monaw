@@ -60,8 +60,8 @@ describe('chat stream completion', () => {
     chatStream(...args)
     const bytes = new TextEncoder().encode(
       'event: response_preview\ndata: {"content":"Résumé"}\n\n'
-      + 'event: playbook_start\ndata: {"playbook_id":"selected-book","name":"Report"}\n\n'
-      + 'event: playbook_complete\ndata: {"playbook_id":"selected-book","status":"ok","healed_steps":[]}\n\n'
+      + 'event: playbook_start\ndata: {"playbook_id":"selected-book","name":"Report","match":"semantic"}\n\n'
+      + 'event: playbook_complete\ndata: {"playbook_id":"selected-book","status":"cancelled","healed_steps":[]}\n\n'
       + 'event: done\ndata: {"status":"complete"}\n\n',
     )
     const boundary = bytes.indexOf(0xc3) + 1
@@ -71,6 +71,8 @@ describe('chat stream completion', () => {
     await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
     expect(onPreview).toHaveBeenCalledWith({ content: 'Résumé' })
     expect(onPlaybook.mock.calls.map(([event]) => event.type)).toEqual(['start', 'complete'])
+    expect(onPlaybook).toHaveBeenCalledWith(expect.objectContaining({ type: 'start', match: 'semantic' }))
+    expect(onPlaybook).toHaveBeenCalledWith(expect.objectContaining({ type: 'complete', status: 'cancelled' }))
   })
 
   it('includes an explicit playbook ID and parameters in a replay chat request', async () => {

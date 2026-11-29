@@ -4,6 +4,7 @@ export interface PlaybookSummary {
   id: string
   name: string
   trigger_intent: string
+  trigger_examples: string[]
   version: number
   success_count: number
   last_healed_at: string | null
@@ -35,6 +36,27 @@ export async function deletePlaybook(id: string): Promise<void> {
 
 export function importPlaybook(document: unknown): Promise<Playbook> {
   return requestJson('/api/playbooks/import', { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(document) })
+}
+
+export function updatePlaybookTriggers(id: string, expectedVersion: number, triggerExamples: string[]): Promise<Playbook> {
+  return requestJson(`/api/playbooks/${encodeURIComponent(id)}/trigger-examples`, {
+    method: 'PATCH', headers: JSON_HEADERS,
+    body: JSON.stringify({ expected_version: expectedVersion, trigger_examples: triggerExamples }),
+  })
+}
+
+export function updatePlaybookDateDefaults(id: string, expectedVersion: number, sources: Record<string, string | null>): Promise<Playbook> {
+  return requestJson(`/api/playbooks/${encodeURIComponent(id)}/parameter-sources`, {
+    method: 'PATCH', headers: JSON_HEADERS,
+    body: JSON.stringify({ expected_version: expectedVersion, sources }),
+  })
+}
+
+export function updatePlaybookSemanticRouting(id: string, expectedVersion: number, enabled: boolean): Promise<Playbook> {
+  return requestJson(`/api/playbooks/${encodeURIComponent(id)}/semantic-routing`, {
+    method: 'PATCH', headers: JSON_HEADERS,
+    body: JSON.stringify({ expected_version: expectedVersion, enabled }),
+  })
 }
 
 export function compilePlaybookFromRun(runId: string, name: string, triggerIntent: string): Promise<Playbook> {

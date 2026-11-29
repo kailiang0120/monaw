@@ -61,7 +61,8 @@ export interface AccessGrantNotice {
 export interface PlaybookRunProgress {
   playbookId: string
   name?: string
-  status: 'running' | 'ok' | 'error' | 'needs_review'
+  match?: 'selected' | 'exact' | 'semantic'
+  status: 'running' | 'ok' | 'error' | 'needs_review' | 'cancelled'
   failedStep?: number
   healedSteps: Array<{ step: number; version: number }>
 }
@@ -618,7 +619,7 @@ export function useChat(conversationId: string | null) {
           const previous = message.playbookRun
           if (event.type === 'start') {
             return { ...message, playbookRun: {
-              playbookId: event.playbook_id, name: event.name, status: 'running', healedSteps: [],
+              playbookId: event.playbook_id, name: event.name, match: event.match, status: 'running', healedSteps: [],
             } }
           }
           if (previous && previous.playbookId !== event.playbook_id) return message

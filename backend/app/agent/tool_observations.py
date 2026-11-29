@@ -19,7 +19,7 @@ _DEVTOOLS_LIST_PAGES_TOOL = f"{DEVTOOLS_PREFIX}list_pages"
 _DEVTOOLS_MUTATING_TOOLS = {
     f"{DEVTOOLS_PREFIX}{name}"
     for name in (
-        "click", "fill", "fill_form", "type_text", "press_key", "hover", "drag",
+        "click", "scroll", "fill", "fill_form", "type_text", "press_key", "hover", "drag",
         "navigate_page", "new_page", "handle_dialog", "upload_file",
         # Also exempt from the blanket identical-call cap (registry repeat_safe),
         # so this page-state-aware guard must cover them.
@@ -39,6 +39,7 @@ DEVTOOLS_STEP_DESCRIPTIONS = {
     "close_page": "Close the browser tab",
     "click": "Click the identified browser element",
     "hover": "Hover over the identified browser element",
+    "scroll": "Scroll the Phantom browser viewport",
     "drag": "Drag the identified browser element",
     "fill": "Fill the identified browser field",
     "type_text": "Type into the focused browser field",
