@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon, Plus, RefreshCw, Settings, SquarePen, Sun, Trash2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ConversationHistoryDialog } from './ConversationHistoryDialog'
+import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon, Plus, RefreshCw, Search, Settings, SquarePen, Sun, Trash2 } from 'lucide-react'
 import type { Conversation, ScheduledTask } from '../lib/api/types'
 import { ScheduledTasksList } from './scheduling/ScheduledTasksList'
 import { InlineConfirm } from './ui/InlineConfirm'
@@ -15,6 +16,7 @@ interface Props {
   // Here rather than in the title bar, away from the window buttons.
   onNewChat: (workspaceDir?: string) => void
   onSelect: (id: string) => void
+  onDiscoverConversation?: (conversation: Conversation) => void
   onDelete: (id: string) => void
   onRename?: (id: string, title: string) => void | Promise<boolean>
   onRefreshConversation?: (id: string) => void
@@ -44,7 +46,7 @@ function groupByDate(conversations: Conversation[]) {
   }
 
   for (const c of conversations) {
-    const d = new Date(c.created_at)
+    const d = new Date(c.updated_at ?? c.created_at)
     d.setHours(0, 0, 0, 0)
     if (d >= today) groups.Today.push(c)
     else if (d >= yesterday) groups.Yesterday.push(c)
@@ -73,7 +75,7 @@ function workspaceLabel(dir: string): string {
 function groupByWorkspace(conversations: Conversation[]): WorkspaceGroup[] {
   const groups = new Map<string, WorkspaceGroup & { latest: string }>()
   for (const c of conversations) {
-    const dir = c.workspace_dir || ''
+    const dir = c.workspace_is_default ? '' : c.workspace_dir || ''
     const group = groups.get(dir) ?? { dir, label: workspaceLabel(dir), chats: [], latest: '' }
     group.chats.push(c)
     const activity = c.updated_at || c.created_at
@@ -122,6 +124,7 @@ export function Sidebar({
   onToggleCollapsed,
   onNewChat,
   onSelect,
+  onDiscoverConversation,
   onDelete,
   onRename,
   onRefreshConversation,
@@ -137,6 +140,19 @@ export function Sidebar({
   theme,
   onToggleTheme,
 }: Props) {
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const collapsedPanel = useRef<HTMLDivElement>(null)
+  const expandedPanel = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const hidden = collapsed ? expandedPanel.current : collapsedPanel.current
+    const visible = collapsed ? collapsedPanel.current : expandedPanel.current
+    const restoreFocus = hidden?.contains(document.activeElement)
+    if (collapsedPanel.current) collapsedPanel.current.inert = !collapsed
+    if (expandedPanel.current) expandedPanel.current.inert = collapsed
+    if (restoreFocus) visible?.querySelector<HTMLButtonElement>('button')?.focus()
+  }, [collapsed])
+
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
   const editInputRef = useRef<HTMLInputElement>(null)
@@ -238,7 +254,7 @@ export function Sidebar({
                 ? <Loader2 size={12} aria-label="Running" className="shrink-0 animate-spin text-accent-light" />
                 : <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-neutral-700'}`} />}
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[11px] leading-snug">{c.title}</span>
+                <span className="block truncate text-[11px] leading-snug text-[var(--st-text)]">{c.title}</span>
                 <span className="block max-h-0 overflow-hidden text-[10px] leading-none text-neutral-700 transition-[max-height] duration-150 group-hover:max-h-4 group-focus-within:max-h-4">
                   {formatTimestamp(c.created_at)}
                 </span>
@@ -316,6 +332,7 @@ export function Sidebar({
     >
       {/* ── Collapsed icon strip ─────────────────────────────── */}
       <div
+        ref={collapsedPanel}
         className={`absolute inset-0 flex w-14 flex-col items-center px-2 py-3 transition-opacity duration-[160ms] ease-in-out ${
           collapsed ? 'opacity-100 delay-[70ms]' : 'pointer-events-none opacity-0'
         }`}
@@ -338,6 +355,9 @@ export function Sidebar({
           tabIndex={collapsed ? 0 : -1}
         >
           <SquarePen size={15} />
+        </button>
+        <button type="button" onClick={() => setHistoryOpen(true)} className="ghost-button mt-1 h-9 w-9 rounded-xl" aria-label="Search chats">
+          <Search size={15} />
         </button>
         <div className="sidebar-scroll mt-2 flex flex-1 flex-col items-center gap-1 overflow-y-auto">
           {conversations.slice(0, 14).map((c) => {
@@ -384,6 +404,7 @@ export function Sidebar({
 
       {/* ── Expanded full sidebar ─────────────────────────────── */}
       <div
+        ref={expandedPanel}
         className={`absolute inset-0 flex w-64 flex-col transition-[opacity,transform] duration-[180ms] ease-out ${
           collapsed
             ? 'pointer-events-none opacity-0'
@@ -407,12 +428,16 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onNewChat()}
-            className="flex w-full items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[13px] font-medium text-neutral-200 transition-colors hover:border-accent/30 hover:bg-accent/10 hover:text-accent-light"
+            className="flex w-full items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[13px] font-medium text-neutral-200 transition-colors hover:border-accent/30 hover:bg-accent/10"
             aria-label="New chat"
             tabIndex={collapsed ? -1 : 0}
           >
             <SquarePen size={14} />
             New chat
+          </button>
+          <button type="button" onClick={() => setHistoryOpen(true)} className="ghost-button mt-1 min-h-8 w-full justify-start gap-2 rounded-lg px-3 text-xs">
+            <Search size={14} />
+            Search chats
           </button>
         </div>
         <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
@@ -494,9 +519,9 @@ export function Sidebar({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="ghost-button h-8 min-w-0 flex-1 justify-start rounded-lg px-2.5 text-[11px]"
+              className="ghost-button h-8 min-w-0 flex-1 justify-start rounded-lg px-2.5 text-sm"
             >
-              <Settings size={13} />
+              <Settings size={16} />
               Settings
             </button>
             <button
@@ -511,6 +536,15 @@ export function Sidebar({
           </div>
         </div>
       </div>
+      {historyOpen && (
+        <ConversationHistoryDialog
+          onClose={() => setHistoryOpen(false)}
+          onSelect={(conversation) => {
+            onDiscoverConversation?.(conversation)
+            onSelect(conversation.id)
+          }}
+        />
+      )}
     </aside>
   )
 }

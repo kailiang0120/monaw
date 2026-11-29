@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
+import { SkillImport } from './SkillImport'
 import {
   Activity,
   HardDrive,
@@ -34,12 +35,15 @@ import { StorageSettings } from './StorageSettings'
 import { useSettingsDraft } from './useSettingsDraft'
 import { useDiscardPrompt } from '../../hooks/useDiscardPrompt'
 import { useModalFocus } from '../../hooks/useModalFocus'
+import { ConnectorPanel } from '../../components/ConnectorPanel'
 import {
   DEFAULT_CONNECTION_PORTAL,
   type ConnectionPortalId,
   type ConnectionSecretStatuses,
 } from './connectionPortals/connectionPortalConfig'
 import { Dropdown } from '../../components/Dropdown'
+import { ModelPicker } from '../../components/ModelPicker'
+import { useModelCatalogState, refreshModelCatalog } from '../../hooks/useModelCatalog'
 import {
   Badge,
   ChoiceCard,
@@ -69,7 +73,6 @@ import {
   reconnectBrowser,
 } from '../../lib/api/diagnostics'
 import {
-  fetchModelOptions,
   fetchOpenAIAccountStatus,
   fetchSettings,
   fetchSandboxStatus,
@@ -94,7 +97,6 @@ import {
   activeKeyProvider,
   applyPermissionProfile,
   duplicateMcpServerNames,
-  FALLBACK_MODEL_OPTIONS,
   formatTokenLimit,
   formatUnavailableReason,
   normalizeDraft,
@@ -102,7 +104,6 @@ import {
   permissionProfileFromPermissions,
   providerLabel,
   TOKEN_LIMIT_OPTIONS,
-  type ModelOptionsCatalog,
 } from './settingsConfig'
 
 /** Model names for one provider, typed as a comma-separated list. */
@@ -140,12 +141,12 @@ interface Props {
 }
 
 type SettingsTab = SettingsPageId
-type ToolsTab = 'skills' | 'mcp' | 'plugins'
+type ToolsTab = 'connectors' | 'skills' | 'mcp'
 
 const TOOLS_TABS: Array<{ id: ToolsTab; label: string }> = [
+  { id: 'connectors', label: 'Connectors' },
   { id: 'skills', label: 'Skills' },
   { id: 'mcp', label: 'MCP' },
-  { id: 'plugins', label: 'Plugins' },
 ]
 
 const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
@@ -209,13 +210,15 @@ export function SettingsModal({
     setSecret: updateConnectionSecret,
     applyStoredCredentialStatus,
     reconcileMcpCredentials,
+    reconcileInstalledSkills,
     save: saveDraft,
   } = useSettingsDraft()
-  const [modelOptions, setModelOptions] = useState<ModelOptionsCatalog>(FALLBACK_MODEL_OPTIONS)
+  const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
-  const [toolsTab, setToolsTab] = useState<ToolsTab>('skills')
+  const [toolsTab, setToolsTab] = useState<ToolsTab>('connectors')
   const [navQuery, setNavQuery] = useState('')
   const [openaiAccount, setOpenaiAccount] = useState<OpenAIAccountStatus | null>(null)
+  const accountConnectedRef = useRef(false)
   const [openaiAccountBusy, setOpenaiAccountBusy] = useState(false)
   const [refreshingOpenAIUsage, setRefreshingOpenAIUsage] = useState(false)
   const [openaiAccountError, setOpenaiAccountError] = useState('')
@@ -266,7 +269,13 @@ export function SettingsModal({
         const status = await fetchOpenAIAccountStatus(controller.signal)
         if (!controller.signal.aborted) {
           setOpenaiAccount(status)
-          if (status.connected && !status.login_pending) setOpenaiAccountAuthUrl('')
+          if (status.connected !== accountConnectedRef.current) {
+            accountConnectedRef.current = status.connected
+            void refreshModelCatalog(true)
+          }
+          if (status.connected && !status.login_pending) {
+            setOpenaiAccountAuthUrl('')
+          }
           if (openaiAccountAuthUrl && status.login_error && !status.login_pending) {
             setOpenaiAccountAuthUrl('')
             setOpenaiAccountError(status.login_error)
@@ -390,13 +399,6 @@ export function SettingsModal({
     const signal = controller.signal
 
     const load = async () => {
-      const modelOptionsPromise = fetchModelOptions(signal).catch(() => FALLBACK_MODEL_OPTIONS)
-      modelOptionsPromise.then((loadedModelOptions) => {
-        if (cancelled) return
-        setModelOptions(loadedModelOptions)
-        updateDraft((current) => normalizeDraft(current, loadedModelOptions))
-      })
-
       try {
         const settings = normalizeDraft(await fetchSettings(signal))
         if (!cancelled) {
@@ -550,6 +552,7 @@ export function SettingsModal({
     const outcome = await saveDraft(modelOptions)
     if (!mountedRef.current || outcome === 'failed') return
     setSaved(outcome === 'saved')
+    void refreshModelCatalog(true)
     // Saving is complete. Diagnostics must not delay success or outlive the dialog.
     saveDiagnosticsRef.current?.abort()
     const controller = new AbortController()
@@ -807,6 +810,18 @@ export function SettingsModal({
                 <>
                   <PageHeader title={PAGE_COPY.model.label} />
                   <div className="space-y-3">
+                    <SettingsCard>
+                      <div className="p-4">
+                        <ModelPicker
+                          label="Default model"
+                          value={draft.llm}
+                          catalog={modelOptions}
+                          loading={modelCatalogStatus === 'loading'}
+                          onRetry={() => { void refreshModelCatalog(true) }}
+                          onChange={(selection) => updateDraft((current) => ({ ...current, llm: { ...current.llm, ...selection } }))}
+                        />
+                      </div>
+                    </SettingsCard>
                     <SettingsCard
                       title="Voice input"
                       action={
@@ -871,7 +886,7 @@ export function SettingsModal({
                   <div className="space-y-3">
                     <SettingsCard
                       title="OpenAI account"
-                      description="Use your ChatGPT plan for Monaw's model requests, instead of an API key."
+                      description="Use your ChatGPT paid plan for Monaw’s model requests, instead of an API key."
                       action={
                         <Badge tone={openaiAccount?.connected && openaiAccount.plan_usage !== false ? 'ok' : 'warn'}>
                           {openaiAccount?.connected
@@ -892,7 +907,7 @@ export function SettingsModal({
                                 Refresh usage
                               </button>
                             ) : openaiAccount.usage_url ? (
-                              <a href={openaiAccount.usage_url} target="_blank" rel="noopener noreferrer">Manage usage</a>
+                              <a className="st-btn st-btn-secondary" href={openaiAccount.usage_url} target="_blank" rel="noopener noreferrer">Manage usage</a>
                             ) : null}
                           </>
                         ) : (
@@ -1005,8 +1020,8 @@ export function SettingsModal({
                     )}
 
                     <SettingsCard title="Extra models" description={MODEL_COPY.customModels}>
-                      {(['codex', 'openai', 'gemini'] as const).map((provider) => {
-                        const catalog = modelOptions.providers.find((item) => item.id === provider)
+                      {modelOptions.providers.map((catalog) => {
+                        const provider = catalog.id
                         const fromAccount = provider === 'codex' && catalog?.source === 'account'
                         return (
                           <CustomModelsRow
@@ -1200,10 +1215,13 @@ export function SettingsModal({
                 </>
               )}
 
+              {activeTab === 'tools' && toolsTab === 'connectors' && (
+                <div role="tabpanel" id="settings-tools-panel-connectors" aria-labelledby="settings-tools-tab-connectors" tabIndex={0}><ConnectorPanel /></div>
+              )}
               {activeTab === 'tools' && toolsTab === 'skills' && (
                 <>
                   <div role="tabpanel" id="settings-tools-panel-skills" aria-labelledby="settings-tools-tab-skills" className="space-y-3" tabIndex={0}>
-                    <Note tone="info">{SKILLS_COPY.intro}</Note>
+                    <SkillImport onInstalled={reconcileInstalledSkills} />
                     <SettingsCard
                         title={SKILLS_COPY.title}
                         action={<Badge>{userSkills.length}</Badge>}
@@ -1216,7 +1234,7 @@ export function SettingsModal({
                             const isExpanded = expandedSkill === skill.name
                             return (
                               <div key={skill.name} className="st-row-stacked">
-                                <div className="flex items-start justify-between gap-4">
+                                <div className="flex items-center justify-between gap-4">
                                   <button
                                     type="button"
                                     onClick={() => setExpandedSkill(isExpanded ? null : skill.name)}
@@ -1427,23 +1445,6 @@ export function SettingsModal({
                   credentialsDisabled={isDirty || saving}
                   onCredentialsChanged={refreshMcpCredentials}
                 />
-              )}
-
-              {activeTab === 'tools' && toolsTab === 'plugins' && (
-                <div role="tabpanel" id="settings-tools-panel-plugins" aria-labelledby="settings-tools-tab-plugins" tabIndex={0}>
-                  <SettingsCard title="Plugins">
-                    <div className="flex items-start gap-3 p-5">
-                      <Puzzle size={20} className="mt-0.5 shrink-0" style={{ color: 'var(--st-text-faint)' }} />
-                      <div className="min-w-0">
-                        <p className="st-label">Plugin installation is not available yet</p>
-                        <p className="st-desc mt-1">Monaw currently supports built-in skills and external MCP connections.</p>
-                        <button type="button" className="st-btn st-btn-secondary mt-3" onClick={() => setToolsTab('mcp')}>
-                          Manage MCP connections
-                        </button>
-                      </div>
-                    </div>
-                  </SettingsCard>
-                </div>
               )}
 
               {activeTab === 'storage' && (

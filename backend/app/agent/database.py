@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from app.agent.conversation_history import ConversationHistory
 from app.agent.db_bootstrap import initialize_database
 from app.agent.runtime_paths import RUNTIME_DIR
 
@@ -130,17 +131,15 @@ class Database:
             self.conn.commit()
         return {"id": conv_id, "title": title, "created_at": now, "workspace_dir": workspace_dir}
 
-    def list_conversations(self) -> list[dict]:
-        rows = self.fetchall(
-            "SELECT id, title, created_at, updated_at, workspace_dir FROM conversations ORDER BY updated_at DESC"
+    def list_conversations(
+        self, *, limit: int | None = None, offset: int = 0, search: str = "",
+        before_updated_at: str = "", before_id: str = "",
+    ) -> list[dict]:
+        """Delegate paged history reads without exposing the shared connection."""
+        return ConversationHistory(self).list(
+            limit=limit, offset=offset, search=search,
+            before_updated_at=before_updated_at, before_id=before_id,
         )
-        return [
-            {
-                "id": r["id"], "title": r["title"], "created_at": r["created_at"], "updated_at": r["updated_at"],
-                "workspace_dir": r["workspace_dir"],
-            }
-            for r in rows
-        ]
 
     def get_conversation(self, conv_id: str) -> dict | None:
         row = self.fetchone("SELECT * FROM conversations WHERE id = ?", (conv_id,))
@@ -151,8 +150,12 @@ class Database:
         {"title", "updated_at", "summary", "task_goal", "context_tokens_estimate", "workspace_dir"}
     )
 
-    def update_conversation(self, conv_id: str, **fields) -> None:
-        fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+    def update_conversation(self, conv_id: str, *, touch: bool = True, **fields) -> None:
+        """Update content metadata, keeping derived estimates outside the recovery watermark."""
+        if touch:
+            fields["updated_at"] = datetime.now(timezone.utc).isoformat()
+        if not fields:
+            return
         unknown = set(fields) - self._CONVERSATION_MUTABLE_COLS
         if unknown:
             raise ValueError(f"update_conversation: unknown column(s): {unknown}")
@@ -270,6 +273,10 @@ class Database:
         "notify_telegram",
         "telegram_chat_id",
         "reuse_conversation",
+        "workspace_dir",
+        "model_provider",
+        "model_name",
+        "model_reasoning_effort",
         "owner_principal_id",
         "permission_profile_id",
         "permission_profile_snapshot",
@@ -289,6 +296,7 @@ class Database:
         "title", "prompt", "schedule_kind", "cron_expr", "interval_seconds", "run_at",
         "timezone", "enabled", "overlap_policy", "notify_telegram", "telegram_chat_id",
         "reuse_conversation", "owner_principal_id", "permission_profile_id", "permission_profile_snapshot",
+        "workspace_dir", "model_provider", "model_name", "model_reasoning_effort",
     })
     _SCHEDULED_TASK_COMPLETION_COLS = frozenset({
         "last_run_at", "last_run_status", "last_run_conversation_id", "next_run_at",
@@ -307,6 +315,10 @@ class Database:
             "notify_telegram": 0,
             "telegram_chat_id": "",
             "reuse_conversation": 0,
+            "workspace_dir": "",
+            "model_provider": "",
+            "model_name": "",
+            "model_reasoning_effort": "",
             "owner_principal_id": "",
             "permission_profile_id": "scheduled-restricted",
             "permission_profile_snapshot": "",
@@ -431,8 +443,8 @@ class Database:
                 )
             if conversation_id:
                 self.conn.execute(
-                    "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-                    (conversation_id, values["conversation_title"], now_iso, now_iso),
+                    "INSERT OR IGNORE INTO conversations (id, title, created_at, updated_at, workspace_dir) VALUES (?, ?, ?, ?, ?)",
+                    (conversation_id, values["conversation_title"], now_iso, now_iso, current["workspace_dir"]),
                 )
             cur = self.conn.execute(
                 """INSERT INTO scheduled_task_runs
@@ -575,6 +587,7 @@ class Database:
         self, *, task_id: str, run_id: int, conversation_id: str, lease_owner: str,
         finished_at: str, status: str, final_text: str, error: str,
         prepare_task_update: Callable[[dict[str, Any]], dict[str, Any]],
+        notification: dict | None = None,
     ) -> dict[str, Any] | None:
         """Commit terminal evidence once, preserving current configuration.
 
@@ -621,6 +634,9 @@ class Database:
                        lease_owner = '', lease_expires_at = '', task_snapshot = '' WHERE id = ?""",
                 (finished_at, stored_status, final_text, error, run_id),
             )
+            if notification is not None:
+                from app.agent.notification_outbox import enqueue_notification
+                enqueue_notification(self.conn, run_id, task_id, notification, finished_at)
             if fields:
                 fields["updated_at"] = finished_at
                 sets = ", ".join(f"{key} = ?" for key in fields)
@@ -687,9 +703,12 @@ class Database:
     def list_scheduled_task_runs(self, task_id: str, limit: int = 20) -> list[dict[str, Any]]:
         rows = self.fetchall(
             """
-            SELECT * FROM scheduled_task_runs
-            WHERE task_id = ?
-            ORDER BY id DESC
+            SELECT r.*, COALESCE(n.status, 'not_requested') AS notification_status,
+                   COALESCE(n.last_error, '') AS notification_error
+            FROM scheduled_task_runs r
+            LEFT JOIN scheduled_notifications n ON n.run_id = r.id
+            WHERE r.task_id = ?
+            ORDER BY r.id DESC
             LIMIT ?
             """,
             (task_id, max(1, min(100, int(limit)))),
@@ -810,14 +829,18 @@ class Database:
 
     # Message CRUD
 
-    def persist_turn_messages(self, turn_id: str, conv_id: str, messages: list[dict]) -> tuple[list[int], bool]:
+    def persist_turn_messages(
+        self, turn_id: str, conv_id: str, messages: list[dict], *,
+        before_commit: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> tuple[list[int], bool]:
         """Commit all turn messages and tool results together; retries are idempotent.
 
         The checkpoint survives process restarts, so retrying an uncertain commit
         returns its original user IDs without inserting duplicate history. A
         durable turn may first have committed its user input as a recovery
         checkpoint; in that case this call appends the remaining turn messages
-        and seals that checkpoint atomically.
+        and seals that checkpoint atomically. Required task completion can join
+        this same transaction through before_commit; retries never repeat it.
         """
         now = datetime.now(timezone.utc).isoformat()
         with self._lock:
@@ -873,6 +896,8 @@ class Database:
                     user_ids = []
                     records_to_insert = messages
                 assistant_message_id = None
+                covered_message_ids = list(user_ids)
+                provider_history = None
                 for message in records_to_insert:
                     cursor = conn.execute(
                         """INSERT INTO messages (
@@ -884,8 +909,10 @@ class Database:
                          json.dumps(message["attachments"], ensure_ascii=False) if message.get("attachments") else "", now),
                     )
                     message_id = cursor.lastrowid
+                    covered_message_ids.append(int(message_id))
                     if message["role"] == "assistant":
                         assistant_message_id = int(message_id)
+                        provider_history = message.get("provider_history")
                     if message["role"] == "user":
                         user_ids.append(message_id)
                     for call in message.get("tool_calls", []):
@@ -896,6 +923,13 @@ class Database:
                             (message_id, conv_id, str(call.get("tool_name", "")), str(call.get("input", "")),
                              str(call.get("output", "")), str(call.get("status", "complete")), now),
                         )
+                if assistant_message_id is not None and provider_history:
+                    from app.agent.provider_history import encode_provider_history
+
+                    conn.execute(
+                        "UPDATE messages SET provider_history_json = ? WHERE id = ?",
+                        (encode_provider_history(provider_history, covered_message_ids), assistant_message_id),
+                    )
                 conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, conv_id))
                 if existing is None:
                     conn.execute(
@@ -907,6 +941,18 @@ class Database:
                         "UPDATE turn_checkpoints SET user_message_ids = ?, finalized = 1, assistant_message_id = ? WHERE turn_id = ?",
                         (json.dumps(user_ids), assistant_message_id, turn_id),
                     )
+                # The IMMEDIATE transaction serializes this watermark with every
+                # operation transition, independently of clock precision/skew.
+                conn.execute(
+                    """UPDATE turn_checkpoints SET operation_result_seq = (
+                        SELECT r.last_seq FROM agent_runs r
+                        JOIN run_attempts a ON a.run_id = r.run_id
+                        WHERE a.turn_id = ? AND r.conversation_id = ?
+                    ) WHERE turn_id = ?""",
+                    (turn_id, conv_id, turn_id),
+                )
+                if before_commit is not None:
+                    before_commit(conn)
                 conn.commit()
                 return user_ids, True
             except BaseException:
@@ -1020,6 +1066,7 @@ class Database:
                    COALESCE(status, 'complete') AS status,
                    response_duration_ms,
                    COALESCE(attachments_json, '') AS attachments_json,
+                   provider_history_json,
                    created_at
             FROM messages
             WHERE conversation_id = ?
@@ -1046,9 +1093,9 @@ class Database:
                 """
                 INSERT OR IGNORE INTO messages_archive (
                     id, conversation_id, role, content, thinking, status,
-                    response_duration_ms, attachments_json, created_at, archived_at
+                    response_duration_ms, attachments_json, provider_history_json, created_at, archived_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1060,6 +1107,7 @@ class Database:
                         row["status"],
                         row["response_duration_ms"],
                         row["attachments_json"],
+                        row["provider_history_json"],
                         row["created_at"],
                         now,
                     )
@@ -1085,9 +1133,9 @@ class Database:
                     """
                     INSERT INTO messages (
                         id, conversation_id, role, content, thinking, status,
-                        response_duration_ms, attachments_json, created_at
+                        response_duration_ms, attachments_json, provider_history_json, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         row["id"],
@@ -1098,6 +1146,7 @@ class Database:
                         row["status"],
                         row["response_duration_ms"],
                         row["attachments_json"] if "attachments_json" in row.keys() else "",
+                        row["provider_history_json"],
                         row["created_at"],
                     ),
                 )

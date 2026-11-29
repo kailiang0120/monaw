@@ -257,12 +257,18 @@ def test_semantic_click_schema_requires_explicit_page_and_exclusive_target():
     from app.skills.browser_use.extension.tools_schema import TOOL_DEFINITIONS
     schema = next(tool["inputSchema"] for tool in TOOL_DEFINITIONS if tool["name"] == "click")
     jsonschema.validate({"locator":{"role":"button", "name":"Save", "origin":"https://example.test"},
-                         "pageOrigin":"https://example.test"}, schema)
-    jsonschema.validate({"uid":"fresh-uid"}, schema)
+                         "pageId":17, "pageOrigin":"https://example.test"}, schema)
+    jsonschema.validate({"pageId":17, "uid":"fresh-uid"}, schema)
+    visual = {"screenshot_id":"fresh-capture", "x":10, "y":20}
+    jsonschema.validate({"pageId":17, "visual_target":visual}, schema)
     for invalid in (
+        {"uid":"fresh-uid"},
         {"locator":{"role":"button", "name":"Save", "origin":"https://example.test"}},
+        {"locator":{"role":"button", "name":"Save", "origin":"https://example.test"},
+         "pageOrigin":"https://example.test"},
         {"uid":"fresh-uid", "locator":{"role":"button", "name":"Save", "origin":"https://example.test"},
          "pageId":17},
+        {"pageId":17, "uid":"fresh-uid", "visual_target":visual},
     ):
         with pytest.raises(jsonschema.ValidationError):
             jsonschema.validate(invalid, schema)

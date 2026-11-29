@@ -9,6 +9,8 @@ export interface Conversation {
   /** Last activity. */
   updated_at?: string
   workspace_dir?: string
+  /** A default working folder, including saved folders from earlier versions. */
+  workspace_is_default?: boolean
   /** A turn is running in it now. */
   running?: boolean
 }
@@ -80,6 +82,10 @@ export interface ScheduledTask {
   notifyTelegram: boolean
   telegramChatId: string
   reuseConversation: boolean
+  workspaceDir?: string
+  modelProvider?: '' | 'openai' | 'gemini' | 'codex'
+  modelName?: string
+  modelReasoningEffort?: string
   lastRunAt: string
   lastRunStatus: string
   lastRunConversationId: string
@@ -100,6 +106,8 @@ export interface ScheduledTaskRun {
   status: 'running' | 'ok' | 'error' | 'skipped' | string
   finalText: string
   error: string
+  notificationStatus?: 'not_requested' | 'pending' | 'sending' | 'sent' | 'failed' | 'blocked'
+  notificationError?: string
 }
 
 export interface ScheduledTaskInput {
@@ -115,6 +123,10 @@ export interface ScheduledTaskInput {
   notifyTelegram?: boolean
   telegramChatId?: string
   reuseConversation?: boolean
+  workspaceDir?: string
+  modelProvider?: '' | 'openai' | 'gemini' | 'codex'
+  modelName?: string
+  modelReasoningEffort?: string
 }
 
 export interface SchedulePreviewRequest {
@@ -665,6 +677,10 @@ export interface AgentSettings {
 export interface ModelOptions {
   providers: Array<{
     id: AgentSettings['llm']['provider']
+    connection_id?: string
+    protocol?: string
+    available?: boolean
+    unavailable_reason?: string
     label: string
     models: string[]
     /** Display names by model, where the provider gives them. */
@@ -812,6 +828,9 @@ export interface ExecutionEnvironment {
 
 /** Safe runtime facts supplied by the backend; never script bodies or form values. */
 export interface ActionDescriptor {
+  preview_required?: boolean
+  authorization_binding?: string
+  connector_preview?: Record<string, string | number | boolean>
   action_id: string
   run_id?: string
   operation_id?: string

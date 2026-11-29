@@ -9,6 +9,7 @@ const runtimeConfig = require('../config/runtime.json')
 const { backendLaunch } = require('./backend-launch.cjs')
 const { createUpdateController } = require('./updates.cjs')
 const { portInUse, startupFailureMessage } = require('./backend-startup.cjs')
+const { showStartupMessage } = require('./message-window.cjs')
 const { backendPort, useDevelopmentRenderer } = require('./runtime-options.cjs')
 const {
   generateControlSecret,
@@ -186,6 +187,7 @@ if (!hasInstanceLock) {
 }
 
 let startupFailureShown = false
+let startupFailureWindow = null
 function reportStartupFailure(reason, logPath = path.join(getBackendRuntimeDir(), 'backend.log')) {
   console.error('[main] Backend startup failed:', JSON.stringify(reason))
   // Keep the reason with the backend log, where support looks first.
@@ -198,8 +200,14 @@ function reportStartupFailure(reason, logPath = path.join(getBackendRuntimeDir()
   if (startupFailureShown) return
   startupFailureShown = true
   const { title, message, detail } = startupFailureMessage(reason, { port: BACKEND_PORT, logPath })
-  dialog.showMessageBox(mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined, { type: 'error', title, message, detail, buttons: ['Quit'] })
-    .finally(() => app.quit())
+  startupFailureWindow = showStartupMessage({
+    BrowserWindow, parent: mainWindow, title, message, detail,
+    theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    onClose: () => {
+      startupFailureWindow = null
+      app.quit()
+    },
+  })
 }
 if (process.platform === 'win32') {
   app.setAppUserModelId(APP_USER_MODEL_ID)
@@ -732,6 +740,33 @@ ipcMain.handle('updates:check', async (event) => {
 ipcMain.handle('updates:install', (event) => {
   assertTrustedIpcSender(event)
   return updateController?.install() || false
+})
+
+/** Send a user-entered Composio key through a privileged, fixed backend route. */
+// Keep credential scope and response bodies out of the renderer's ordinary API session.
+ipcMain.handle('composio:key', async (event, input) => {
+  assertTrustedIpcSender(event)
+  if (!input || !['save', 'remove'].includes(input.action)) throw new Error('Invalid Composio operation')
+  const value = input.action === 'save' ? assertIpcString(input.value, 'Composio key', 4096) : null
+  const body = value === null ? null : Buffer.from(JSON.stringify({ api_key: value }))
+  const session = mintControlSession(CONTROL_SECRET, CONTROL_SESSION_ID, undefined, ['connectors:credentials'])
+  return new Promise((resolve, reject) => {
+    const request = http.request(`${BACKEND_BASE_URL}/api/connectors/composio/key`, {
+      method: input.action === 'save' ? 'PUT' : 'DELETE',
+      headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json',
+        ...(body ? { 'Content-Length': body.length } : {}) },
+    }, (response) => {
+      response.resume()
+      response.on('end', () => {
+        if (response.statusCode >= 200 && response.statusCode < 300) resolve({ ok: true })
+        else reject(new Error('Could not save Composio configuration. Check your Platform key and project permissions.'))
+      })
+    })
+    request.setTimeout(30000, () => request.destroy(new Error('Composio setup timed out. Please retry.')))
+    request.on('error', () => reject(new Error('Could not reach the local backend. Please retry.')))
+    request.on('close', () => body?.fill(0))
+    request.end(body)
+  })
 })
 
 ipcMain.handle('credentials:status', async (event) => {

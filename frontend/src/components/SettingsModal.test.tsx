@@ -27,6 +27,16 @@ const mocks = vi.hoisted(() => ({
   updateSettings: vi.fn(),
 }))
 
+vi.mock('../lib/api/connectors', () => ({
+  connectorRequest: vi.fn().mockResolvedValue({
+    providers: [],
+    accounts: [],
+    device_login_available: false,
+    installation_url: '',
+    configured: false,
+  }),
+}))
+
 vi.mock('../lib/api/diagnostics', () => {
   const browserStatus = {
     skill_enabled: true,
@@ -452,7 +462,8 @@ describe('SettingsModal', () => {
     const status = { ...base,
       extension: { installed: true, paired: true, installed_version: '1.0.0', bundled_version: '1.0.0',
         update_available: false, server_running: true, connected: false, connected_version: '', last_error: '' } }
-    vi.mocked(fetchBrowserDiagnostics).mockResolvedValueOnce(status)
+    // Polling must keep the fixture disconnected while clipboard work completes.
+    vi.mocked(fetchBrowserDiagnostics).mockResolvedValue(status)
     vi.mocked(installBrowserExtension).mockResolvedValue({ folder: 'C:/Monaw Test/浏览器/extension', version: '1.0.0',
       folder_opened: true, extensions_page_opened: true, status })
     const browserWrite = vi.fn().mockResolvedValue(undefined)
@@ -464,20 +475,24 @@ describe('SettingsModal', () => {
       Object.defineProperty(window, 'electronAPI', { configurable: true, value: { writeClipboardText: desktopWrite } })
     }
     if (mode === 'failure') desktopWrite.mockRejectedValue(new Error('Fixture OS clipboard failure'))
-    render(<SettingsModal onClose={() => {}} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Browser' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up again' }))
-    await screen.findByRole('textbox', { name: 'Extension folder' })
-    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
-    if (mode === 'failure') {
-      expect(await screen.findByRole('alert')).toHaveTextContent('Select the folder and press Ctrl+C')
-      expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument()
-      expect(screen.getByRole('textbox', { name: 'Extension folder' })).toHaveValue('C:/Monaw Test/浏览器/extension')
-    } else {
-      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
-      expect(mode === 'desktop' ? desktopWrite : browserWrite).toHaveBeenCalledWith('C:/Monaw Test/浏览器/extension')
+    try {
+      render(<SettingsModal onClose={() => {}} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Browser' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Set up again' }))
+      await screen.findByRole('textbox', { name: 'Extension folder' })
+      fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+      if (mode === 'failure') {
+        expect(await screen.findByRole('alert')).toHaveTextContent('Select the folder and press Ctrl+C')
+        expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument()
+        expect(screen.getByRole('textbox', { name: 'Extension folder' })).toHaveValue('C:/Monaw Test/浏览器/extension')
+      } else {
+        expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+        expect(mode === 'desktop' ? desktopWrite : browserWrite).toHaveBeenCalledWith('C:/Monaw Test/浏览器/extension')
+      }
+      if (mode !== 'browser') expect(browserWrite).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(fetchBrowserDiagnostics).mockResolvedValue(base)
     }
-    if (mode !== 'browser') expect(browserWrite).not.toHaveBeenCalled()
   })
 
   it('shows the extension as connected', async () => {
@@ -508,7 +523,9 @@ describe('SettingsModal', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Tools' }))
 
-    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Skills', 'MCP', 'Plugins'])
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Connectors', 'Skills', 'MCP'])
+    expect(screen.getByRole('tab', { name: 'Connectors' })).toHaveAttribute('aria-selected', 'true')
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
     expect(screen.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Notion sync')).toBeInTheDocument()
     expect(screen.queryByText('Browser automation')).not.toBeInTheDocument()
@@ -525,10 +542,6 @@ describe('SettingsModal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add server' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Server name 1' }), { target: { value: 'my-files' } })
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Plugins' }))
-    expect(screen.getByText('Plugin installation is not available yet')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Manage MCP connections' }))
-    expect(screen.getByRole('textbox', { name: 'Server name 1' })).toHaveValue('my-files')
     fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
     expect(screen.getByRole('checkbox', { name: 'Notion sync' })).not.toBeChecked()
     expect(updateSettings).not.toHaveBeenCalled()
@@ -546,6 +559,7 @@ describe('SettingsModal', () => {
     render(<SettingsModal onClose={() => {}} />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Tools' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
 
     expect(await screen.findByText('No skills added yet. Ask Monaw to create one, and it will appear here.')).toBeInTheDocument()
   })

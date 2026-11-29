@@ -1,11 +1,12 @@
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react'
 import { AppBar } from './components/AppBar'
+import { StartupScreen } from './components/StartupScreen'
 import { Sidebar } from './components/Sidebar'
 import { ChatWindow } from './components/ChatWindow'
 import { InputBar } from './components/InputBar'
 import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
-import { ExecutionTimeline } from './components/ExecutionTimeline'
+import { ExecutionDetails } from './components/ExecutionTimeline'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
 import { BookOpen } from 'lucide-react'
@@ -16,15 +17,16 @@ import type { RunAction } from './components/ExecutionTimeline'
 import { useChat } from './hooks/useChat'
 import { useRunController } from './hooks/useRunController'
 import { useItemActions } from './hooks/useItemActions'
-import { deleteConversation, fetchConversations, renameConversation, setConversationWorkspace, validateConversationWorkspace } from './lib/api/conversations'
+import { deleteConversation, fetchConversations, renameConversation, validateConversationWorkspace } from './lib/api/conversations'
 import {
   deleteScheduledTask,
   fetchScheduledTasks,
   runScheduledTaskNow,
   updateScheduledTask,
 } from './lib/api/scheduledTasks'
-import { fetchModelOptions, fetchSettings, updateSettings } from './lib/api/settings'
-import { FALLBACK_MODEL_OPTIONS, reasoningEffortsForProvider } from './features/settings/settingsConfig'
+import { fetchSettings, updateSettings } from './lib/api/settings'
+import { selectModel } from './lib/modelSelection'
+import { useModelCatalogState, refreshModelCatalog } from './hooks/useModelCatalog'
 import type { SettingsPageId } from './features/settings/settingsCopy'
 import { FirstRunGuide } from './features/onboarding/FirstRunGuide'
 import { useSetupReadiness } from './features/onboarding/useSetupReadiness'
@@ -37,15 +39,15 @@ import type { OperationResolution, RunOperation } from './lib/api/runs'
 import { composerRunControl } from './lib/runControl'
 import { subscribeServerEvents, type ServerEvent } from './lib/api/serverEvents'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from './lib/identity'
-import type { AgentSettings, Conversation, ModelOptions, ScheduledTask, UploadedAttachment } from './lib/api/types'
+import type { AgentSettings, Conversation, ScheduledTask, UploadedAttachment } from './lib/api/types'
 
 type ApprovalMode = AgentSettings['permissions']['mode']
 type ThemeMode = 'dark' | 'light'
 type ModelSelection = Pick<AgentSettings['llm'], 'provider' | 'model_name' | 'reasoning_effort'>
 
 const THEME_STORAGE_KEY = 'agent_theme'
-const STARTUP_REFRESH_RETRIES = 20
-const STARTUP_REFRESH_DELAY_MS = 1000
+const STARTUP_REFRESH_RETRIES = 80
+const STARTUP_REFRESH_DELAY_MS = 250
 const RECOVERY_POLL_MS = 60_000
 
 const GUIDE_DISMISSED_KEY = 'monaw.firstRunGuideDismissed'
@@ -81,6 +83,7 @@ function sameConversations(a: Conversation[], b: Conversation[]): boolean {
       && item.created_at === other.created_at
       && item.updated_at === other.updated_at
       && item.workspace_dir === other.workspace_dir
+      && Boolean(item.workspace_is_default) === Boolean(other.workspace_is_default)
       && Boolean(item.running) === Boolean(other.running)
   })
 }
@@ -110,6 +113,10 @@ export default function App() {
   const [showPlaybooks, setShowPlaybooks] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | undefined>(undefined)
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
+  const [scheduledTasksLoaded, setScheduledTasksLoaded] = useState(false)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const [startupDismissed, setStartupDismissed] = useState(false)
+  const [startupAttempt, setStartupAttempt] = useState(0)
   const [guideDismissed, setGuideDismissed] = useState(readGuideDismissed)
   const [guideRefreshKey, setGuideRefreshKey] = useState(0)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
@@ -120,7 +127,7 @@ export default function App() {
   const [modelSelection, setModelSelection] = useState<ModelSelection>({
     provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
   })
-  const [modelOptions, setModelOptions] = useState<ModelOptions>(FALLBACK_MODEL_OPTIONS)
+  const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
   const [hasGoogleKey, setHasGoogleKey] = useState(false)
   const [savingModelSelection, setSavingModelSelection] = useState(false)
   const [modelSelectionError, setModelSelectionError] = useState('')
@@ -250,10 +257,14 @@ export default function App() {
     try {
       const convs = await fetchConversations()
       if (generation !== mutationGeneration.current) return true
-      const sorted = [...convs].sort((a, b) => b.created_at.localeCompare(a.created_at))
+      const sorted = [...convs].sort((a, b) => (b.updated_at ?? b.created_at).localeCompare(a.updated_at ?? a.created_at))
       setIsBackendReady(true)
       setConversationsLoaded(true)
-      setConversations((current) => (sameConversations(current, sorted) ? current : sorted))
+      setConversations((current) => {
+        const active = current.find((chat) => chat.id === activeConvIdRef.current)
+        const next = active && !sorted.some((chat) => chat.id === active.id) ? [...sorted, active] : sorted
+        return sameConversations(current, next) ? current : next
+      })
       return true
     } catch {
       // Backend may not be ready yet
@@ -267,6 +278,7 @@ export default function App() {
       const tasks = await fetchScheduledTasks()
       if (generation !== mutationGeneration.current) return true
       setIsBackendReady(true)
+      setScheduledTasksLoaded(true)
       setScheduledTasks((current) => (sameScheduledTasks(current, tasks) ? current : tasks))
       return true
     } catch {
@@ -278,6 +290,8 @@ export default function App() {
   const loadVisibleSettings = useCallback(async () => {
     try {
       const settings = await fetchSettings()
+      // A catalog request may have failed before the backend finished starting.
+      void refreshModelCatalog(true)
       setIsBackendReady(true)
       setApprovalMode(settings.permissions.mode)
       setExecutionDetail(settings.execution_detail ?? 'simple')
@@ -288,6 +302,7 @@ export default function App() {
       })
       setHasGoogleKey(settings.api_keys.has_google_key)
       setAgentName(resolveAgentName(settings.identity?.agent_name))
+      setSettingsLoaded(true)
       return true
     } catch {
       return false
@@ -297,17 +312,6 @@ export default function App() {
   const refreshVisibleSettings = async () => {
     await loadVisibleSettings()
   }
-
-  const loadModelOptions = useCallback(() => {
-    void fetchModelOptions().then(setModelOptions).catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    loadModelOptions()
-    // A ChatGPT sign-in finishes in the browser; coming back picks up its models.
-    window.addEventListener('focus', loadModelOptions)
-    return () => window.removeEventListener('focus', loadModelOptions)
-  }, [loadModelOptions])
 
   const loadPendingAccessGrant = useCallback(async () => {
     try {
@@ -328,31 +332,31 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    let retryTimer: number | null = null
-    let attempts = 0
+    const retryTimers = new Set<number>()
 
     void syncStoredApiKeysToBackendWithRetry().then(() => {
       if (!cancelled) void loadVisibleSettings()
     })
 
-    const refreshStartupData = async () => {
-      const [conversationsOk, scheduledTasksOk, settingsOk] = await Promise.all([
-        loadConversations(),
-        loadScheduledTasks(),
-        loadVisibleSettings(),
-      ])
-      if (cancelled || (conversationsOk && scheduledTasksOk && settingsOk)) return
-      if (attempts >= STARTUP_REFRESH_RETRIES) return
-      attempts += 1
-      retryTimer = window.setTimeout(refreshStartupData, STARTUP_REFRESH_DELAY_MS)
+    // Retry each resource independently so settings cannot hold up chat history.
+    const refreshStartupData = async (load: () => Promise<boolean>, attempts = 0) => {
+      const loaded = await load()
+      if (cancelled || loaded || attempts >= STARTUP_REFRESH_RETRIES) return
+      const timer = window.setTimeout(() => {
+        retryTimers.delete(timer)
+        void refreshStartupData(load, attempts + 1)
+      }, STARTUP_REFRESH_DELAY_MS)
+      retryTimers.add(timer)
     }
 
-    void refreshStartupData()
+    void refreshStartupData(loadConversations)
+    void refreshStartupData(loadScheduledTasks)
+    void refreshStartupData(loadVisibleSettings)
     return () => {
       cancelled = true
-      if (retryTimer) window.clearTimeout(retryTimer)
+      retryTimers.forEach((timer) => window.clearTimeout(timer))
     }
-  }, [loadConversations, loadScheduledTasks, loadVisibleSettings])
+  }, [loadConversations, loadScheduledTasks, loadVisibleSettings, startupAttempt])
 
   useEffect(() => {
     const handleServerEvent = (event: ServerEvent) => {
@@ -399,7 +403,6 @@ export default function App() {
       }
       if (event.event === 'settings.changed') {
         void loadVisibleSettings()
-        loadModelOptions()
         setDiagnosticsRefreshKey((value) => value + 1)
         return
       }
@@ -414,7 +417,6 @@ export default function App() {
     })
   }, [
     loadConversations,
-    loadModelOptions,
     loadPendingAccessGrant,
     loadScheduledTasks,
     loadVisibleSettings,
@@ -464,13 +466,7 @@ export default function App() {
   const handleModelSelectionChange = async (next: ModelSelection) => {
     if (savingModelSelection) return
     const previous = modelSelection
-    const supportedEfforts = reasoningEffortsForProvider(next.provider, next.model_name, modelOptions)
-    const normalized = {
-      ...next,
-      reasoning_effort: supportedEfforts.includes(next.reasoning_effort)
-        ? next.reasoning_effort
-        : supportedEfforts.includes('medium') ? 'medium' as const : supportedEfforts[0],
-    }
+    const normalized = selectModel(next, next.provider, next.model_name, modelOptions)
     setModelSelection(normalized)
     setModelSelectionError('')
     setSavingModelSelection(true)
@@ -503,6 +499,7 @@ export default function App() {
     enabled: isBackendReady && inEmptyNewChat,
     workspaceDir: draftWorkspaceDir,
     refreshKey: guideRefreshKey,
+    catalog: modelOptions,
   })
   const showGuide = shouldShowGuide({
     inEmptyNewChat,
@@ -552,20 +549,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [nextQueuedId, isStreaming, queuePaused, savingWorkspace, isBackendReady])
 
+  // Only a new chat can change folders; ignore responses after navigation.
   const handleWorkspaceChange = async (path: string) => {
     const targetId = activeConvId
     const generation = workspaceGenerationRef.current
-    if (activeConvIdRef.current !== targetId) return
+    if (targetId || activeConvIdRef.current !== targetId) return
     setSavingWorkspace(true)
     try {
-      if (!targetId) {
-        const validated = await validateConversationWorkspace(path)
-        if (activeConvIdRef.current === targetId && workspaceGenerationRef.current === generation) setDraftWorkspaceDir(validated.workspace_dir)
-        return
-      }
-      const updated = await setConversationWorkspace(targetId, path)
-      setConversations((current) => current.map((item) => item.id === targetId ? updated : item))
-      setUsageRefreshKey((value) => value + 1)
+      const validated = await validateConversationWorkspace(path)
+      if (activeConvIdRef.current === targetId && workspaceGenerationRef.current === generation) setDraftWorkspaceDir(validated.workspace_dir)
     } finally {
       setSavingWorkspace(false)
     }
@@ -662,6 +654,27 @@ export default function App() {
     : null
   const navigationGeneration = workspaceGenerationRef.current
 
+  if (!startupDismissed && (!conversationsLoaded || !settingsLoaded)) {
+    const startupStatus = !isBackendReady ? 'Starting Monaw…'
+      : !conversationsLoaded ? 'Loading chats…' : 'Loading preferences…'
+    const startupProgress = Math.min(
+      100,
+      (isBackendReady ? 40 : 15)
+        + (scheduledTasksLoaded ? 10 : 0)
+        + (conversationsLoaded ? 25 : 0)
+        + (settingsLoaded ? 25 : 0),
+    )
+    return (
+      <div className={`app-surface theme-${theme} flex h-screen w-screen flex-col overflow-hidden`}>
+        <AppBar startup sidebarCollapsed={false} onToggleSidebar={() => {}}
+          agentName={agentName} status="starting" approvalMode={approvalMode} />
+        <StartupScreen key={startupAttempt} status={startupStatus} progress={startupProgress}
+          onRetry={() => setStartupAttempt((attempt) => attempt + 1)}
+          onContinue={() => setStartupDismissed(true)} />
+      </div>
+    )
+  }
+
   return (
     <div className={`app-surface ${theme === 'light' ? 'theme-light' : 'theme-dark'} flex h-screen w-screen flex-col overflow-hidden`}>
       <AppBar
@@ -694,7 +707,7 @@ export default function App() {
               })()}
         />}</>}
       />
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="chat-interface relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
           conversations={conversations}
           activeId={activeConvId}
@@ -702,6 +715,9 @@ export default function App() {
           onToggleCollapsed={() => setIsSidebarCollapsed((value) => !value)}
           onNewChat={handleNewChat}
           onSelect={handleSelectConversation}
+          onDiscoverConversation={(conversation) => setConversations((current) => (
+            current.some((chat) => chat.id === conversation.id) ? current : [...current, conversation]
+          ))}
           onDelete={handleDeleteConversation}
           onRename={(id, title) => handleRenameConversation(id, title)}
           onRefreshConversation={(id) => {
@@ -743,28 +759,26 @@ export default function App() {
                   onDismiss={readiness.modelReady ? dismissGuide : undefined}
                 />
               ) : undefined}
-              afterMessages={(() => {
-                const latest = messages[messages.length - 1]
-                const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
-                const snapshot = runController.snapshot
-                const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
-                  && !isStreaming && (latest.runId === snapshot.run_id
-                    || String(snapshot.assistant_message_id ?? '') === latest.id))
-                if (!matchesRun || !snapshot || !sourcePrompt) return null
-                return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
-              })()}
-            />
-            {executionDetail === 'developer' && (
-              <div className="max-h-64 shrink-0 overflow-y-auto pb-2">
-                <ExecutionTimeline
+              afterMessages={<>
+                {executionDetail !== 'simple' && <ExecutionDetails
                   runs={runController.runs} snapshot={runController.snapshot} operations={runController.operations}
                   events={runController.events} recovery={runController.recovery} detailMode={executionDetail}
                   loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
                   busy={runController.refreshing} onSelectRun={runController.selectRun} onAction={handleRunAction}
                   onResolveOperation={handleOperationResolution} onUndo={handleUndoOperation} onRefresh={runController.refreshRun}
-                />
-              </div>
-            )}
+                />}
+                {(() => {
+                  const latest = messages[messages.length - 1]
+                  const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
+                  const snapshot = runController.snapshot
+                  const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
+                    && !isStreaming && (latest.runId === snapshot.run_id
+                      || String(snapshot.assistant_message_id ?? '') === latest.id))
+                  if (!matchesRun || !snapshot || !sourcePrompt) return null
+                  return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
+                })()}
+              </>}
+            />
             {executionDetail !== 'developer' && runController.snapshot
               && ['interrupted', 'needs_review'].includes(runController.snapshot.status) && (
               <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-amber-200">
@@ -787,7 +801,8 @@ export default function App() {
             )}
             <InputBar
               workspaceDir={activeConvId ? activeConversation?.workspace_dir || '' : draftWorkspaceDir}
-              onWorkspaceChange={handleWorkspaceChange}
+              workspaceIsDefault={activeConvId ? activeConversation?.workspace_is_default : !draftWorkspaceDir}
+              onWorkspaceChange={activeConvId ? undefined : handleWorkspaceChange}
               onSend={handleSend}
               onSteer={steerMessage}
               steeringConversationId={steeringConversationId}
@@ -808,6 +823,8 @@ export default function App() {
               approvalMode={approvalMode}
               modelSelection={modelSelection}
               modelOptions={modelOptions}
+              modelCatalogLoading={!isBackendReady || modelCatalogStatus === 'loading'}
+              onRetryModelCatalog={() => { void refreshModelCatalog(true) }}
               hasGoogleKey={hasGoogleKey}
               modelSelectionDisabled={savingModelSelection}
               modelSelectionError={modelSelectionError}
@@ -849,6 +866,8 @@ export default function App() {
         <Suspense fallback={null}>
           <ScheduledTaskDialog
             task={editingScheduledTask}
+            defaultWorkspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
+            defaultModel={modelSelection}
             onClose={() => {
               setShowScheduledTaskDialog(false)
               setEditingScheduledTaskId(null)

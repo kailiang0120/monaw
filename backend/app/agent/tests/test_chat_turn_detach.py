@@ -154,11 +154,12 @@ def _drain(subscription) -> list[bytes]:
     return asyncio.run(collect())
 
 
-def test_the_replay_merges_text_deltas_into_one_event():
+@pytest.mark.parametrize("event_name", ["token", "response_preview"])
+def test_the_replay_merges_text_deltas_into_one_event(event_name):
     stream = RunStream()
     stream.publish("turn_started", {"run_id": "r"})
     for piece in ("Hel", "lo", " there"):
-        stream.publish("token", {"content": piece})
+        stream.publish(event_name, {"content": piece})
     stream.publish("tool_start", {"tool": "read_file", "call_id": "c1"})
     stream.publish("token", {"content": "Done"})
     stream.close()
@@ -166,7 +167,7 @@ def test_the_replay_merges_text_deltas_into_one_event():
     chunks = _drain(stream.subscribe())
     assert chunks == [
         sse_chunk("turn_started", {"run_id": "r"}),
-        sse_chunk("token", {"content": "Hello there"}),
+        sse_chunk(event_name, {"content": "Hello there"}),
         sse_chunk("tool_start", {"tool": "read_file", "call_id": "c1"}),
         sse_chunk("token", {"content": "Done"}),
         None,
@@ -199,9 +200,23 @@ def test_a_viewer_that_falls_behind_is_disconnected_with_an_error():
     assert chunks[-1] is None
     assert b"stream_lagging" in chunks[-2]
     assert len(chunks) == 2
-    # The turn keeps going and a new viewer gets the replay.
+    # A new viewer must obey the same backlog limit during replay.
     fresh = stream.subscribe()
-    assert fresh.pending_bytes > 500
+    assert fresh.pending_bytes <= 500
+    assert b"stream_lagging" in _drain(fresh)[0]
+
+
+def test_replay_bounds_merged_unicode_text_and_single_oversized_events():
+    """Account for JSON escaping and never keep an unbounded newest entry."""
+    stream = RunStream(max_replay_bytes=1024)
+    for _ in range(100):
+        stream.publish("thinking", {"content": "\u4f60\u597d\n" * 10})
+    assert stream.replay_bytes <= 1024
+    assert stream.dropped_events > 0
+    chunks = _drain(stream.subscribe())
+    assert sum(len(chunk) for chunk in chunks if chunk) <= 1200
+    stream.publish("tool_end", {"output": "x" * 20_000})
+    assert stream.replay_bytes <= 1024
 
 
 def test_a_run_id_already_in_use_is_refused(turn):
@@ -377,6 +392,11 @@ def test_opaque_returned_effect_requires_a_final_checkpoint_before_resume(tmp_pa
         )
     if checkpoint_after_return:
         database.persist_turn_messages(handle.turn_id, "opaque-chat", messages)
+    # Contradict wall-clock order deliberately: only transaction sequence proves
+    # that the transcript contains the returned operation, even after clock skew.
+    with database.transaction() as conn:
+        conn.execute("UPDATE messages SET created_at = ?", ("2000" if checkpoint_after_return else "2099",))
+        conn.execute("UPDATE run_operations SET updated_at = ?", ("2099" if checkpoint_after_return else "2000",))
     handle.begin_pause()
     assert handle.finalize("paused", "user_pause")
 

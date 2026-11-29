@@ -1,5 +1,6 @@
 import asyncio
 import json
+import uuid
 from pathlib import Path
 from datetime import datetime
 from types import SimpleNamespace
@@ -18,20 +19,24 @@ from app.skills.filesystem import file_ops
 
 @pytest.fixture
 def db(tmp_path, monkeypatch):
+    """Keep conversation history and generated working folders inside the fixture."""
     instance = database.Database(tmp_path / "agent.db")
     instance.init_db()
     monkeypatch.setattr(database, "_db", instance)
     monkeypatch.setattr(memory_manager, "peek_memory_manager", lambda: None)
+    monkeypatch.setattr(workspace, "DEFAULT_CHAT_WORKSPACE_ROOT", tmp_path / "Documents" / "monaw")
     yield instance
     instance.close()
 
 
 def test_saved_folder_survives_reopen_and_can_be_reset(db, tmp_path):
+    """Custom working folders persist and can return to the daily default."""
     client = TestClient(app)
     project = tmp_path / "project"
     project.mkdir()
     created = client.post("/api/conversations", json={"title": "Project", "workspace_dir": str(project)})
     assert created.status_code == 200
+    assert created.json()["workspace_is_default"] is False
     conv_id = created.json()["id"]
     db.close()
     assert db.get_conversation(conv_id)["workspace_dir"] == str(project.resolve())
@@ -44,19 +49,47 @@ def test_saved_folder_survives_reopen_and_can_be_reset(db, tmp_path):
     assert Path(reset.json()["workspace_dir"]).is_dir()
     assert reset.json()["workspace_dir"] != str(project.resolve())
     assert reset.json()["title"] == "Renamed"
+    assert reset.json()["workspace_is_default"] is True
 
 
-def test_default_chats_have_separate_dated_workspaces_and_reuse_them(db, tmp_path, monkeypatch):
+def test_history_search_reaches_old_chats_and_cursor_handles_equal_timestamps(db):
+    """History remains reachable beyond the sidebar's first hundred chats."""
+    timestamp = "2026-01-01T00:00:00+00:00"
+    with db.transaction() as conn:
+        conn.executemany(
+            "INSERT INTO conversations (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            [(f"chat-{index:03}", f"Chat {index}", timestamp, timestamp) for index in range(105)],
+        )
+    db.add_message("chat-000", "user", "find-this-old-message")
+    with db.transaction() as conn:
+        conn.execute("UPDATE conversations SET updated_at = ?", (timestamp,))
+    client = TestClient(app)
+    first = client.get("/api/conversations").json()
+    assert len(first) == 100
+    second = client.get("/api/conversations", params={
+        "before_updated_at": first[-1]["updated_at"], "before_id": first[-1]["id"],
+    }).json()
+    assert len(second) == 5
+    assert len({chat["id"] for chat in first + second}) == 105
+    found = client.get("/api/conversations", params={"search": "find-this-old-message"}).json()
+    assert [chat["id"] for chat in found] == ["chat-000"]
+
+
+def test_default_chats_share_their_creation_date_folder_and_reuse_it(db, tmp_path, monkeypatch):
+    """A day's chats work directly in its shared folder, including after reset."""
     root = tmp_path / "Documents" / "monaw"
     monkeypatch.setattr(workspace, "DEFAULT_CHAT_WORKSPACE_ROOT", root)
     client = TestClient(app)
     first = client.post("/api/conversations", json={"title": "First"}).json()
     second = client.post("/api/conversations", json={"title": "Second"}).json()
     folder = Path(first["workspace_dir"])
-    assert folder.parent == root / datetime.fromisoformat(first["created_at"]).astimezone().date().isoformat()
-    assert folder.name.startswith("chat-")
+    assert folder == root / datetime.fromisoformat(first["created_at"]).astimezone().date().isoformat()
     assert folder.is_dir() and Path(second["workspace_dir"]).is_dir()
-    assert folder != Path(second["workspace_dir"])
+    assert folder == Path(second["workspace_dir"])
+    assert first["workspace_is_default"] is True
+    assert second["workspace_is_default"] is True
+    other_day = workspace.create_default_chat_workspace("another-day", "2025-01-01T12:00:00")
+    assert Path(other_day) == root / "2025-01-01"
     (folder / "notes.txt").write_text("Keep this chat's files")
     saved = db.get_conversation(first["id"])
     client.patch(f"/api/conversations/{first['id']}", json={"workspace_dir": ""})
@@ -72,7 +105,37 @@ def test_default_chats_have_separate_dated_workspaces_and_reuse_them(db, tmp_pat
     assert (folder / "notes.txt").read_text() == "Keep this chat's files"
 
 
+def test_api_identifies_default_folders_without_relabeling_custom_projects(db, tmp_path):
+    """Legacy generated folders stay usable without exposing their IDs as projects."""
+    root = workspace.DEFAULT_CHAT_WORKSPACE_ROOT
+    legacy_name = "chat-" + uuid.uuid5(uuid.NAMESPACE_URL, "legacy").hex
+    paths = {
+        "empty": ("", True),
+        "root": (str(root), True),
+        "daily": (str(root / "2026-11-26"), True),
+        "legacy": (str(root / "2026-11-26" / legacy_name), True),
+        "outside": (str(tmp_path / "project" / "2026-11-26"), False),
+        "invalid-date": (str(root / "2026-02-30"), False),
+        "custom-child": (str(root / "2026-11-26" / "project"), False),
+        "other-chat": (str(root / "2026-11-26" / legacy_name), False),
+    }
+    for conv_id, (path, _expected) in paths.items():
+        db.create_conversation(conv_id, conv_id, path)
+    listed = TestClient(app).get("/api/conversations").json()
+    assert {row["id"]: row["workspace_is_default"] for row in listed} == {
+        conv_id: expected for conv_id, (_path, expected) in paths.items()
+    }
+    assert db.get_conversation("legacy")["workspace_dir"] == paths["legacy"][0]
+
+
 def test_older_conversations_keep_default_after_migration(db):
+    """Upgrade an actual pre-workspace schema and backfill its search index."""
+    for table in ('conversations', 'messages'):
+        for operation in ('insert', 'update', 'delete'):
+            db.conn.execute(f'DROP TRIGGER {table}_search_{operation}')
+    db.conn.execute('DROP TABLE conversation_search')
+    db.conn.execute('DROP TABLE message_search')
+    db.conn.execute('DELETE FROM schema_migrations WHERE version = 27')
     db.conn.execute("ALTER TABLE conversations DROP COLUMN workspace_dir")
     db.conn.execute("DELETE FROM schema_migrations WHERE version = 13")
     db.conn.execute("INSERT INTO conversations (id, title, created_at, updated_at) VALUES ('old', 'Old chat', 'now', 'now')")
@@ -81,6 +144,33 @@ def test_older_conversations_keep_default_after_migration(db):
     db.init_db()
     assert db.get_conversation("old")["workspace_dir"] == ""
     assert db.list_conversations()[0]["workspace_dir"] == ""
+    assert [row['id'] for row in db.list_conversations(search='Old chat')] == ['old']
+
+
+def test_history_index_tracks_edits_deletes_and_literal_search(db):
+    """Index maintenance follows the same transactions as persisted history."""
+    db.create_conversation('indexed', 'Original heading', '/projects/sample')
+    message_id = db.add_message('indexed', 'user', 'literal "quotes" OR punctuation 中文测试')
+    for query in ('original', 'sample', '"quotes" OR', '中文测试', '中文'):
+        assert [row['id'] for row in db.list_conversations(search=query)] == ['indexed']
+    assert db.list_conversations(search='heading OR missing') == []
+    db.update_conversation('indexed', title='Replacement heading')
+    assert db.list_conversations(search='Original') == []
+    with db.transaction() as conn:
+        conn.execute('UPDATE messages SET content = ? WHERE id = ?', ('edited message', message_id))
+    assert db.list_conversations(search='punctuation') == []
+    db.close()
+    assert [row['id'] for row in db.list_conversations(search='edited')] == ['indexed']
+    with pytest.raises(RuntimeError), db.transaction() as conn:
+        conn.execute('UPDATE messages SET content = ? WHERE id = ?', ('rolled back', message_id))
+        raise RuntimeError('rollback fixture')
+    assert db.list_conversations(search='rolled back') == []
+    assert db.delete_conversation('indexed') is True
+    assert db.list_conversations(search='edited') == []
+    # External-content integrity checks also find orphaned index entries.
+    db.execute("INSERT INTO message_search(message_search, rank) VALUES ('integrity-check', 1)")
+    db.execute("INSERT INTO conversation_search(conversation_search, rank) VALUES ('integrity-check', 1)")
+    db.commit()
 
 
 def test_invalid_folders_are_rejected_without_changing_saved_folder(db, tmp_path):
@@ -136,6 +226,7 @@ def test_first_message_saves_folder_before_starting_agent(db, tmp_path, monkeypa
 
 
 def test_first_message_without_project_saves_default_before_starting_agent(db, monkeypatch):
+    """The first task and later turns receive the same daily working folder."""
     from app.agent import runtime
 
     calls = []
@@ -150,7 +241,7 @@ def test_first_message_without_project_saves_default_before_starting_agent(db, m
     assert response.status_code == 200
     folder = Path(calls[0]["workspace_dir"])
     assert folder.is_dir()
-    assert workspace.DEFAULT_CHAT_WORKSPACE_ROOT in folder.parents
+    assert folder.parent == workspace.DEFAULT_CHAT_WORKSPACE_ROOT
     response = client.post("/api/chat", json={"message": "Continue", "conversation_id": calls[0]["id"]})
     assert response.status_code == 200
     assert calls[1]["workspace_dir"] == str(folder)

@@ -7,96 +7,30 @@ import logging
 import mimetypes
 from pathlib import Path
 from typing import Any
+from app.agent.model_registry import GEMINI_4_MODELS, normalize_reasoning_effort
+from app.agent.model_usage import current_output_limit
 
 logger = logging.getLogger(__name__)
 
 
 def json_schema_prop_to_gemini(prop_def: dict, types_mod):
-    """Map a JSON Schema property to google.genai.types.Schema."""
-
-    T = types_mod.Type
-    desc = str(prop_def.get("description") or prop_def.get("title") or "")
-
-    if "anyOf" in prop_def:
-        variants = prop_def["anyOf"]
-        non_null = [v for v in variants if isinstance(v, dict) and v.get("type") != "null"]
-        nullable = any(isinstance(v, dict) and v.get("type") == "null" for v in variants)
-        if len(non_null) == 1:
-            inner = json_schema_prop_to_gemini(non_null[0], types_mod)
-            if nullable:
-                return inner.model_copy(update={"nullable": True})
-            return inner
-        if non_null:
-            return json_schema_prop_to_gemini(non_null[0], types_mod)
-        return types_mod.Schema(type=T.STRING, description=desc)
-
-    ptype = prop_def.get("type")
-    if isinstance(ptype, list):
-        ptype = next((x for x in ptype if x and x != "null"), "string")
-
-    if ptype == "string":
-        kw: dict = {"type": T.STRING, "description": desc}
-        if "enum" in prop_def and prop_def["enum"]:
-            enum_values = [str(e) for e in prop_def["enum"] if str(e)]
-            if enum_values:
-                kw["enum"] = enum_values
-        return types_mod.Schema(**kw)
-    if ptype == "number":
-        return types_mod.Schema(type=T.NUMBER, description=desc)
-    if ptype == "integer":
-        return types_mod.Schema(type=T.INTEGER, description=desc)
-    if ptype == "boolean":
-        return types_mod.Schema(type=T.BOOLEAN, description=desc)
-    if ptype == "array":
-        items_src = prop_def.get("items") if isinstance(prop_def.get("items"), dict) else None
-        items_schema = json_schema_prop_to_gemini(items_src or {"type": "string"}, types_mod)
-        return types_mod.Schema(type=T.ARRAY, description=desc, items=items_schema)
-    if ptype == "object":
-        raw_props = prop_def.get("properties")
-        properties: dict = {}
-        if isinstance(raw_props, dict):
-            for name, sub in raw_props.items():
-                if isinstance(sub, dict):
-                    properties[name] = json_schema_prop_to_gemini(sub, types_mod)
-        req = prop_def.get("required")
-        required_list = req if isinstance(req, list) else None
-        return types_mod.Schema(
-            type=T.OBJECT,
-            description=desc,
-            properties=properties or None,
-            required=required_list,
-        )
-
-    return types_mod.Schema(type=T.STRING, description=desc)
+    """Preserve supported schema fields; reject unsupported conversions explicitly."""
+    return types_mod.Schema.model_validate(prop_def)
 
 
 def tools_to_gemini(tools: list[dict]):
+    """Pass original JSON Schemas through Gemini's native schema field."""
+    from copy import deepcopy
     from google.genai import types
 
-    declarations = []
-    for t in tools:
-        params = t.get("parameters", {})
-        props_raw = params.get("properties", {})
-
-        properties: dict = {}
-        for prop_name, prop_def in props_raw.items():
-            if isinstance(prop_def, dict):
-                properties[prop_name] = json_schema_prop_to_gemini(prop_def, types)
-            else:
-                properties[prop_name] = types.Schema(type=types.Type.STRING, description="")
-
-        declarations.append(
-            types.FunctionDeclaration(
-                name=t["name"],
-                description=t.get("description", ""),
-                parameters=types.Schema(
-                    type=types.Type.OBJECT,
-                    properties=properties,
-                    required=params.get("required", []),
-                ),
-            )
+    declarations = [
+        types.FunctionDeclaration(
+            name=tool["name"],
+            description=tool.get("description", ""),
+            parameters_json_schema=deepcopy(tool.get("parameters", {"type": "object", "properties": {}})),
         )
-
+        for tool in tools
+    ]
     return types.Tool(function_declarations=declarations)
 
 
@@ -115,11 +49,11 @@ def tools_to_openai_responses(tools: list[dict]) -> list[dict]:
 
 
 def openai_reasoning_effort(value: str, model_name: str = "") -> str:
+    """Map configured effort to the model's supported Responses API controls."""
     effort = str(value or "").strip().lower()
     model = str(model_name or "").strip().lower()
+    effort = normalize_reasoning_effort("openai", model, effort)
     if model.startswith("gpt-6"):
-        if effort == "none" and model in {"gpt-6-astra", "gpt-6.1-sol"}:
-            return "low"
         if effort == "minimal":
             return "low"
         return effort if effort in {"none", "low", "medium", "high", "xhigh", "max"} else "medium"
@@ -138,10 +72,15 @@ def openai_model_supports_reasoning_config(model_name: str) -> bool:
 
 
 def gemini_thinking_config(model_name: str, reasoning_effort: str, types_mod):
+    """Use supported thinking levels or the legacy Gemini 2.5 budget contract."""
     effort = str(reasoning_effort or "medium").strip().lower()
     model = str(model_name or "").strip().lower()
     if not model.startswith("gemini-"):
         return None
+
+    if model in GEMINI_4_MODELS:
+        level = normalize_reasoning_effort("gemini", model, effort)
+        return types_mod.ThinkingConfig(thinking_level=level.upper(), include_thoughts=True)
 
     if model.startswith("gemini-3") or model in {"gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest"}:
         if "pro" in model:
@@ -223,11 +162,56 @@ def image_payloads_for_message(msg: dict, include_images: bool) -> list[dict]:
     return payloads
 
 
+def _gemini_part_field(part: Any, field: str) -> Any:
+    """Read native SDK fields and restored JSON fields without changing a part."""
+    if isinstance(part, dict):
+        head, *tail = field.split("_")
+        return part.get(field, part.get(head + "".join(word.title() for word in tail)))
+    return getattr(part, field, None)
+
+
+def _group_gemini_tool_responses(contents: list[dict]) -> list[dict]:
+    """Keep every parallel result together before intervening user or workflow text."""
+    grouped = []
+    index = 0
+    while index < len(contents):
+        if contents[index]["role"] != "user":
+            grouped.append(contents[index])
+            index += 1
+            continue
+        responses, remaining = [], []
+        while index < len(contents) and contents[index]["role"] == "user":
+            content = contents[index]
+            plain_parts = []
+            for part in content["parts"]:
+                if _gemini_part_field(part, "function_response") is not None:
+                    responses.append(part)
+                else:
+                    plain_parts.append(part)
+            if plain_parts:
+                remaining.append({**content, "parts": plain_parts})
+            index += 1
+        if responses:
+            previous_parts = grouped[-1]["parts"] if grouped and grouped[-1]["role"] == "model" else []
+            call_ids = [
+                _gemini_part_field(_gemini_part_field(part, "function_call"), "id")
+                for part in previous_parts
+            ]
+            order = {call_id: position for position, call_id in enumerate(call_ids) if call_id}
+            responses.sort(key=lambda part: order.get(
+                _gemini_part_field(_gemini_part_field(part, "function_response"), "id"), len(order),
+            ))
+            grouped.append({"role": "user", "parts": responses})
+        grouped.extend(remaining)
+    return grouped
+
+
 def normalise_messages_for_gemini(
     messages: list[dict],
     system_prompt: str,
     include_images: bool = False,
 ) -> list[dict]:
+    """Keep native signatures and group parallel results into a single user turn."""
     result: list[dict] = []
     from google.genai import types
 
@@ -254,16 +238,15 @@ def normalise_messages_for_gemini(
             call_id = str(function_response.get("id") or "").strip()
             if call_id:
                 function_response_kwargs["id"] = call_id
-            result.append(
-                {
-                    "role": "user",
-                    "parts": [
-                        types.Part(
-                            function_response=types.FunctionResponse(**function_response_kwargs)
-                        )
-                    ],
-                }
+            if image_payloads:
+                function_response_kwargs["parts"] = [
+                    types.FunctionResponsePart.from_bytes(data=payload["data"], mime_type=payload["mime_type"])
+                    for payload in image_payloads
+                ]
+            response_part = types.Part(
+                function_response=types.FunctionResponse(**function_response_kwargs)
             )
+            result.append({"role": "user", "parts": [response_part]})
             continue
 
         if role == "system":
@@ -279,6 +262,7 @@ def normalise_messages_for_gemini(
         elif role in ("assistant", "model"):
             result.append({"role": "model", "parts": [{"text": content}]})
 
+    result = _group_gemini_tool_responses(result)
     if not result or result[0]["role"] != "user":
         result.insert(0, {"role": "user", "parts": [{"text": "Hello"}]})
 
@@ -357,10 +341,16 @@ def gemini_request_payload(
         include_images=include_images,
     )
     config_kwargs: dict = {}
+    if current_output_limit.get() is not None:
+        config_kwargs["max_output_tokens"] = current_output_limit.get()
     if system_prompt:
         config_kwargs["system_instruction"] = system_prompt
     thinking_config = gemini_thinking_config(model_name, reasoning_effort, types)
     if thinking_config is not None:
+        output_limit = current_output_limit.get()
+        thinking_budget = getattr(thinking_config, "thinking_budget", None)
+        if output_limit is not None and thinking_budget is not None and thinking_budget > 0:
+            thinking_config.thinking_budget = min(thinking_budget, max(0, output_limit - 1))
         config_kwargs["thinking_config"] = thinking_config
     if tools:
         config_kwargs["tools"] = [tools_to_gemini(tools)]
@@ -390,6 +380,8 @@ def openai_responses_kwargs(
             include_images=include_images,
         ),
     }
+    if current_output_limit.get() is not None:
+        kwargs["max_output_tokens"] = current_output_limit.get()
     if system_prompt:
         kwargs["instructions"] = system_prompt
     if openai_model_supports_reasoning_config(model_name):

@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ObservabilityPanel } from './ObservabilityPanel'
+import { mockNativeDialog } from '../../test/nativeDialog'
 import {
   deleteRuntimeData,
   fetchBackendLogTail,
@@ -142,6 +143,25 @@ describe('ObservabilityPanel', () => {
     expect(await screen.findByText('Timeline')).toBeInTheDocument()
     expect(screen.getByText('tool_call_finished')).toBeInTheDocument()
     expect(screen.getAllByText('repeated_tool_call_blocked').length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close run detail' }))
+    expect(screen.queryByRole('region', { name: 'Run detail' })).not.toBeInTheDocument()
+  })
+
+  it('expands trends and breakdown details on demand', async () => {
+    render(<ObservabilityPanel />)
+
+    expect(await screen.findByText('Total runs')).toBeInTheDocument()
+    const summaryToggle = screen.getByText('Trends & breakdown').closest('summary')!
+    const details = summaryToggle.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+
+    fireEvent.click(summaryToggle)
+    expect(details).toHaveAttribute('open')
+    expect(screen.getByText('Token usage')).toBeInTheDocument()
+    expect(screen.getByText('Model usage')).toBeInTheDocument()
+    expect(screen.getByText('Top error reasons')).toBeInTheDocument()
+    expect(screen.getByText('Failing tools')).toBeInTheDocument()
   })
 
   it('reloads view-specific data when switching panels', async () => {
@@ -168,19 +188,22 @@ describe('ObservabilityPanel', () => {
     })
   })
 
-  it('confirms and deletes runtime data', async () => {
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
+  it('requires a themed confirmation before deleting runtime data', async () => {
+    const restoreDialog = mockNativeDialog()
+    try {
+      render(<ObservabilityPanel />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete Data' }))
+      const confirmation = screen.getByRole('dialog', { name: 'Delete runtime data?' })
+      expect(deleteRuntimeData).not.toHaveBeenCalled()
+      fireEvent.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+      expect(deleteRuntimeData).not.toHaveBeenCalled()
 
-    render(<ObservabilityPanel />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Data' }))
-
-    await waitFor(() => {
-      expect(deleteRuntimeData).toHaveBeenCalled()
-    })
-    expect(confirmSpy).toHaveBeenCalled()
-    expect(await screen.findByText('Runtime data deleted across 3 stored items.')).toBeInTheDocument()
-
-    confirmSpy.mockRestore()
+      fireEvent.click(screen.getByRole('button', { name: 'Delete Data' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete data' }))
+      expect(await screen.findByText('Runtime data deleted across 3 stored items.')).toBeInTheDocument()
+      expect(deleteRuntimeData).toHaveBeenCalledTimes(1)
+    } finally {
+      restoreDialog()
+    }
   })
 })

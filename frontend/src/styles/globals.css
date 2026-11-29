@@ -1,6 +1,101 @@
+@import '../../electron/scrollbars.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Chat text uses a stronger neutral ramp; settings retain their existing palette. */
+.theme-light .chat-interface {
+  --st-text: #171717;
+  --st-text-muted: #414141;
+  --st-text-faint: #595959;
+}
+
+.theme-dark .chat-interface {
+  --st-text: #f5f5f5;
+  --st-text-muted: #d4d4d4;
+  --st-text-faint: #b5b5b5;
+  /* White message text needs a darker green surface to reach 4.5:1 contrast. */
+  --st-accent: #4f7a2b;
+}
+
+/* A circular context control with a transparent center and no outer tile. */
+.context-usage-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 28px;
+  block-size: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+
+.context-usage-ring-track {
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: inherit;
+  background: var(--st-border-strong);
+  mask-image: radial-gradient(farthest-side, transparent calc(100% - 4px), black 0);
+}
+
+button.context-usage-ring:hover { filter: brightness(1.15); }
+button.context-usage-ring:focus-visible {
+  outline: 2px solid var(--st-accent-text);
+  outline-offset: 3px;
+}
+
+/* Determinate green startup progress bar driven by real initialization milestones. */
+.startup-progress {
+  position: relative;
+  inline-size: min(15rem, 72vw);
+  block-size: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--st-border-strong);
+}
+
+.startup-progress-fill {
+  block-size: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--st-accent) 0%, var(--st-accent-text) 100%);
+  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-progress-fill {
+    transition: none;
+  }
+}
+
+@media (forced-colors: active) {
+  .startup-progress {
+    forced-color-adjust: none;
+    background: Canvas;
+    border: 1px solid CanvasText;
+  }
+
+  .startup-progress-fill {
+    background: Highlight;
+  }
+}
+
+/* Keep the disclosure marker beside its label and legible in both themes. */
+.message-fold-label::before {
+  content: '';
+  inline-size: 14px;
+  block-size: 14px;
+  flex-shrink: 0;
+  background-color: var(--st-accent-text);
+  mask: url('../assets/disclosure-triangle.svg') no-repeat center / contain;
+}
+
+.message-fold[open] > summary .message-fold-label::before {
+  rotate: 90deg;
+}
 
 /* ============================================================================
    Design tokens
@@ -13,6 +108,8 @@
 @layer base {
   :root {
     --control-height: 2.125rem;
+    /* Preserve brand artwork on a neutral tile in either theme. */
+    --st-brand-surface: #ffffff;
     --control-height-sm: 1.75rem;
   }
 
@@ -54,7 +151,9 @@
 
     --st-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
     --st-focus: rgba(140, 200, 90, 0.4);
-    --st-scrollbar: rgba(255, 255, 255, 0.16);
+    --st-scrollbar: rgba(255, 255, 255, 0.08);
+    --st-scrollbar-hover: rgba(255, 255, 255, 0.2);
+    --st-scrollbar-active: rgba(255, 255, 255, 0.34);
   }
 
   .theme-light {
@@ -95,7 +194,9 @@
 
     --st-shadow: 0 24px 56px rgba(40, 36, 28, 0.16);
     --st-focus: rgba(79, 122, 43, 0.32);
-    --st-scrollbar: rgba(30, 28, 24, 0.18);
+    --st-scrollbar: rgba(30, 28, 24, 0.1);
+    --st-scrollbar-hover: rgba(30, 28, 24, 0.22);
+    --st-scrollbar-active: rgba(30, 28, 24, 0.36);
   }
 }
 
@@ -135,20 +236,6 @@
     color: var(--st-text-faint) !important;
   }
 
-  ::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: var(--st-scrollbar, rgba(255, 255, 255, 0.16));
-    border-radius: 999px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: var(--st-border-strong);
-  }
 }
 
 @layer components {
@@ -236,6 +323,31 @@
     color: var(--st-text-faint);
   }
 
+  .chat-composer-container {
+    container: composer / inline-size;
+  }
+
+  .composer-model-icon {
+    display: none;
+  }
+
+  /* Keep model selection one click away when the composer gets narrow. */
+  @container composer (max-width: 720px) {
+    .composer-model-control {
+      flex-shrink: 0;
+      width: var(--control-height-sm);
+    }
+
+    .composer-model-icon {
+      display: block;
+    }
+
+    .composer-model-control .st-select-value,
+    .composer-model-control .st-select-chevron {
+      display: none;
+    }
+  }
+
   .control:focus {
     outline: none;
     border-color: var(--st-accent-border);
@@ -297,33 +409,6 @@
 
   .settings-scroll-area {
     scrollbar-gutter: stable;
-  }
-
-  .image-strip-scroll {
-    scrollbar-width: thin;
-  }
-
-  .image-strip-scroll::-webkit-scrollbar {
-    height: 3px;
-  }
-
-  /* The sidebar chat list: a thin bar that shows while the list is hovered. */
-  .sidebar-scroll::-webkit-scrollbar {
-    width: 4px;
-  }
-  .sidebar-scroll::-webkit-scrollbar-thumb {
-    background: transparent;
-  }
-  .sidebar-scroll:hover::-webkit-scrollbar-thumb {
-    background: var(--st-scrollbar, rgba(255, 255, 255, 0.16));
-  }
-
-  .settings-sidebar-scroll {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-  .settings-sidebar-scroll::-webkit-scrollbar {
-    display: none;
   }
 
   /* ============================================================================

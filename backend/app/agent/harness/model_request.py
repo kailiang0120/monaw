@@ -8,8 +8,10 @@ from dataclasses import dataclass, field
 from typing import Callable, Literal
 
 from app.agent.harness.context_budget import ContextBudgetExceeded, fit_live_context
+from app.agent.harness.context_protection import PROTECTED_CONTEXT
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.llm_client import LLMClient, LLMResponse
+from app.agent.model_usage import TokenBudgetExceeded
 from app.agent.observability.recorder import UsageStats, usage_from_any
 
 
@@ -22,6 +24,7 @@ class ModelRequest:
     revision: int
     tool_choice: Literal["auto", "required", "none"] = "auto"
     stream_reasoning: bool = True
+    stream_answer: bool = True
     metadata: dict = field(default_factory=dict)
 
 
@@ -57,8 +60,14 @@ class ModelRequestRunner:
         self.reasoning_text = ""
 
     async def _answer(self, delta: str) -> None:
+        """Publish accepted answer text as it arrives."""
         self.answer_text += str(delta or "")
         self.emit({"event": "token", "data": {"content": delta}})
+
+    async def _preview(self, delta: str) -> None:
+        """Show tool-capable response text without accepting unfinished tool calls."""
+        self.answer_text += str(delta or "")
+        self.emit({"event": "response_preview", "data": {"content": delta}})
 
     async def _reasoning(self, delta: str) -> None:
         self.reasoning_text += str(delta or "")
@@ -67,6 +76,8 @@ class ModelRequestRunner:
     async def request(self, request: ModelRequest) -> ModelResult:
         self.answer_text = ""
         self.reasoning_text = ""
+        if request.stream_answer:
+            self.emit({"event": "response_preview", "data": {"content": "", "reset": True}})
         started = time.perf_counter()
         self.on_request()
         self.observer.event(
@@ -88,16 +99,18 @@ class ModelRequestRunner:
                     kwargs["tool_choice"] = "required"
                 if request.stream_reasoning and isinstance(self.client, LLMClient):
                     kwargs["reasoning_callback"] = self._reasoning
-                # Buffer text while tools are available until the coordinator
-                # decides whether it is progress or the final answer.
+                # Preview prose live; the coordinator still accepts completed
+                # tool calls and decides whether prose is progress or the answer.
+                callback = self._preview if request.tools else self._answer
                 response = await self.client.chat_with_tools(
-                    messages, request.tools, system_prompt=request.system_prompt,
-                    stream_callback=None if request.tools else self._answer, **kwargs,
+                    [{key: value for key, value in item.items() if key != PROTECTED_CONTEXT} for item in messages],
+                    request.tools, system_prompt=request.system_prompt,
+                    stream_callback=callback if request.stream_answer else None, **kwargs,
                 )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            if isinstance(exc, ContextBudgetExceeded):
+            if isinstance(exc, (ContextBudgetExceeded, TokenBudgetExceeded)):
                 code, message = exc.reason_code, str(exc)
             elif isinstance(exc, TimeoutError):
                 code = "llm_timeout"
@@ -116,9 +129,12 @@ class ModelRequestRunner:
         self.observer.event(
             "llm_call_finished", status="ok", duration_ms=round((time.perf_counter() - started) * 1000),
             output={
-                "finish_reason": response.finish_reason, "content": response.content,
+                "finish_reason": response.finish_reason,
+                "provider_finish_reason": getattr(response, "provider_finish_reason", ""),
+                "content": response.content,
                 "tool_calls": [{"call_id": call.call_id, "tool_name": call.tool_name, "arguments": call.arguments} for call in response.tool_calls],
             },
             tokens=usage, metadata=request.metadata,
         )
-        return ModelResult(response, messages, round_start, request.revision, usage, self.answer_text, self.reasoning_text)
+        accepted_text = "" if request.tools else self.answer_text
+        return ModelResult(response, messages, round_start, request.revision, usage, accepted_text, self.reasoning_text)

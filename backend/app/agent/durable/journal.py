@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Mapping
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -667,7 +668,11 @@ class Journal:
         expected_scope: Mapping[str, str] | None = None,
         reason_code: str | None = None,
         recovery_input_ref: str | None = None,
+        connection: sqlite3.Connection | None = None,
     ) -> RunDTO:
+        """Transition under a private transaction or the caller's turn commit."""
+        if connection is not None and (connection is not self.db.conn or not connection.in_transaction):
+            raise ValueError("Run transitions require the journal's active transaction")
         run_id = _required_id(run_id, name="run_id")
         owner_instance_id = _required_id(owner_instance_id, name="owner_instance_id")
         if to_status not in RUN_STATUSES:
@@ -676,7 +681,7 @@ class Journal:
         safe_reason = _reason_code(reason_code)
         now = _timestamp()
 
-        with self.db.transaction() as conn:
+        with nullcontext(connection) if connection is not None else self.db.transaction() as conn:
             row = self._require_run(conn, run_id)
             self._assert_owner(row, owner_instance_id, attempt)
             if expected_scope is not None:
@@ -954,7 +959,7 @@ class Journal:
                 (revision, now, run_id, int(run["revision"])),
             )
             self._require_rowcount(conn, "operation transition lost its run revision fence")
-            self._append_event(
+            event_seq = self._append_event(
                 conn,
                 run_id,
                 "operation.updated",
@@ -969,6 +974,11 @@ class Journal:
                 },
                 at=now,
             )
+            if to_status == "returned":
+                conn.execute(
+                    "UPDATE run_operations SET returned_event_seq = ? WHERE operation_id = ? AND run_id = ?",
+                    (event_seq, operation_id, run_id),
+                )
             updated = conn.execute(
                 "SELECT * FROM run_operations WHERE run_id = ? AND operation_id = ?",
                 (run_id, operation_id),
@@ -2116,7 +2126,8 @@ class Journal:
                           WHERE a.run_id = o.run_id AND a.attempt = o.attempt
                             AND c.conversation_id = ? AND c.finalized = 1
                             AND m.conversation_id = c.conversation_id AND m.role = 'assistant'
-                            AND m.created_at >= o.updated_at
+                            AND o.returned_event_seq IS NOT NULL
+                            AND c.operation_result_seq >= o.returned_event_seq
                       ) AS result_checkpointed
                FROM run_operations AS o WHERE run_id = ? ORDER BY sequence_no""",
             (run_row["conversation_id"], run_row["run_id"]),

@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_LEASE_SECONDS = 30
 LEASE_RENEW_INTERVAL_SECONDS = 10.0
+_CHECKPOINT_WORKER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workspace-checkpoint")
 CONTINUATION_PROMPT = (
     "Continue the interrupted task from the saved conversation and tool checkpoint. "
     "Use the recorded results as evidence, inspect the current state before repeating "
@@ -192,7 +195,81 @@ class DurableTurnRun:
         self.revision = int(updated["revision"])
         self.status = str(updated["status"])
 
-    def finalize(self, outcome_status: str, reason_code: str = "") -> bool:
+    async def checkpoint_files(self, phase: str) -> None:
+        """Checkpoint off-loop, renewing ownership until the worker has stopped."""
+        future = asyncio.get_running_loop().run_in_executor(
+            _CHECKPOINT_WORKER, copy_context().run, self._checkpoint_files, phase,
+        )
+        cancelled = False
+        failure = None
+        interval = max(0.1, min(LEASE_RENEW_INTERVAL_SECONDS, self.lease_seconds / 3))
+        while not future.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(future), timeout=interval)
+            except asyncio.TimeoutError:
+                if failure is None:
+                    try:
+                        self.renew_lease()
+                    except Exception as exc:
+                        failure = exc
+            except asyncio.CancelledError:
+                # Cancelling a Future cannot stop its native worker. Drain it
+                # before another attempt is allowed to inspect this baseline.
+                cancelled = True
+        future.result()
+        if failure is not None:
+            raise failure
+        if cancelled:
+            raise asyncio.CancelledError
+
+    async def finalize_async(self, outcome_status: str, reason_code: str = "") -> bool:
+        """Capture the final workspace without blocking control-plane requests."""
+        if outcome_status != "paused" or reason_code == "cancelled":
+            await self.checkpoint_files("after")
+        return self.finalize(outcome_status, reason_code, checkpoint_files=False)
+
+    def assert_owned_transaction(self, connection):
+        """Fence every final transcript write against ownership, attempt and lease changes."""
+        if connection is not self.journal.db.conn or not connection.in_transaction:
+            raise ValueError("Durable finalization must share the turn history transaction")
+        if self.lease_lost:
+            raise LeaseConflictError("durable run lease was lost before finalization")
+        row = self.journal._require_run(connection, self.run_id)
+        self.journal._assert_owner(row, self.owner_instance_id, self.attempt)
+        expires = datetime.fromisoformat(str(row["lease_expires_at"]))
+        if expires.tzinfo is None:
+            expires = expires.replace(tzinfo=timezone.utc)
+        if expires <= datetime.now(timezone.utc):
+            raise LeaseConflictError("durable run lease expired before finalization")
+        return row
+
+    def finalize_in_transaction(self, connection, outcome_status: str, reason_code: str = "") -> dict:
+        """Join history and task completion without committing a partial successful run."""
+        row = self.assert_owned_transaction(connection)
+        target = {"complete": "completed", "paused": "paused", "error": "failed"}.get(outcome_status, "failed")
+        if outcome_status == "paused" and reason_code == "cancelled":
+            target = "cancelled"
+        revision = int(row["revision"])
+        if target == "paused" and row["status"] in {"running", "waiting_approval"}:
+            pausing = self.journal.transition_run(
+                self.run_id, to_status="pausing", owner_instance_id=self.owner_instance_id,
+                attempt=self.attempt, expected_revision=revision, reason_code="pause_requested",
+                connection=connection,
+            )
+            revision = int(pausing["revision"])
+        return self.journal.transition_run(
+            self.run_id, to_status=target, owner_instance_id=self.owner_instance_id,
+            attempt=self.attempt, expected_revision=revision,
+            reason_code={
+                "completed": "completed", "failed": "run_failed", "cancelled": "user_cancelled",
+                "paused": "user_pause" if self.pause_requested else "timeout" if reason_code == "turn_timeout"
+                else "budget_exceeded" if "budget" in reason_code or "limit" in reason_code else "checkpoint_committed",
+            }[target],
+            recovery_input_ref=self.recovery_input_ref or None if target == "paused" else None,
+            connection=connection,
+        )
+
+    def finalize(self, outcome_status: str, reason_code: str = "", *, checkpoint_files: bool = True) -> bool:
         """Commit the durable outcome; return false when the run needs review."""
         if self.lease_lost:
             raise LeaseConflictError("durable run lease was lost before finalization")
@@ -208,7 +285,8 @@ class DurableTurnRun:
         if current == target:
             return True
         if target in {"completed", "failed", "cancelled"}:
-            self._checkpoint_files("after")
+            if checkpoint_files:
+                self._checkpoint_files("after")
             # Checkpointing may take time; renew before committing the final state.
             self.renew_lease()
             dto = self._latest_owned()
@@ -300,6 +378,7 @@ def create_durable_run(
     turn_id: str | None = None,
     db: Database | None = None,
     lease_seconds: int = DEFAULT_LEASE_SECONDS,
+    checkpoint_files: bool = True,
 ) -> DurableTurnRun:
     database = db or get_db()
     journal = Journal(database)
@@ -329,7 +408,8 @@ def create_durable_run(
         status=str(dto["status"]),
         recovery_input_ref=f"turn_checkpoint:{checkpoint_turn_id}",
     )
-    durable._checkpoint_files("before")
+    if checkpoint_files:
+        durable._checkpoint_files("before")
     durable.renew_lease()
     return durable
 
@@ -510,9 +590,8 @@ def unregister_active_lifecycle(run_id: str, lifecycle: Any) -> None:
 
 
 async def pause_run(run_id: str) -> bool:
-    """Request a cooperative pause from a live owner; no HTTP surface is added."""
+    """Request a cooperative pause before the live owner selects its outcome."""
     lifecycle = _ACTIVE_LIFECYCLES.get(run_id)
     if lifecycle is None:
         return False
-    await lifecycle.request_pause()
-    return True
+    return await lifecycle.request_pause()

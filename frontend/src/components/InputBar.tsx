@@ -1,9 +1,10 @@
-import { type ClipboardEvent, KeyboardEvent, useEffect, useRef, useState } from 'react'
+import { type ClipboardEvent, KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
+import { ConnectorDialog } from './ConnectorPanel'
 import { FileText, ListPlus, Loader2, Mic, Paperclip, Pause, Pencil, Play, Send, Shield, Square, Terminal, X } from 'lucide-react'
 import { ContextUsageBar } from './ContextUsageBar'
 import { WorkspacePicker } from './WorkspacePicker'
 import { Dropdown } from './Dropdown'
-import { compactModelLabel, formatReasoningEffort, providerOptions, reasoningEffortsForProvider } from '../features/settings/settingsConfig'
+import { ModelPicker } from './ModelPicker'
 import { fetchContextUsage } from '../lib/api/conversations'
 import { transcribeSpeech } from '../lib/api/speechToText'
 import { uploadAttachment } from '../lib/api/uploads'
@@ -33,6 +34,11 @@ const SLASH_COMMANDS = [
     command: '/compact',
     label: 'Compact context',
     description: 'Summarize this chat and use it as future context.',
+  },
+  {
+    command: '/connector',
+    label: 'Connectors',
+    description: 'Connect and manage your apps.',
   },
 ]
 
@@ -129,6 +135,7 @@ function QueuedMessages({ items, paused, isStreaming, onEdit, onRemove, onSendNo
 
 interface Props {
   workspaceDir?: string
+  workspaceIsDefault?: boolean
   onWorkspaceChange?: (path: string) => Promise<void>
   onSend: (text: string, attachments?: UploadedAttachment[]) => void
   onSteer?: (text: string, attachments?: UploadedAttachment[]) => Promise<void>
@@ -150,6 +157,8 @@ interface Props {
   approvalMode: ApprovalMode
   modelSelection: ModelSelection
   modelOptions: ModelOptions
+  modelCatalogLoading?: boolean
+  onRetryModelCatalog?: () => void
   hasGoogleKey?: boolean
   modelSelectionDisabled?: boolean
   modelSelectionError?: string
@@ -161,6 +170,7 @@ interface Props {
 
 export function InputBar({
   workspaceDir = '',
+  workspaceIsDefault,
   onWorkspaceChange,
   onSend,
   onSteer,
@@ -182,7 +192,8 @@ export function InputBar({
   approvalMode,
   modelSelection,
   modelOptions,
-  hasGoogleKey = false,
+  modelCatalogLoading = false,
+  onRetryModelCatalog,
   modelSelectionDisabled,
   modelSelectionError,
   onModelSelectionChange,
@@ -191,6 +202,9 @@ export function InputBar({
   onApprovalModeChange,
 }: Props) {
   const [value, setValue] = useState('')
+  const [showConnectors, setShowConnectors] = useState(false)
+  const [slashIndex, setSlashIndex] = useState(0)
+  const slashId = useId()
   const [runControlPending, setRunControlPending] = useState(false)
   const [runControlError, setRunControlError] = useState('')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -220,19 +234,8 @@ export function InputBar({
   const voiceNextTranscriptIndexRef = useRef(0)
   const voiceTranscriptQueueRef = useRef<Map<number, string>>(new Map())
   const voiceStopRequestedRef = useRef(false)
-  const modelChoices = providerOptions(modelOptions)
-    .filter((provider) => provider.id !== 'gemini' || hasGoogleKey)
-    .flatMap((provider) =>
-      provider.models.map((model) => ({
-        value: `${provider.id}:${model}`,
-        label: `${provider.label} · ${provider.labels?.[model] ?? model}`,
-        shortLabel: compactModelLabel(provider.id, provider.label, model, provider.labels?.[model]),
-      })),
-    )
-  const selectedModelAvailable = modelChoices.some(
-    (choice) => choice.value === `${modelSelection.provider}:${modelSelection.model_name}`,
-  )
-  const effortChoices = reasoningEffortsForProvider(modelSelection.provider, modelSelection.model_name, modelOptions)
+  const selectedModelAvailable = !modelCatalogLoading
+    && modelOptions.providers.find((connection) => connection.id === modelSelection.provider)?.available !== false
   const settingsSaving = modelSelectionDisabled || approvalModeDisabled
   const canSteer = Boolean(isStreaming && onSteer && steeringConversationId)
   const canQueue = Boolean(isStreaming && onQueue)
@@ -250,7 +253,8 @@ export function InputBar({
       return command.startsWith(slashQuery) || item.label.toLowerCase().includes(slashQuery)
     })
     : []
-  const showSlashCommands = !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
+  const showSlashCommands = !showConnectors && !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
+  const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashCommandMatches.length - 1))
 
   useEffect(() => {
     if (previousFocusRequestKeyRef.current === focusRequestKey) return
@@ -304,6 +308,10 @@ export function InputBar({
   // Queueing holds the message until the running turn ends, instead of steering it.
   const handleSend = async (queue = false) => {
     const trimmed = value.trim()
+    if (trimmed === '/connector') {
+      await handleSendCommand(trimmed)
+      return
+    }
     const message = trimmed || (selectedFiles.length ? 'Please review the attached file(s).' : '')
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
@@ -343,6 +351,13 @@ export function InputBar({
   const handleSendCommand = async (command: string) => {
     if (settingsSaving || isStreaming || disabled || uploading || recording || transcribing) return
     setUploadError('')
+    if (command === '/connector') {
+      setValue('')
+      setShowConnectors(true)
+      if (textareaRef.current) textareaRef.current.style.height = 'auto'
+      return
+    }
+    if (!selectedModelAvailable) return
     onSend(command, [])
     setValue('')
     setSelectedFiles([])
@@ -351,10 +366,16 @@ export function InputBar({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return
     if (showSlashCommands && slashCommandMatches[0]) {
-      if (e.key === 'Tab' || (e.key === 'Enter' && value.trim() !== slashCommandMatches[0].command)) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        chooseSlashCommand(slashCommandMatches[0].command, e.key === 'Enter')
+        setSlashIndex((activeSlashIndex + (e.key === 'ArrowDown' ? 1 : -1) + slashCommandMatches.length) % slashCommandMatches.length)
+        return
+      }
+      if (!e.shiftKey && (e.key === 'Tab' || e.key === 'Enter')) {
+        e.preventDefault()
+        chooseSlashCommand(slashCommandMatches[activeSlashIndex].command, e.key === 'Enter')
         return
       }
       if (e.key === 'Escape') {
@@ -673,31 +694,34 @@ export function InputBar({
 
   return (
     <footer className="bg-[#11100f] px-4 pb-4 pt-2">
-      <div className="mx-auto max-w-3xl">
-        {onWorkspaceChange && <WorkspacePicker key={conversationId || 'new'} value={workspaceDir}
-          disabled={disabled || isStreaming} onChange={onWorkspaceChange} />}
+      {showConnectors && <ConnectorDialog onClose={() => setShowConnectors(false)} />}
+      <div className="chat-composer-container mx-auto max-w-3xl">
+        {!conversationId && !isStreaming && onWorkspaceChange && <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault}
+          disabled={disabled} onChange={onWorkspaceChange} />}
         {/* Unified dock panel */}
-        <div className="panel relative rounded-2xl transition-colors focus-within:border-accent/40">
+        <div className="panel relative rounded-lg transition-colors focus-within:border-accent/40">
           {showSlashCommands && (
-            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
-              {slashCommandMatches.map((item) => (
+            <div id={slashId} role="listbox" aria-label="Chat commands" className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+              {slashCommandMatches.map((item, index) => (
                 <button
                   key={item.command}
+                  id={`${slashId}-${index}`}
+                  role="option"
+                  aria-selected={index === activeSlashIndex}
+                  tabIndex={-1}
                   type="button"
-                  onMouseDown={(event) => {
-                    event.preventDefault()
-                    chooseSlashCommand(item.command)
-                  }}
-                  className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/10 focus:bg-accent/10 focus:outline-none"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseSlashCommand(item.command, true)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/10 focus:bg-accent/10 focus:outline-none ${index === activeSlashIndex ? 'bg-accent/10' : ''}`}
                 >
                   <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-light">
                     <Terminal size={13} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs text-neutral-100">{item.command}</span>
-                    <span className="block truncate text-[11px] text-neutral-500">{item.description}</span>
+                    <span className="block font-mono text-xs text-[var(--st-text)]">{item.command}</span>
+                    <span className="block truncate text-[11px] text-[var(--st-text-muted)]">{item.description}</span>
                   </span>
-                  <span className="rounded-md border border-accent/20 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-neutral-500">
+                  <span aria-hidden="true" className="rounded-md border border-accent/20 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-neutral-500">
                     Enter
                   </span>
                 </button>
@@ -750,11 +774,14 @@ export function InputBar({
               <textarea
                 ref={textareaRef}
                 value={value}
-                onChange={(e) => setValue(e.target.value)}
+                onChange={(e) => { setValue(e.target.value); setSlashIndex(0) }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onInput={handleInput}
                 aria-label="Message"
+                aria-autocomplete="list"
+                aria-controls={showSlashCommands ? slashId : undefined}
+                aria-activedescendant={showSlashCommands ? `${slashId}-${activeSlashIndex}` : undefined}
                 placeholder={placeholder}
                 rows={1}
                 disabled={disabled || uploading}
@@ -812,37 +839,15 @@ export function InputBar({
                 onChange={onApprovalModeChange}
                 disabled={approvalModeDisabled}
                 size="sm"
-                icon={<Shield size={11} className="shrink-0" />}
+                icon={<Shield size={12} className="shrink-0" />}
               />
             </div>
 
             <div className="flex min-w-0 items-center justify-end gap-2">
               {!recording && (
                 <>
-                  <Dropdown<string>
-                    ariaLabel="Model"
-                    value={`${modelSelection.provider}:${modelSelection.model_name}`}
-                    options={modelChoices}
-                    placeholder="Choose a model"
-                    onChange={(selection) => {
-                      const separator = selection.indexOf(':')
-                      const provider = selection.slice(0, separator) as ModelSelection['provider']
-                      const model_name = selection.slice(separator + 1)
-                      onModelSelectionChange({ ...modelSelection, provider, model_name })
-                    }}
-                    disabled={modelSelectionDisabled}
-                    size="sm"
-                    className="w-[170px] max-w-[42vw]"
-                  />
-                  <Dropdown<ModelSelection['reasoning_effort']>
-                    ariaLabel="Reasoning effort"
-                    value={modelSelection.reasoning_effort}
-                    options={effortChoices.map((effort) => ({ value: effort, label: formatReasoningEffort(effort) }))}
-                    onChange={(reasoning_effort) => onModelSelectionChange({ ...modelSelection, reasoning_effort })}
-                    disabled={modelSelectionDisabled}
-                    size="sm"
-                    className="w-[105px]"
-                  />
+                  <ModelPicker value={modelSelection} catalog={modelOptions} onChange={onModelSelectionChange}
+                    disabled={modelSelectionDisabled} loading={modelCatalogLoading} onRetry={onRetryModelCatalog} compact />
                 </>
               )}
 
@@ -907,13 +912,6 @@ export function InputBar({
           </div>
           {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{modelSelectionError}</div>}
           {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{runControlError}</div>}
-          {!selectedModelAvailable && (
-            <div role="status" className="px-3 pb-2 text-[11px] text-amber-300">
-              {modelSelection.provider === 'gemini' && !hasGoogleKey
-                ? 'Add a Google API key in Settings or choose another model.'
-                : 'Choose an available model.'}
-            </div>
-          )}
         </div>
       </div>
     </footer>
