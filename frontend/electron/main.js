@@ -1,3 +1,6 @@
+const { installStdioErrorHandlers } = require('./stdio-errors.cjs')
+installStdioErrorHandlers()
+
 const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification } = require('electron')
 const path = require('path')
 const os = require('os')
