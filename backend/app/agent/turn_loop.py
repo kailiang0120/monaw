@@ -34,6 +34,7 @@ from app.agent.run_context import (
 )
 from app.agent.steering import SteeringInbox
 from app.agent.harness.tool_executor import ToolExecutor
+from app.agent.harness.browser_block import CHROME_BLOCK_REASON_CODES, chrome_blocked_review_summary
 from app.agent.harness.run_outcome import turn_status
 from app.agent.harness import turn_lifecycle
 from app.agent.harness.turn_lifecycle import (
@@ -564,6 +565,12 @@ class TurnLoop:
                     final_text = ("The playbook could not start because its parameters are missing or invalid. No actions were run."
                                   if replay.get("no_actions_run") else
                                   "The playbook stopped at a failed step. Verify the current application state before continuing.")
+                    if (tool_runner.pause is not None
+                            and tool_runner.pause.reason_code in CHROME_BLOCK_REASON_CODES
+                            and replay["status"] != "needs_review"
+                            and not lifecycle.review_requested):
+                        incomplete_reason_code = tool_runner.pause.reason_code
+                        final_text = tool_runner.pause.summary
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbook_runs SET status=?, current_step=?, finished_at=?, error=? WHERE id=?",
                                      (replay["status"], int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), final_text, replay_id))
@@ -938,6 +945,18 @@ class TurnLoop:
                 incomplete_reason_code = "user_pause"
                 final_text = "Paused at a safe point. Continue to resume from the saved conversation."
                 pause_error_event = None
+            # The batch's review outcome can replace its pause. Keep Chrome's
+            # explanation from recovery while preserving the review fence.
+            chrome_pause = tool_runner.recovery.pause
+            chrome_ending = bool(chrome_pause is not None
+                                 and chrome_pause.reason_code in CHROME_BLOCK_REASON_CODES
+                                 and incomplete_reason_code != "user_pause")
+            if chrome_ending:
+                if lifecycle.review_requested or incomplete_reason_code == "external_effect_unknown":
+                    final_text = chrome_blocked_review_summary(chrome_pause.reason_code)
+                else:
+                    final_text = chrome_pause.summary
+                    incomplete_reason_code = chrome_pause.reason_code
             if pause_error_event is not None:
                 _put(pause_error_event)
             if lifecycle.review_requested:
@@ -958,7 +977,12 @@ class TurnLoop:
                 budget_exhausted=budget_exhausted,
                 terminal_error=terminal_error,
             )
-            if (
+            if chrome_ending:
+                await emit_typewriter_tokens(
+                    _emit_response_event, ("\n\n" if streamed_answer_text else "") + final_text,
+                )
+                streamed_answer_text = final_text
+            elif (
                 final_text
                 and not streamed_answer_text
                 and not budget_exhausted

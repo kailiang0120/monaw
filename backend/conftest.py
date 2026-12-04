@@ -30,6 +30,7 @@ TEST_GROUPS = {
     "runtime": {
         "test_architecture_boundaries.py",
         "test_chatgpt_account.py",
+        "test_chrome_block_ending.py",
         "test_execution_gate.py",
         "test_approval_review.py",
         "test_approval_injection.py",

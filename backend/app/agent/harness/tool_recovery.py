@@ -6,6 +6,7 @@ import json
 import logging
 from dataclasses import dataclass
 
+from app.agent.harness.browser_block import chrome_blocked_outcome
 from app.agent.harness.tool_policy import ToolPolicyDecision, tool_call_signature
 from app.agent.harness.turn_lifecycle import TurnOutcome
 from app.agent.harness.turn_observer import TurnObserver
@@ -60,6 +61,12 @@ class ToolRecovery:
 
     def observe_result(self, *, tool_name: str, arguments: dict, call_id: str, tool_output: str, status: str, tool: dict | None = None) -> GuardedToolResult:
         self.progress.observe(tool_name, arguments, tool_output, status, tool)
+        chrome_block = chrome_blocked_outcome(tool_name, tool_output)
+        if chrome_block is not None:
+            self._stop_requested = True
+            self._pause_reason = chrome_block.reason_code
+            self._pause_text = chrome_block.summary
+            return GuardedToolResult(tool_output, "error", pause=chrome_block)
         recovery_prompt = ""
         review_result = parse_tool_json(tool_output)
         review_code = str(review_result.get("reason_code") or "")
