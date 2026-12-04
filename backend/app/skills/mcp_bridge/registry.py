@@ -372,12 +372,80 @@ def _blocked_scope(reason: str) -> str:
     return json.dumps({"status": "blocked", "reason_code": reason, "error": reason})
 
 
+def _browser_preflight_result(reflected_name: str, result: str) -> str:
+    """Attest a local rejection before the browser action was dispatched.
+
+    Only trusted built-in bridge gates call this helper. A provider's returned
+    JSON is never sufficient evidence that an external effect did not happen.
+    """
+    from app.agent.durable.operation_execution import current_operation_execution
+
+    operation = current_operation_execution()
+    if (operation is not None and operation.tool_name == reflected_name
+            and operation.operation_kind == "browser_action"):
+        operation.attest_browser_outcome({
+            "status": "failed",
+            "action_id": f"preflight-{operation.operation_id}",
+            "action_executed": False,
+        })
+    return result
+
+
 class BrowserLocatorPreflightError(ValueError):
     """Trusted browser semantic-locator failure before any action dispatch."""
 
     def __init__(self, reason_code: str):
         self.reason_code = reason_code
         super().__init__(reason_code)
+
+
+def _browser_context_failure_reason(response: dict) -> str:
+    """Map extension preflight text to a safe, stable diagnostic code.
+
+    Raw extension errors can contain page-provided text, so never forward them
+    into a blocked result. Keep only known infrastructure failure categories.
+    """
+    content = response.get("content") or []
+    messages = [str(item.get("text") or "") for item in content if isinstance(item, dict)]
+
+    # ServerManager wraps MCP and transport failures under error.details rather
+    # than returning MCP content. Inspect those strings only for classification;
+    # none of them are returned to the caller.
+    def _collect_error_text(value):
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [text for child in value.values() for text in _collect_error_text(child)]
+        if isinstance(value, list):
+            return [text for child in value for text in _collect_error_text(child)]
+        return []
+
+    if response.get("ok") is False or response.get("is_error") is True or response.get("isError") is True:
+        messages.extend(_collect_error_text(response.get("error")))
+        messages.extend(_collect_error_text(response.get("raw")))
+    message = " ".join(messages).lower()
+    if "current document identity is unavailable" in message:
+        return "browser_document_identity_unavailable"
+    if "cannot find context with specified id" in message or "execution context was destroyed" in message:
+        return "browser_execution_context_stale"
+    if ("cannot access a chrome-extension:// url of different extension" in message
+            or "target belongs to a different extension" in message):
+        return "browser_extension_page_inaccessible"
+    if "chrome does not allow automation on this page" in message:
+        return "browser_target_inaccessible"
+    if "browser connection is unavailable" in message or "extension is not connected" in message:
+        return "browser_connection_unavailable"
+    if "another debugger" in message:
+        return "browser_debugger_conflict"
+    if "cannot access" in message or "cannot attach" in message:
+        return "browser_target_inaccessible"
+    if "that tab was closed" in message:
+        return "browser_tab_closed"
+    if "no page with id" in message:
+        return "browser_page_missing"
+    if "pageid is required" in message:
+        return "browser_page_id_required"
+    return "browser_action_context_unavailable"
 
 
 def _browser_context(manager, tool_name: str, arguments: dict, upload_scope=None) -> dict:
@@ -391,7 +459,7 @@ def _browser_context(manager, tool_name: str, arguments: dict, upload_scope=None
             raise BrowserLocatorPreflightError(reason)
     context = (response.get("structured_content") or response.get("structuredContent") or {}).get("browser_action_context")
     if not isinstance(context, dict) or not context.get("context_token"):
-        raise ValueError("browser_runtime_context_unavailable")
+        raise ValueError(_browser_context_failure_reason(response))
     return context
 
 
@@ -420,11 +488,14 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
     permission = _runtime_approval_decision(current.get("approval", {"requires_approval": True,
         "reason": "untrusted_tool", "risk": "medium"}), tool_name)
     if permission.get("blocked"):
-        return json.dumps({"status": "blocked", "reason": permission["reason"],
-                           "reason_code": permission["reason_code"]})
+        result = json.dumps({"status": "blocked", "reason": permission["reason"],
+                             "reason_code": permission["reason_code"]})
+        return (_browser_preflight_result(reflected_name, result)
+                if current.get("server_name") in BUILTIN_SERVER_SKILLS else result)
     arguments, url_blocked = _url_guard(str(current.get("server_name") or ""), tool_name, arguments)
     if url_blocked is not None:
-        return url_blocked
+        return (_browser_preflight_result(reflected_name, url_blocked)
+                if current.get("server_name") in BUILTIN_SERVER_SKILLS else url_blocked)
     server_name = str(current.get("server_name") or "")
     builtin = server_name in BUILTIN_SERVER_SKILLS
     context = browser_context
@@ -456,16 +527,18 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
             permitted = {canonical_origin(url) for url in cfg.allowed_destinations}
             actual = {*destinations, *([canonical_origin(cfg.url)] if cfg.url else [])}
             if not actual.issubset(permitted):
-                return _blocked_scope("mcp_destination_not_allowed")
+                result = _blocked_scope("mcp_destination_not_allowed")
+                return _browser_preflight_result(reflected_name, result) if builtin else result
     except BrowserLocatorPreflightError as exc:
-        return json.dumps({"status": "error", "is_error": True,
+        return _browser_preflight_result(reflected_name, json.dumps({"status": "error", "is_error": True,
                            "reason_code": exc.reason_code,
                            "structured_content": {"action_preflight_failure": {
                                "reason_code": exc.reason_code, "action_executed": False,
                            }},
-                           "error": "The semantic browser locator did not resolve before any action was dispatched."})
+                           "error": "The semantic browser locator did not resolve before any action was dispatched."}))
     except (ValueError, TypeError, KeyError, OSError) as exc:
-        return _blocked_scope(str(exc) if isinstance(exc, ValueError) else "browser_runtime_context_unavailable" if builtin else "mcp_destination_invalid")
+        result = _blocked_scope(str(exc) if isinstance(exc, ValueError) else "browser_runtime_context_unavailable" if builtin else "mcp_destination_invalid")
+        return _browser_preflight_result(reflected_name, result) if builtin else result
     context = context or {}
     target = ({"server": server_name, "server_id": cfg.server_id, "server_identity": current["server_identity"], "schema_hash": schema_hash,
                "tool_fingerprint": current["tool_fingerprint"],
@@ -587,12 +660,13 @@ def build_tool_entries(cfg: MCPServerConfig, manager, mcp_tools: list[Any]) -> l
         ):
             effective = _runtime_approval_decision(_decision, _tool_name)
             if effective.get("blocked"):
-                return json.dumps({"status": "blocked", "reason": effective["reason"],
-                                   "reason_code": effective["reason_code"]})
+                result = json.dumps({"status": "blocked", "reason": effective["reason"],
+                                     "reason_code": effective["reason_code"]})
+                return _browser_preflight_result(_reflected_name, result) if cfg.name in BUILTIN_SERVER_SKILLS else result
             # Don't ask the user to approve a URL that would be refused anyway.
             _, url_blocked = _url_guard(cfg.name, _tool_name, arguments)
             if url_blocked is not None:
-                return url_blocked
+                return _browser_preflight_result(_reflected_name, url_blocked) if cfg.name in BUILTIN_SERVER_SKILLS else url_blocked
             return _call_mcp_tool(manager, _reflected_name, _tool_name, arguments, _schema_hash)
 
         entries.append(

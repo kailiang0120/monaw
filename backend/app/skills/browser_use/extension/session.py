@@ -243,6 +243,8 @@ def _ignore_result(task: asyncio.Future) -> None:
 
 def _friendly_chrome_error(message: str) -> str:
     lowered = message.lower()
+    if "cannot access a chrome-extension:// url of different extension" in lowered:
+        return "Chrome blocked automation because the target belongs to a different extension."
     if "cannot access" in lowered or "cannot attach" in lowered:
         return "Chrome does not allow automation on this page (for example chrome:// pages or the Web Store)."
     if "another debugger" in lowered:

@@ -6,7 +6,7 @@ import pytest
 from app.skills.browser_use.extension.keys import key_events, parse_key_combo
 from app.skills.browser_use.extension.bridge import ExtensionError
 from app.skills.browser_use.extension.dom_inspection import ACTION_TARGET, READ_ELEMENT
-from app.skills.browser_use.extension.session import ToolError
+from app.skills.browser_use.extension.session import ToolError, _friendly_chrome_error
 from app.skills.browser_use.extension.toolset import BrowserTools, _TARGET_FACTS
 from app.skills.browser_use.extension.page_state import PAGE_STATE
 from app.skills.browser_use.extension.form_policy import _INSTALL
@@ -152,6 +152,12 @@ def _run(tools, name, **arguments):
 def _tools():
     chrome = FakeChrome()
     return BrowserTools(chrome), chrome
+
+
+def test_foreign_extension_navigation_error_has_a_specific_safe_reason():
+    assert _friendly_chrome_error(
+        "Cannot access a chrome-extension:// URL of different extension"
+    ) == "Chrome blocked automation because the target belongs to a different extension."
 
 
 def test_phantom_scroll_is_bounded_and_never_activates_a_window():

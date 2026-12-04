@@ -15,7 +15,7 @@ from app.agent.tool_registry import ToolRegistry
 from app.main import app
 from app.skills.mcp_bridge import builtin, connection
 from app.skills.mcp_bridge import tools as bridge_tools
-from app.skills.mcp_bridge.registry import build_tool_entries, clear_all_reflected_tools
+from app.skills.mcp_bridge.registry import _browser_context, build_tool_entries, clear_all_reflected_tools
 
 
 def _runtime(settings_data: AgentSettings):
@@ -44,6 +44,58 @@ def test_browser_server_ships_as_a_builtin_served_by_the_extension(monkeypatch):
 
     monkeypatch.setenv(builtin.DISABLE_ENV, "1")
     assert builtin.builtin_mcp_servers() == []
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("Current document identity is unavailable; browser action cannot be bound safely.",
+         "browser_document_identity_unavailable"),
+        ("Cannot find context with specified id", "browser_execution_context_stale"),
+        ("Cannot access a chrome-extension:// URL of different extension",
+         "browser_extension_page_inaccessible"),
+        ("Chrome blocked automation because the target belongs to a different extension.",
+         "browser_extension_page_inaccessible"),
+        ("Chrome does not allow automation on this page (for example chrome:// pages or the Web Store).",
+         "browser_target_inaccessible"),
+    ],
+)
+def test_browser_context_failure_keeps_only_safe_diagnostic_code(message, reason):
+    manager = SimpleNamespace(call_tool_sync=lambda *_args: json.dumps({
+        "isError": True,
+        "content": [{"type": "text", "text": message}],
+    }))
+
+    with pytest.raises(ValueError, match=reason):
+        _browser_context(manager, "take_snapshot", {"pageId": 5})
+
+    # Page supplied diagnostic text is represented by a fixed code, not echoed.
+    secret = "private-page-content"
+    manager.call_tool_sync = lambda *_args: json.dumps({
+        "isError": True,
+        "content": [{"type": "text", "text": f"{message} {secret}"}],
+    })
+    with pytest.raises(ValueError) as exc_info:
+        _browser_context(manager, "take_snapshot", {"pageId": 5})
+    assert secret not in str(exc_info.value)
+
+
+def test_browser_context_failure_classifies_normalized_manager_error_without_echoing_it():
+    private_detail = "Current document identity is unavailable; private-page-content"
+    manager = SimpleNamespace(call_tool_sync=lambda *_args: json.dumps({
+        "ok": False,
+        "status": "error",
+        "error": {
+            "code": "mcp_call_failed",
+            "message": "The MCP tool call failed.",
+            "details": {"raw_error": private_detail},
+        },
+    }))
+
+    with pytest.raises(ValueError, match="browser_document_identity_unavailable") as exc_info:
+        _browser_context(manager, "take_snapshot", {"pageId": 5})
+
+    assert "private-page-content" not in str(exc_info.value)
 
 
 def test_builtin_servers_run_even_when_the_user_turns_mcp_off(monkeypatch):

@@ -23,6 +23,7 @@ from app.agent.llm_provider_adapters import create_llm_provider_adapter
 from app.agent.observability.recorder import UsageStats
 from app.agent.model_usage import current_model_budget, current_output_limit, estimate_request_tokens, estimated_usage, settle_estimated_usage
 from app.agent.model_capabilities import resolve_model_capabilities
+from app.agent.action_security.sensitive_data import redact_tool_output
 
 logger = logging.getLogger(__name__)
 
@@ -166,23 +167,26 @@ def _tool_output_response_payload(output: str) -> dict:
 
 
 def build_tool_result_message(result: ToolCallResult, *, provider: str = "") -> dict:
+    # Tool output is model-visible, so sanitize it before it enters provider
+    # history (including the complete browser page list returned by new_page).
+    safe_output = str(redact_tool_output(result.output))
     if str(provider or "").lower() in {"openai", "codex"}:
         return {
             "type": "function_call_output",
             "call_id": result.call_id,
-            "output": result.output,
+            "output": safe_output,
         }
 
     message = {
         "role": "user",
-        "content": f"Tool result for {result.name}: {result.output}",
+        "content": f"Tool result for {result.name}: {safe_output}",
         "tool_result": True,
     }
     if str(provider or "").lower() == "gemini":
         message["gemini_function_response"] = {
             "id": result.call_id,
             "name": result.name,
-            "response": _tool_output_response_payload(result.output),
+            "response": _tool_output_response_payload(safe_output),
         }
     return message
 
