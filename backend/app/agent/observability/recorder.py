@@ -1299,7 +1299,10 @@ class ObservabilityRecorder:
         decoded = ObservabilityRecorder._decode_metadata(item)
         decoded["input"] = _json_loads(self._decrypt_text(decoded.pop("input_json", "")))
         decoded["output"] = _json_loads(self._decrypt_text(decoded.pop("output_json", "")))
-        decoded["tokens"] = _json_loads(decoded.pop("tokens_json", ""))
+        tokens = _json_loads(decoded.pop("tokens_json", ""))
+        # Older records may contain a redacted string or another JSON scalar.
+        # The API exposes usage objects (or null), never those legacy values.
+        decoded["tokens"] = usage_from_any(tokens).to_dict() if isinstance(tokens, dict) else None
         return decoded
 
 

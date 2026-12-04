@@ -23,6 +23,9 @@ for path in app_dir.rglob("*"):
 
 binaries = []
 hiddenimports = collect_submodules("app", filter=lambda name: ".tests" not in name)
+# Skill sources are also imported dynamically from disk. Keep their stdlib
+# parser available even when static analysis does not traverse browser_use.
+hiddenimports += ["html.parser"]
 # Packages that load data files, plugins or native libraries at runtime.
 # mcp.cli is the MCP command-line tool, which needs typer and is not used here.
 for package in ("tiktoken", "tiktoken_ext", "scrapling", "mcp", "uvicorn", "composio_client"):

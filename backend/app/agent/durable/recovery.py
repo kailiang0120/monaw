@@ -299,6 +299,23 @@ def _can_pause_recovered_run(journal: Journal, run: Mapping[str, Any]) -> bool:
         return bool(row is not None and journal._has_safe_resume_input(conn, row))
 
 
+def _can_fail_recovered_run(operations: list[dict[str, Any]]) -> bool:
+    """Release an unresumable run only when all possible writes are resolved."""
+    for operation in operations:
+        if operation["effect_class"] == "read_only" or operation["status"] == "cancelled":
+            continue
+        if operation["effect_class"] != "verifiable_write":
+            return False
+        if operation["status"] == "verified":
+            continue
+        evidence = operation.get("evidence")
+        if (operation["status"] == "failed" and isinstance(evidence, Mapping)
+                and evidence.get("verification_result") == "unchanged"):
+            continue
+        return False
+    return True
+
+
 def _cleanup_file_mutation_snapshots(journal: Journal) -> dict[str, int]:
     """Prune expired orphans while retaining every active/recoverable ref."""
     from app.agent.file_mutation.snapshot_store import (
@@ -589,6 +606,7 @@ def recover_startup_runs(
         "recovered": 0,
         "proof_based_handoff": 0,
         "paused": 0,
+        "failed": 0,
         "needs_review": 0,
         "verified_operations": 0,
         "conflicts": 0,
@@ -689,7 +707,31 @@ def recover_startup_runs(
                             reason_code="recovery_checked",
                         )
                         report["paused"] += 1
-                    elif state_now["status"] == "needs_review":
+                    elif _can_fail_recovered_run(unresolved_after_verification):
+                        # No uncertain writes remain, but without safe input
+                        # this run cannot resume. Retaining a recovery lease
+                        # here quarantines its conversation/workspace forever.
+                        journal.transition_run(
+                            run_id,
+                            to_status="failed",
+                            owner_instance_id=recovery_owner,
+                            attempt=int(state_now["attempt"]),
+                            expected_revision=int(state_now["revision"]),
+                            reason_code="checkpoint_missing",
+                        )
+                        report["failed"] += 1
+                    else:
+                        # A returned opaque tool without a sealed checkpoint
+                        # still needs inspection; a missing input is not proof
+                        # that its external effect is safe to repeat.
+                        if state_now["status"] == "interrupted":
+                            journal.transition_run(
+                                run_id, to_status="needs_review",
+                                owner_instance_id=recovery_owner,
+                                attempt=int(state_now["attempt"]),
+                                expected_revision=int(state_now["revision"]),
+                                reason_code="external_effect_unknown",
+                            )
                         report["needs_review"] += 1
             except Exception as exc:
                 report["errors"] += 1

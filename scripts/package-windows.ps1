@@ -29,6 +29,13 @@ if (-not (Test-Path $frozenBackend)) {
     throw "Frozen backend not found at $frozenBackend. Run without -SkipBackend."
 }
 
+# Exercise the actual frozen interpreter and dynamic browser skill loader.
+$smokeCode = Get-Content -LiteralPath (Join-Path $repoRoot "backend/packaging/smoke_backend.py") -Raw
+& $frozenBackend -c $smokeCode
+if ($LASTEXITCODE -ne 0) {
+    throw "Frozen backend browser skill smoke check failed."
+}
+
 # frontend\build\THIRD_PARTY_NOTICES.txt, which the installer ships.
 Push-Location (Join-Path $repoRoot "backend")
 try {

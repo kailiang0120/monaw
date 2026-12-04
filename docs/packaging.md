@@ -14,6 +14,11 @@ From the repository root on Windows, with the development prerequisites installe
 .\scripts\package-windows.ps1 -SkipBackend -Unpacked  # reuse backend\dist\monaw-backend
 ```
 
+Before building Electron, the script runs `backend/packaging/smoke_backend.py`
+through the frozen executable. It loads the browser skill from disk, parses a
+small HTML fixture, and registers `browser_fetch`; missing frozen dependencies
+such as `html.parser` stop the build. This also runs with `-SkipBackend`.
+
 | Step | Tool | Output |
 | --- | --- | --- |
 | Frozen backend | PyInstaller (`packaging` dependency group, `backend/packaging/monaw-backend.spec`) | `backend/dist/monaw-backend/monaw-backend.exe` and `_internal/` |

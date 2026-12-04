@@ -8,6 +8,53 @@ from app.agent import run_context
 from app.agent.secure_artifacts import decrypt_bytes
 from app.agent.observability import recorder as recorder_module
 from app.agent.observability.recorder import ObservabilityLoggingHandler, ObservabilityRecorder, UsageStats
+from app.schemas import ObservabilityRunDetailOut
+
+
+@pytest.mark.parametrize("include_sensitive", [False, True])
+def test_run_detail_token_usage_matches_api_schema(tmp_path, include_sensitive):
+    recorder = ObservabilityRecorder(root=tmp_path)
+    run_id = recorder.start_run(conversation_id="usage-chat", user_message="hello")
+    recorder.log_event(
+        run_id=run_id, conversation_id="usage-chat", event_type="llm_call_finished",
+        tokens=UsageStats(input_tokens=10, output_tokens=5, source="provider"),
+    )
+    recorder.log_event(
+        run_id=run_id, conversation_id="usage-chat", event_type="tool_call_finished",
+    )
+    detail = ObservabilityRunDetailOut.model_validate(
+        recorder.get_run(run_id, include_sensitive=include_sensitive)
+    )
+    assert detail.events[1].tokens.input_tokens == 10
+    assert detail.events[1].tokens.total_tokens == 15
+    assert detail.events[2].tokens is None
+
+
+@pytest.mark.parametrize("stored_tokens", ['"[REDACTED]"', '[]', '42', 'null', 'invalid'])
+def test_run_detail_tolerates_legacy_non_object_tokens(tmp_path, stored_tokens):
+    recorder = ObservabilityRecorder(root=tmp_path)
+    run_id = recorder.start_run(conversation_id="legacy-chat", user_message="hello")
+    with recorder._connect() as conn:
+        conn.execute("UPDATE observability_events SET tokens_json = ? WHERE run_id = ?", (stored_tokens, run_id))
+    for include_sensitive in (False, True):
+        detail = ObservabilityRunDetailOut.model_validate(
+            recorder.get_run(run_id, include_sensitive=include_sensitive)
+        )
+        assert detail.events[0].tokens is None
+
+
+def test_usage_redaction_does_not_expose_credentials():
+    from app.agent.observability.redaction import redact, without_sensitive_event_content
+
+    assert redact({"tokens": {"access_token": "secret"}}) == {"tokens": "[REDACTED]"}
+    public = without_sensitive_event_content({
+        "tokens": {"input_tokens": 10, "access_token": "secret"},
+        "input": {"access_token": "secret"},
+        "output": "secret",
+    })
+    assert public["tokens"] == {"input_tokens": 10, "access_token": "[REDACTED]"}
+    assert public["input"] is None
+    assert public["output"] is None
 
 
 def test_observability_recorder_writes_jsonl_sqlite_and_redacts_secrets(tmp_path):
