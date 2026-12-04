@@ -43,7 +43,7 @@ export function ScheduledTasksList({
   }
 
   return (
-    <div className="mb-3 border-b border-white/[0.05] pb-2">
+    <div className="mb-3 border-b border-st-border pb-2">
       <div className="flex items-center gap-1 px-2 py-1">
         <button
           type="button"
@@ -51,9 +51,9 @@ export function ScheduledTasksList({
           aria-expanded={expanded}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
         >
-          {expanded ? <ChevronDown size={12} className="text-neutral-600" /> : <ChevronRight size={12} className="text-neutral-600" />}
+          {expanded ? <ChevronDown size={12} className="text-st-text-faint" /> : <ChevronRight size={12} className="text-st-text-faint" />}
           <span className="section-label min-w-0 flex-1">Scheduled</span>
-          <span className="rounded-full border border-white/[0.08] px-1.5 py-0.5 text-[9px] text-neutral-600">
+          <span className="rounded-full border border-st-border px-1.5 py-0.5 text-[9px] tabular-nums text-st-text-faint">
             {tasks.length}
           </span>
         </button>
@@ -74,7 +74,7 @@ export function ScheduledTasksList({
             <button
               type="button"
               onClick={onCreate}
-              className="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-lg border border-dashed border-white/[0.08] px-2 py-2 text-left text-[11px] text-neutral-600 transition-colors hover:border-accent/30 hover:text-neutral-300"
+              className="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-lg border border-dashed border-st-border px-2 py-2 text-left text-[11px] text-st-text-faint transition-colors hover:border-accent-border hover:text-st-text-muted"
             >
               <Clock3 size={12} />
               Add a scheduled prompt
@@ -98,7 +98,7 @@ export function ScheduledTasksList({
             <button
               type="button"
               onClick={() => setShowAll((value) => !value)}
-              className="px-2 py-1 text-[10px] text-neutral-600 transition-colors hover:text-neutral-300"
+              className="px-2 py-1 text-[10px] text-st-text-faint transition-colors hover:text-st-text-muted"
             >
               {showAll ? 'Show less' : `Show all ${tasks.length}`}
             </button>

@@ -58,18 +58,18 @@ function ComposerAttachment({ file, onRemove, disabled }: { file: File; onRemove
   return (
     <div
       className={isImage
-        ? 'relative h-24 w-28 shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03]'
-        : 'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] py-1 pl-2 pr-1 text-[11px] text-neutral-400'}
+        ? 'relative h-24 w-28 shrink-0 overflow-hidden rounded-xl border border-st-border bg-st-sunken'
+        : 'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-st-border bg-st-sunken py-1 pl-2 pr-1 text-[11px] text-st-text-muted'}
     >
       {isImage ? (
         previewFailed ? (
-          <span className="flex h-full items-center justify-center px-2 text-center text-[11px] text-neutral-500">Preview unavailable</span>
+          <span className="flex h-full items-center justify-center px-2 text-center text-[11px] text-st-text-faint">Preview unavailable</span>
         ) : previewUrl ? (
           <img src={previewUrl} alt={`Preview of ${file.name}`} className="h-full w-full object-contain" onError={() => setPreviewFailed(true)} />
         ) : null
       ) : (
         <>
-          <FileText size={12} className="shrink-0 text-neutral-600" />
+          <FileText size={12} className="shrink-0 text-st-text-faint" />
           <span className="truncate" title={file.name}>{file.name}</span>
         </>
       )}
@@ -77,8 +77,8 @@ function ComposerAttachment({ file, onRemove, disabled }: { file: File; onRemove
         type="button"
         onClick={onRemove}
         className={isImage
-          ? 'absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--st-border-strong)] bg-[var(--st-surface)] text-[var(--st-text)] shadow-sm transition-colors hover:bg-[var(--st-surface-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--st-accent)] disabled:opacity-50'
-          : 'flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200 disabled:opacity-50'}
+          ? 'absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-st-border-strong bg-st-surface text-st-text shadow-sm transition-colors hover:bg-st-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent disabled:opacity-50'
+          : 'flex h-6 w-6 shrink-0 items-center justify-center rounded text-st-text-faint hover:bg-st-hover hover:text-st-text disabled:opacity-50'}
         aria-label={`Remove ${file.name}`}
         disabled={disabled}
       >
@@ -99,31 +99,31 @@ function QueuedMessages({ items, paused, isStreaming, onEdit, onRemove, onSendNo
 }) {
   const held = paused && !isStreaming
   return (
-    <div className="mx-3 mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-2 py-1.5" role="group" aria-label="Queued messages">
-      <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-neutral-500">
+    <div className="mx-3 mt-3 rounded-xl border border-st-border bg-st-sunken px-2 py-1.5" role="group" aria-label="Queued messages">
+      <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-st-text-faint">
         {held ? 'Queued · held after Stop' : 'Queued · sends when this reply ends'}
       </p>
       <ul className="space-y-0.5">
         {items.map((item, index) => (
-          <li key={item.id} className="flex items-center gap-2 rounded-lg px-1 py-1 text-xs text-neutral-300 hover:bg-white/[0.03]">
-            <span className="w-4 shrink-0 text-right text-[10px] text-neutral-600">{index + 1}</span>
+          <li key={item.id} className="flex items-center gap-2 rounded-lg px-1 py-1 text-xs text-st-text hover:bg-st-hover">
+            <span className="w-4 shrink-0 text-right text-[10px] tabular-nums text-st-text-faint">{index + 1}</span>
             <span className="min-w-0 flex-1 truncate" title={item.text}>{item.text}</span>
             {item.attachments.length > 0 && (
-              <span className="shrink-0 text-[10px] text-neutral-500">{item.attachments.length} file{item.attachments.length > 1 ? 's' : ''}</span>
+              <span className="shrink-0 text-[10px] text-st-text-faint">{item.attachments.length} file{item.attachments.length > 1 ? 's' : ''}</span>
             )}
             {held && index === 0 && (
-              <button type="button" onClick={() => onSendNow(item.id)} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-accent-light hover:bg-accent/10">
+              <button type="button" onClick={() => onSendNow(item.id)} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-accent-light hover:bg-accent-soft">
                 Send now
               </button>
             )}
             {item.attachments.length === 0 && (
               <button type="button" onClick={() => onEdit(item)} aria-label={`Edit queued message ${index + 1}`} title="Edit"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200">
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-st-text-faint hover:bg-st-hover hover:text-st-text">
                 <Pencil size={12} />
               </button>
             )}
             <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove queued message ${index + 1}`} title="Remove"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200">
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-st-text-faint hover:bg-st-hover hover:text-st-text">
               <X size={12} />
             </button>
           </li>
@@ -159,7 +159,6 @@ interface Props {
   modelOptions: ModelOptions
   modelCatalogLoading?: boolean
   onRetryModelCatalog?: () => void
-  hasGoogleKey?: boolean
   modelSelectionDisabled?: boolean
   modelSelectionError?: string
   onModelSelectionChange: (selection: ModelSelection) => void
@@ -202,6 +201,7 @@ export function InputBar({
   onApprovalModeChange,
 }: Props) {
   const [value, setValue] = useState('')
+  const [slashDismissed, setSlashDismissed] = useState(false)
   const [showConnectors, setShowConnectors] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const slashId = useId()
@@ -253,7 +253,7 @@ export function InputBar({
       return command.startsWith(slashQuery) || item.label.toLowerCase().includes(slashQuery)
     })
     : []
-  const showSlashCommands = !showConnectors && !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
+  const showSlashCommands = !slashDismissed && !showConnectors && !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
   const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashCommandMatches.length - 1))
 
   useEffect(() => {
@@ -380,7 +380,7 @@ export function InputBar({
       }
       if (e.key === 'Escape') {
         e.preventDefault()
-        setValue('')
+        setSlashDismissed(true)
         return
       }
     }
@@ -402,6 +402,7 @@ export function InputBar({
   }
 
   const handleInput = () => {
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return
     const el = textareaRef.current
     if (!el) return
     el.style.height = 'auto'
@@ -693,13 +694,13 @@ export function InputBar({
   }
 
   return (
-    <footer className="bg-[#11100f] px-4 pb-4 pt-2">
+    <footer className="bg-st-nav px-4 pb-4 pt-2">
       {showConnectors && <ConnectorDialog onClose={() => setShowConnectors(false)} />}
       <div className="chat-composer-container mx-auto max-w-3xl">
         {!conversationId && !isStreaming && onWorkspaceChange && <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault}
           disabled={disabled} onChange={onWorkspaceChange} />}
         {/* Unified dock panel */}
-        <div className="panel relative rounded-lg transition-colors focus-within:border-accent/40">
+        <div className="panel relative rounded-lg transition-colors focus-within:border-accent-border">
           {showSlashCommands && (
             <div id={slashId} role="listbox" aria-label="Chat commands" className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
               {slashCommandMatches.map((item, index) => (
@@ -712,16 +713,16 @@ export function InputBar({
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseSlashCommand(item.command, true)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/10 focus:bg-accent/10 focus:outline-none ${index === activeSlashIndex ? 'bg-accent/10' : ''}`}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent-soft focus:bg-accent-soft focus:outline-none ${index === activeSlashIndex ? 'bg-accent-soft' : ''}`}
                 >
-                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-light">
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-border bg-accent-soft text-accent-light">
                     <Terminal size={13} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs text-[var(--st-text)]">{item.command}</span>
-                    <span className="block truncate text-[11px] text-[var(--st-text-muted)]">{item.description}</span>
+                    <span className="block font-mono text-xs text-st-text">{item.command}</span>
+                    <span className="block truncate text-[11px] text-st-text-muted">{item.description}</span>
                   </span>
-                  <span aria-hidden="true" className="rounded-md border border-accent/20 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-neutral-500">
+                  <span aria-hidden="true" className="rounded-md border border-accent-border bg-st-sunken px-1.5 py-0.5 text-[10px] text-st-text-faint">
                     Enter
                   </span>
                 </button>
@@ -761,12 +762,12 @@ export function InputBar({
                   {WAVEFORM_RATIOS.map((ratio, i) => (
                     <span
                       key={i}
-                      className="w-[3px] rounded-full bg-red-400/70 transition-all duration-75"
+                      className="w-[3px] rounded-full bg-st-danger transition-all duration-75"
                       style={{ height: Math.max(2, Math.round((voiceLevel > 0.04 ? voiceLevel : 0.14) * ratio * 18 + 2)) }}
                     />
                   ))}
                 </div>
-                <span className="text-sm text-neutral-500">
+                <span className="text-sm text-st-text-faint">
                   {voiceLevel > 0.04 ? 'Listening…' : 'Recording…'}
                 </span>
               </div>
@@ -774,7 +775,7 @@ export function InputBar({
               <textarea
                 ref={textareaRef}
                 value={value}
-                onChange={(e) => { setValue(e.target.value); setSlashIndex(0) }}
+                onChange={(e) => { setValue(e.target.value); setSlashIndex(0); setSlashDismissed(false) }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onInput={handleInput}
@@ -791,14 +792,14 @@ export function InputBar({
           </div>
 
           {(uploadError || (!recording && transcribing)) && (
-            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2">
+            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 border-t border-st-border pt-2">
               {!recording && transcribing && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent/20 bg-accent/10 px-2 py-1 text-[11px] text-accent-light">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-2 py-1 text-[11px] text-accent-light">
                   <Loader2 size={11} className="animate-spin" />
                   Transcribing voice...
                 </span>
               )}
-              {uploadError && <span className="text-[11px] text-red-300">{uploadError}</span>}
+              {uploadError && <span className="text-[11px] text-st-danger">{uploadError}</span>}
             </div>
           )}
 
@@ -809,7 +810,7 @@ export function InputBar({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={(isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-500 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-200 focus:border-accent/50 disabled:opacity-50"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-faint outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                 aria-label="Attach files"
                 title="Attach files or paste images and files into the message"
               >
@@ -820,10 +821,10 @@ export function InputBar({
                 type="button"
                 onClick={() => { void toggleVoiceRecording() }}
                 disabled={isStreaming || disabled || uploading || (!recording && transcribing)}
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus:border-accent/50 disabled:opacity-50 ${
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus:border-accent-border disabled:opacity-50 ${
                   recording
-                    ? 'border-red-400/30 bg-red-500/15 text-red-300 hover:bg-red-500/25'
-                    : 'border-white/[0.07] bg-white/[0.03] text-neutral-500 hover:border-white/[0.12] hover:text-neutral-200'
+                    ? 'border-st-danger-border bg-st-danger-soft text-st-danger hover:border-st-danger'
+                    : 'border-st-border bg-st-sunken text-st-text-faint hover:border-st-border-strong hover:text-st-text'
                 }`}
                 aria-label={recording ? 'Stop voice input' : 'Start voice input'}
                 title={recording ? 'Stop voice input' : 'Start voice input'}
@@ -868,7 +869,7 @@ export function InputBar({
                     setRunControlError('')
                     void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
                   }}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-300 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-100 focus:border-accent/50 disabled:opacity-50"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                 >
                   {runControlPending || runControl === 'pausing' ? <Loader2 size={12} className="animate-spin" /> : runControl === 'resume' ? <Play size={12} /> : <Pause size={12} />}
                 </button>
@@ -881,7 +882,7 @@ export function InputBar({
                   onClick={onStop}
                   aria-label="Stop response"
                   title="Stop response"
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-500/15 text-red-300 ring-1 ring-red-400/20 hover:bg-red-500/25"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-st-danger-soft text-st-danger ring-1 ring-st-danger-border hover:bg-st-hover"
                 >
                   <Square size={12} fill="currentColor" />
                 </button>
@@ -891,7 +892,7 @@ export function InputBar({
                   type="button"
                   onClick={() => { void handleSend(true) }}
                   disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-400 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-100 focus:border-accent/50 disabled:opacity-50"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                   aria-label="Queue message"
                   title="Queue: send after this reply ends (Tab)"
                 >
@@ -910,8 +911,8 @@ export function InputBar({
               </button>
             </div>
           </div>
-          {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{modelSelectionError}</div>}
-          {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{runControlError}</div>}
+          {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{modelSelectionError}</div>}
+          {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{runControlError}</div>}
         </div>
       </div>
     </footer>

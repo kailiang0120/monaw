@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, Pause, Play, Square } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Loader2, Pause, Play, Square, XCircle } from 'lucide-react'
 import type { OperationResolution, RecoveryReport, RunAction as ApiRunAction, RunEvent, RunOperation, RunSnapshot } from '../lib/api/runs'
 import type { FileMutationUndoResult, UndoCapability } from '../lib/api/fileMutations'
 import type { AgentSettings } from '../lib/api/types'
@@ -91,14 +91,17 @@ function ActionIcon({ action }: { action: RunAction }) {
 }
 
 function OperationIcon({ status }: { status: RunOperation['status'] }) {
-  if (status === 'verified') return <CheckCircle2 size={14} className="text-emerald-300" aria-hidden="true" />
+  if (status === 'verified') return <CheckCircle2 size={14} className="text-st-ok" aria-hidden="true" />
   if (status === 'executing' || status === 'prepared' || status === 'authorized') {
-    return <CircleDashed size={14} className="animate-spin text-accent-light" aria-hidden="true" />
+    return <CircleDashed size={14} className="animate-spin text-accent-light motion-reduce:animate-none" aria-hidden="true" />
   }
   if (status === 'uncertain' || status === 'needs_review') {
-    return <AlertTriangle size={14} className="text-amber-300" aria-hidden="true" />
+    return <AlertTriangle size={14} className="text-st-warn" aria-hidden="true" />
   }
-  return <CheckCircle2 size={14} className="text-neutral-600" aria-hidden="true" />
+  if (status === 'failed' || status === 'cancelled') {
+    return <XCircle size={14} className="text-st-danger" aria-hidden="true" />
+  }
+  return <Clock size={14} className="text-st-text-faint" aria-hidden="true" />
 }
 
 function formatRunChoice(run: RunSnapshot): string {
@@ -117,10 +120,10 @@ export function ExecutionDetails(props: ExecutionTimelineProps) {
   if (!snapshot) return null
   const operationCount = operations.filter((operation) => operation.run_id === snapshot.run_id).length
   return (
-    <details key={snapshot.run_id} className="mt-3 mb-4 rounded-xl border border-white/[0.08] bg-white/[0.025]">
-      <summary className="cursor-pointer rounded-xl px-3 py-3 text-xs text-neutral-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent/40">
-        <span className="font-medium">Execution details</span>
-        <span className="ml-3 text-neutral-500">{RUN_STATUS_LABELS[snapshot.status]} · {operationCount} operation{operationCount === 1 ? '' : 's'}</span>
+    <details key={snapshot.run_id} className="mt-3 mb-4 rounded-xl border border-st-border bg-st-sunken">
+      <summary className="cursor-pointer rounded-xl px-3 py-3 text-xs text-st-text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+        <span className="font-medium text-st-text">Execution details</span>
+        <span className="ml-3 text-st-text-faint">{RUN_STATUS_LABELS[snapshot.status]} · {operationCount} operation{operationCount === 1 ? '' : 's'}</span>
       </summary>
       <div className="pb-3"><ExecutionTimeline {...props} /></div>
     </details>
@@ -169,7 +172,7 @@ export function ExecutionTimeline({
     if (!loading) return null
     return (
       <section aria-label="Execution status" className="mx-auto w-full max-w-3xl px-4 pt-3">
-        <p className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-xs text-neutral-400" role="status" aria-live="polite">
+        <p className="flex items-center gap-2 rounded-xl border border-st-border bg-st-sunken px-3 py-2 text-xs text-st-text-muted" role="status" aria-live="polite">
           <Loader2 size={14} className="animate-spin" aria-hidden="true" />
           Loading execution status…
         </p>
@@ -195,7 +198,7 @@ export function ExecutionTimeline({
     || runOperations.some((operation) => operation.status === 'verified'
       && ['file_write', 'file_move', 'file_delete'].includes(operation.operation_kind))
   const runSelector = runs.length > 1 && onSelectRun ? (
-    <div className="flex items-center gap-2 text-[11px] text-neutral-500">
+    <div className="flex items-center gap-2 text-[11px] text-st-text-faint">
       <span>Execution</span>
       <Dropdown
         ariaLabel="Choose execution"
@@ -231,15 +234,15 @@ export function ExecutionTimeline({
       aria-busy={loading || busy || pendingAction !== null}
       className="mx-auto w-full max-w-3xl px-4 pt-3"
     >
-      <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.025]">
+      <div className="overflow-hidden rounded-xl border border-st-border bg-st-sunken">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <OperationIcon status={snapshot.status === 'completed' ? 'verified' : snapshot.status === 'failed' || snapshot.status === 'cancelled' ? 'failed' : snapshot.status === 'needs_review' || snapshot.status === 'interrupted' ? 'needs_review' : snapshot.status === 'running' || snapshot.status === 'pausing' ? 'executing' : 'prepared'} />
             <div className="min-w-0">
-              <p className="text-xs font-medium text-neutral-200" role="status" aria-live="polite">
+              <p className="text-xs font-medium text-st-text" role="status" aria-live="polite">
                 {RUN_STATUS_LABELS[snapshot.status]}
               </p>
-              <p className="mt-0.5 text-[11px] text-neutral-500">
+              <p className="mt-0.5 text-[11px] tabular-nums text-st-text-faint">
                 {verifiedCount} verified{runOperations.length > 0 ? ` · ${runOperations.length} operation${runOperations.length === 1 ? '' : 's'}` : ''}
               </p>
             </div>
@@ -255,7 +258,7 @@ export function ExecutionTimeline({
                 aria-label={`${pendingAction === action ? actionProgressLabel(action) : actionLabel(action)} execution`}
                 disabled={Boolean(pendingAction) || busy || !onAction}
                 onClick={() => void performAction(action)}
-                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50 ${action === 'stop' ? 'border-red-400/15 text-red-200 hover:bg-red-400/10' : 'border-white/[0.08] text-neutral-300 hover:bg-white/[0.06]'}`}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-50 ${action === 'stop' ? 'border-st-danger-border text-st-danger hover:bg-st-danger-soft' : 'border-st-border text-st-text-muted hover:bg-st-hover hover:text-st-text'}`}
               >
                 {pendingAction === action ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ActionIcon action={action} />}
                 {pendingAction === action ? actionProgressLabel(action) : actionLabel(action)}
@@ -265,53 +268,53 @@ export function ExecutionTimeline({
         </div>
 
         {snapshot.reason_code && snapshot.reason_code !== snapshot.status && (
-          <p className="border-t border-white/[0.06] px-3 py-2 text-[11px] text-amber-200" role="status">
+          <p className="border-t border-st-border px-3 py-2 text-[11px] text-st-warn" role="status">
             {reasonText(snapshot.reason_code)}
           </p>
         )}
         {detailMode !== 'simple' && (
-          <dl aria-label="Execution details" className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-white/[0.06] px-3 py-2.5 text-[11px] sm:grid-cols-4">
+          <dl aria-label="Execution details" className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-st-border px-3 py-2.5 text-[11px] sm:grid-cols-4">
             <div>
-              <dt className="text-neutral-500">Attempt</dt>
-              <dd className="mt-0.5 text-neutral-300">{snapshot.attempt}</dd>
+              <dt className="text-st-text-faint">Attempt</dt>
+              <dd className="mt-0.5 tabular-nums text-st-text-muted">{snapshot.attempt}</dd>
             </div>
             <div>
-              <dt className="text-neutral-500">Started</dt>
-              <dd className="mt-0.5 text-neutral-300">{formatRunTime(snapshot.created_at)}</dd>
+              <dt className="text-st-text-faint">Started</dt>
+              <dd className="mt-0.5 tabular-nums text-st-text-muted">{formatRunTime(snapshot.created_at)}</dd>
             </div>
             <div>
-              <dt className="text-neutral-500">Last update</dt>
-              <dd className="mt-0.5 text-neutral-300">{formatRunTime(snapshot.updated_at)}</dd>
+              <dt className="text-st-text-faint">Last update</dt>
+              <dd className="mt-0.5 tabular-nums text-st-text-muted">{formatRunTime(snapshot.updated_at)}</dd>
             </div>
             {snapshot.finished_at && (
               <div>
-                <dt className="text-neutral-500">Finished</dt>
-                <dd className="mt-0.5 text-neutral-300">{formatRunTime(snapshot.finished_at)}</dd>
+                <dt className="text-st-text-faint">Finished</dt>
+                <dd className="mt-0.5 tabular-nums text-st-text-muted">{formatRunTime(snapshot.finished_at)}</dd>
               </div>
             )}
           </dl>
         )}
         {detailMode === 'developer' && (
-          <details className="border-t border-white/[0.06]">
-            <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-neutral-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent/40">Technical diagnostics</summary>
-            <dl aria-label="Run diagnostics" className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-white/[0.06] px-3 py-2.5 text-[11px] sm:grid-cols-3">
+          <details className="border-t border-st-border">
+            <summary className="cursor-pointer px-3 py-2 text-[11px] font-medium text-st-text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Technical diagnostics</summary>
+            <dl aria-label="Run diagnostics" className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-st-border px-3 py-2.5 text-[11px] sm:grid-cols-3">
               <div className="min-w-0">
-                <dt className="text-neutral-500">Run ID</dt>
-                <dd className="mt-0.5 break-all font-mono text-neutral-300">{snapshot.run_id}</dd>
+                <dt className="text-st-text-faint">Run ID</dt>
+                <dd className="mt-0.5 break-all font-mono text-st-text-muted">{snapshot.run_id}</dd>
               </div>
               <div>
-                <dt className="text-neutral-500">Revision</dt>
-                <dd className="mt-0.5 font-mono text-neutral-300">{snapshot.revision}</dd>
+                <dt className="text-st-text-faint">Revision</dt>
+                <dd className="mt-0.5 font-mono tabular-nums text-st-text-muted">{snapshot.revision}</dd>
               </div>
               <div>
-                <dt className="text-neutral-500">Event cursor</dt>
-                <dd className="mt-0.5 font-mono text-neutral-300">{snapshot.last_seq}</dd>
+                <dt className="text-st-text-faint">Event cursor</dt>
+                <dd className="mt-0.5 font-mono tabular-nums text-st-text-muted">{snapshot.last_seq}</dd>
               </div>
               {runEvents.length > 0 && (
                 <div className="col-span-full min-w-0">
-                  <dt className="text-neutral-500">Recent Run events</dt>
+                  <dt className="text-st-text-faint">Recent Run events</dt>
                   <dd>
-                    <ol className="mt-1 space-y-1 font-mono text-neutral-300">
+                    <ol className="mt-1 space-y-1 font-mono text-st-text-muted">
                       {runEvents.slice(-8).map((event) => (
                         <li key={`${event.run_id}:${event.seq}`} className="break-words">
                           #{event.seq} {event.type} · {formatRunTime(event.at)}
@@ -325,15 +328,15 @@ export function ExecutionTimeline({
           </details>
         )}
         {connected === false && snapshot.status === 'running' && (
-          <p className="border-t border-white/[0.06] px-3 py-2 text-[11px] text-amber-200" role="status" aria-live="polite">
+          <p className="border-t border-st-border px-3 py-2 text-[11px] text-st-warn" role="status" aria-live="polite">
             Reconnecting to execution updates. The last saved status is shown.
           </p>
         )}
         {(error || actionError) && (
-          <div className="flex items-center justify-between gap-3 border-t border-white/[0.06] px-3 py-2 text-[11px] text-red-200" role="alert">
+          <div className="flex items-center justify-between gap-3 border-t border-st-border px-3 py-2 text-[11px] text-st-danger" role="alert">
             <span>{actionError || error}</span>
             {onRefresh && (
-              <button type="button" onClick={() => void onRefresh()} className="shrink-0 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">
+              <button type="button" onClick={() => void onRefresh()} className="shrink-0 underline underline-offset-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">
                 Refresh status
               </button>
             )}
@@ -341,7 +344,7 @@ export function ExecutionTimeline({
         )}
 
         {hasRecovery && (
-          <div className="border-t border-white/[0.06] px-3 py-2.5">
+          <div className="border-t border-st-border px-3 py-2.5">
             <RecoveryPanel
               snapshot={snapshot}
               operations={runOperations}
@@ -356,44 +359,44 @@ export function ExecutionTimeline({
         {runOperations.length > 0 && (
           <details
             open={operationsExpanded}
-            className="border-t border-white/[0.06]"
+            className="border-t border-st-border"
           >
             <summary
               onClick={(event) => {
                 event.preventDefault()
                 setOperationsExpanded((expanded) => !expanded)
               }}
-              className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/40"
+              className="cursor-pointer list-none px-3 py-2 text-[11px] font-medium text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
             >
-              Operation details <span className="ml-1 text-neutral-600">({runOperations.length})</span>
+              Operation details <span className="ml-1 text-st-text-faint">({runOperations.length})</span>
             </summary>
             <ol className="space-y-1 px-3 pb-3" aria-label="Execution operations">
               {runOperations.map((operation) => (
-                <li key={operation.operation_id} className="flex min-w-0 items-start gap-2 rounded-md bg-black/15 px-2.5 py-2">
+                <li key={operation.operation_id} className="flex min-w-0 items-start gap-2 rounded-md bg-st-muted px-2.5 py-2">
                   <span className="mt-0.5 shrink-0"><OperationIcon status={operation.status} /></span>
                   <div className="min-w-0 flex-1">
-                    <p className="break-words text-[11px] text-neutral-300">
+                    <p className="break-words text-[11px] text-st-text">
                       {operation.sequence}. {humanize(operation.operation_kind)}
-                      {!browserOperationOutcome(operation.evidence) && <span className="ml-2 text-neutral-500">{OPERATION_STATUS_LABELS[operation.status]}</span>}
+                      {!browserOperationOutcome(operation.evidence) && <span className="ml-2 text-st-text-faint">{OPERATION_STATUS_LABELS[operation.status]}</span>}
                     </p>
                     {detailMode === 'developer' && (
-                      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px] text-neutral-500">
-                        <dt>Operation ID</dt><dd className="break-all font-mono text-neutral-300">{operation.operation_id}</dd>
-                        <dt>Effect class</dt><dd className="text-neutral-300">{operation.effect_class}</dd>
-                        <dt>Snapshot</dt><dd className="text-neutral-300">{operation.snapshot_available ? 'Available' : 'Unavailable'}</dd>
-                        {operation.reason_code && <><dt>Reason code</dt><dd className="break-all font-mono text-neutral-300">{operation.reason_code}</dd></>}
+                      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px] text-st-text-faint">
+                        <dt>Operation ID</dt><dd className="break-all font-mono text-st-text-muted">{operation.operation_id}</dd>
+                        <dt>Effect class</dt><dd className="text-st-text-muted">{operation.effect_class}</dd>
+                        <dt>Snapshot</dt><dd className="text-st-text-muted">{operation.snapshot_available ? 'Available' : 'Unavailable'}</dd>
+                        {operation.reason_code && <><dt>Reason code</dt><dd className="break-all font-mono text-st-text-muted">{operation.reason_code}</dd></>}
                       </dl>
                     )}
-                    {operation.reason_code && <p className="mt-1 text-[10px] text-neutral-500">{reasonText(operation.reason_code)}</p>}
+                    {operation.reason_code && <p className="mt-1 text-[10px] text-st-text-faint">{reasonText(operation.reason_code)}</p>}
                     <BrowserVerificationStatus outcome={browserOperationOutcome(operation.evidence)} detail />
                     {Object.keys(operation.evidence).length > 0 && (
                       <details className="mt-1.5">
-                        <summary className="cursor-pointer text-[10px] text-neutral-500 underline-offset-2 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">Verification evidence</summary>
-                        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px] text-neutral-500">
+                        <summary className="cursor-pointer text-[10px] text-st-text-faint underline-offset-2 hover:text-st-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Verification evidence</summary>
+                        <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px] text-st-text-faint">
                           {Object.entries(operation.evidence).map(([key, value]) => (
                             <div key={key} className="contents">
                               <dt>{humanize(key)}</dt>
-                              <dd className="break-all text-neutral-300">{String(value)}</dd>
+                              <dd className="break-all text-st-text-muted">{String(value)}</dd>
                             </div>
                           ))}
                         </dl>

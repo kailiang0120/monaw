@@ -12,6 +12,9 @@ import uuid
 from urllib.parse import parse_qsl, urlsplit
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
+
+import regex as bounded_regex
+
 from app.agent.run_context import current_control_session_id
 
 MAX_PLAYBOOK_BYTES = 1_000_000
@@ -20,6 +23,7 @@ _PARAM = re.compile(r"^\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}$")
 _STEP_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 _OUTPUT_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]{0,63}$")
 _STEP_OUTPUT_REF = re.compile(r"\{\{steps\.([a-zA-Z0-9_-]+)\.([a-zA-Z_][a-zA-Z0-9_]*)\}\}")
+_RUNTIME_TEMPLATE_REF = re.compile(r"\{\{(?:steps\.([a-zA-Z0-9_-]+)\.([a-zA-Z_][a-zA-Z0-9_]*)|([a-zA-Z_][a-zA-Z0-9_]*))\}\}")
 _TRACEABLE_TOOLS = frozenset({"browser_fetch", "datetime", "calculator", "file_reader", "read_file", "memory_search", "web_search"})
 _READONLY_OUTPUT_TOOLS = frozenset({
     "datetime", "calculator", "file_reader", "read_file", "browser_fetch",
@@ -168,18 +172,22 @@ async def _prepare_desktop_step(args: dict, runner, step_id: str) -> dict:
         return {"error": "The desktop state response was invalid."}
 
 
-async def _desktop_repair_image(target: dict, observed_window: dict | None, runner, step_id: str) -> list[dict]:
+async def _desktop_repair_image(target: dict, observed_window: dict | None, runner, step_id: str) -> tuple[list[dict], bool]:
     """Capture a permission-checked image only for the exact named window."""
     try:
         if (not isinstance(observed_window, dict) or not observed_window.get("hwnd")
                 or not observed_window.get("pid") or observed_window.get("process_create_time") is None):
-            return []
+            return [], False
         call = {"call_id": f"playbook-desktop-heal-image-{uuid.uuid4().hex}", "step_id": step_id,
                 "name": "computer_functions_get_window_state",
                 "arguments": {"window": observed_window, "app": target["process_name"], "title": target["title"],
                               "include_text": False, "include_screenshot": True}}
         captured = await runner.replay_playbook_steps([call])
-        if captured and captured[0].get("status") in {"ok", "complete"}:
+        if not captured:
+            return [], _replay_interrupted(runner)
+        if _is_permission_denied_or_disconnected(captured[0]) or _replay_interrupted(runner):
+            return [], True
+        if captured[0].get("status") in {"ok", "complete"}:
             output = captured[0].get("output")
             state = json.loads(output) if isinstance(output, str) else output
             window = state.get("window") if isinstance(state, dict) else None
@@ -200,10 +208,10 @@ async def _desktop_repair_image(target: dict, observed_window: dict | None, runn
                     dimensions = get_image_dimensions(image_path)
                     if (image_path.parent == configured_screenshots_dir().resolve()
                             and dimensions is not None and not screenshot_dimension_problem(*dimensions)):
-                        return images[:1]
+                        return images[:1], False
     except (OSError, ValueError, TypeError, KeyError):
         pass
-    return []
+    return [], False
 
 
 async def _repair_desktop_locator_once(args: dict, elements: list, runner, description: str = "", *, window: dict | None = None, step_id: str = "desktop_repair") -> dict | None:
@@ -213,8 +221,8 @@ async def _repair_desktop_locator_once(args: dict, elements: list, runner, descr
     try:
         message = {"role": "user", "content": json.dumps(prompt, ensure_ascii=False)}
         if getattr(runner.llm_client, "_supports_vision", False):
-            images = await _desktop_repair_image(args["desktop_target"], window, runner, step_id)
-            if _replay_interrupted(runner):
+            images, aborted = await _desktop_repair_image(args["desktop_target"], window, runner, step_id)
+            if aborted or _replay_interrupted(runner):
                 return None
             if images:
                 message["images"] = images
@@ -629,7 +637,10 @@ def _validate_step_outputs(outputs: Any, tool: str, schema_properties: set[str],
 
 
 def _has_runtime_secret(text: str) -> bool:
-    if (re.search(r"(?i)\bBearer\s+[A-Za-z0-9._~-]{12,}", text)
+    # Replay uses the redacted tool history, so a placeholder is not the
+    # original value and must never be sent to a later action as if it were.
+    if (re.search(r"\[REDACTED(?: [A-Z ]+)?\]", text, re.IGNORECASE)
+            or re.search(r"(?i)\bBearer\s+[A-Za-z0-9._~-]{12,}", text)
             or re.search(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", text)):
         return True
     try:
@@ -693,26 +704,51 @@ def _extract_step_outputs(tool_name: str, output: Any, specs: dict[str, dict]) -
         max_length = int(spec.get("max_length", 500))
         if not text or len(text) > max_length:
             raise ValueError(f"step output '{name}' is empty or exceeds max_length")
-        if spec.get("pattern") and re.fullmatch(spec["pattern"], text) is None:
-            raise ValueError(f"step output '{name}' did not match required pattern")
-        if _has_runtime_secret(text):
+        if spec.get("pattern"):
+            try:
+                matched = bounded_regex.fullmatch(spec["pattern"], text, timeout=0.05)
+            except TimeoutError as exc:
+                raise ValueError(f"step output '{name}' pattern exceeded the matching time limit") from exc
+            except bounded_regex.error as exc:
+                raise ValueError(f"step output '{name}' pattern could not be evaluated") from exc
+            if matched is None:
+                raise ValueError(f"step output '{name}' did not match required pattern")
+        from app.agent.action_security.sensitive_data import redact_sensitive
+        if _has_runtime_secret(text) or redact_sensitive(text) != text:
             raise ValueError(f"step output '{name}' contains restricted credential data")
         extracted[name] = text
     return extracted
 
 
-def _bind_step_outputs(value: Any, step_outputs: dict[tuple[str, str], str]) -> Any:
+def _bind_runtime_template(value: Any, parameters: dict, step_outputs: dict[tuple[str, str], str]) -> Any:
+    """Bind authored tokens once, without interpreting tokens inside runtime data.
+
+    Parameters are validated for the whole playbook before replay begins.
+    A parameter or an earlier tool result is data, even if it contains text
+    that happens to look like another template expression.
+    """
     if isinstance(value, str):
+        parameter = _PARAM.fullmatch(value)
+        if parameter:
+            key = parameter.group(1)
+            if key not in parameters:
+                raise ValueError(f"missing parameter {key}")
+            return parameters[key]
         def replace(match: re.Match[str]) -> str:
-            key = (match.group(1), match.group(2))
+            step_id, output_name, parameter_name = match.groups()
+            if parameter_name is not None:
+                if parameter_name not in parameters:
+                    raise ValueError(f"missing parameter {parameter_name}")
+                return str(parameters[parameter_name])
+            key = (step_id, output_name)
             if key not in step_outputs:
-                raise ValueError(f"missing step output {key[0]}.{key[1]}")
+                raise ValueError(f"missing step output {step_id}.{output_name}")
             return step_outputs[key]
-        return _STEP_OUTPUT_REF.sub(replace, value)
+        return _RUNTIME_TEMPLATE_REF.sub(replace, value)
     if isinstance(value, list):
-        return [_bind_step_outputs(item, step_outputs) for item in value]
+        return [_bind_runtime_template(item, parameters, step_outputs) for item in value]
     if isinstance(value, dict):
-        return {k: _bind_step_outputs(v, step_outputs) for k, v in value.items()}
+        return {key: _bind_runtime_template(item, parameters, step_outputs) for key, item in value.items()}
     return value
 
 
@@ -724,6 +760,27 @@ def _replay_interrupted(runner) -> bool:
         or getattr(lifecycle, "pause_requested", False)
         or (steering is not None and getattr(steering, "pending", False))
     )
+
+
+def _is_permission_denied_or_disconnected(result: Any) -> bool:
+    if not isinstance(result, dict):
+        return False
+    if str(result.get("status") or "").lower() in {"blocked", "denied"}:
+        return True
+    output = result.get("output")
+    try:
+        payload = json.loads(output) if isinstance(output, str) else output
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if str(payload.get("status") or "").lower() in {"blocked", "denied"}:
+        return True
+    return str(payload.get("reason_code") or "").lower() in {
+        "permission_denied", "approval_rejected", "approval_denied",
+        "domain_not_allowed", "url_not_allowed", "blocked_app",
+        "access_denied", "browser_runtime_context_unavailable",
+    }
 
 
 def _has_sensitive_key(value: Any) -> bool:
@@ -856,12 +913,36 @@ class PlaybookStore:
         return item
 
 
+def _preflight_replay_parameters(item: dict, parameters: dict) -> list[dict]:
+    """Validate all parameter-dependent arguments and assertions before input."""
+    schema = item["parameters_schema"]
+    bound_steps = [bind_parameters(step["args_template"], parameters, schema) for step in item["steps"]]
+    for step in item["steps"]:
+        for assertion in step.get("assertions", []):
+            if assertion.get("type") != "url_contains":
+                continue
+            for key in ("value", "secondary_value"):
+                template = assertion.get(key)
+                if template is None:
+                    continue
+                bound = bind_parameters(template, parameters, schema)
+                if not isinstance(bound, str):
+                    raise ValueError("url_contains assertion parameters must bind to strings")
+                if (not _step_output_references(template)
+                        and (not bound or len(bound) > 300 or "@" in bound or _has_runtime_secret(bound))):
+                    raise ValueError("bound url_contains assertion is invalid")
+    return bound_steps
+
+
 async def replay_playbook(playbook: dict, parameters: dict, invoke: Callable[[str, dict], Awaitable[dict]]) -> dict:
-    """Sequential replay callback must be the normal gated ToolBatchRunner invocation path."""
+    """Replay through a gated callback; assertion-bearing recipes require replay_in_turn."""
     item = validate_playbook(playbook)
+    if any(step.get("assertions") for step in item["steps"]):
+        return {"status": "error", "failed_step": 0, "results": [], "no_actions_run": True,
+                "error": "Playbooks with assertions require the turn replay runner; no actions were run."}
     try:
         parameters = _resolve_runtime_parameters(item["parameters_schema"], parameters)
-        bound_steps = [bind_parameters(step["args_template"], parameters, item["parameters_schema"]) for step in item["steps"]]
+        bound_steps = _preflight_replay_parameters(item, parameters)
     except ValueError:
         return {"status": "error", "failed_step": 0, "results": [], "no_actions_run": True,
                 "error": "Playbook parameters are missing or invalid; no actions were run."}
@@ -869,10 +950,10 @@ async def replay_playbook(playbook: dict, parameters: dict, invoke: Callable[[st
     step_outputs: dict[tuple[str, str], str] = {}
     for index, step in enumerate(item["steps"]):
         args = bound_steps[index]
-        if _step_output_references(args):
-            template_url = args.get("url")
+        if _step_output_references(step["args_template"]):
+            template_url = step["args_template"].get("url")
             try:
-                args = _bind_step_outputs(args, step_outputs)
+                args = _bind_runtime_template(step["args_template"], parameters, step_outputs)
                 if step["tool"] == "mcp__chrome-devtools__new_page":
                     _check_bound_new_page_url(template_url, args.get("url"))
                 if _contains_ephemeral_id(args):
@@ -909,7 +990,7 @@ async def replay_in_turn(playbook: dict, parameters: dict, runner) -> dict:
     item = copy.deepcopy(validate_playbook(playbook))
     try:
         parameters = _resolve_runtime_parameters(item["parameters_schema"], parameters)
-        bound_steps = [bind_parameters(step["args_template"], parameters, item["parameters_schema"]) for step in item["steps"]]
+        bound_steps = _preflight_replay_parameters(item, parameters)
     except ValueError:
         return {"status": "error", "failed_step": 0, "results": [], "healed_steps": [], "no_actions_run": True,
                 "error": "Playbook parameters are missing or invalid; no actions were run."}
@@ -925,10 +1006,10 @@ async def replay_in_turn(playbook: dict, parameters: dict, runner) -> dict:
             return {"status": "needs_review" if getattr(runner.lifecycle, "review_requested", False) else "error",
                     "failed_step": index, "results": results, "healed_steps": healed_steps}
         args = bound_steps[index]
-        if _step_output_references(args):
-            template_url = args.get("url")
+        if _step_output_references(step["args_template"]):
+            template_url = step["args_template"].get("url")
             try:
-                args = _bind_step_outputs(args, step_outputs)
+                args = _bind_runtime_template(step["args_template"], parameters, step_outputs)
                 if step["tool"] == "mcp__chrome-devtools__new_page":
                     _check_bound_new_page_url(template_url, args.get("url"))
                 if _contains_ephemeral_id(args):
@@ -1050,18 +1131,13 @@ async def replay_in_turn(playbook: dict, parameters: dict, runner) -> dict:
                         "error": "assertion has no current Phantom page binding", "healed_steps": healed_steps}
             if assertion.get("type") == "url_contains":
                 try:
-                    expected_value = _bind_step_outputs(
-                        bind_parameters(assertion["value"], parameters, item["parameters_schema"]),
-                        step_outputs,
-                    )
+                    expected_value = _bind_runtime_template(assertion["value"], parameters, step_outputs)
                     alternate_template = assertion.get("secondary_value")
-                    expected_alternate = (_bind_step_outputs(
-                        bind_parameters(alternate_template, parameters, item["parameters_schema"]),
-                        step_outputs,
-                    ) if alternate_template is not None else None)
-                    if (not expected_value or len(expected_value) > 300 or "@" in expected_value
+                    expected_alternate = (_bind_runtime_template(alternate_template, parameters, step_outputs)
+                                          if alternate_template is not None else None)
+                    if (not isinstance(expected_value, str) or not expected_value or len(expected_value) > 300 or "@" in expected_value
                             or _has_runtime_secret(expected_value)
-                            or (expected_alternate is not None and (not expected_alternate
+                            or (expected_alternate is not None and (not isinstance(expected_alternate, str) or not expected_alternate
                                 or len(expected_alternate) > 300 or "@" in expected_alternate
                                 or _has_runtime_secret(expected_alternate)))):
                         raise ValueError("bound url_contains assertion is invalid")
@@ -1329,9 +1405,9 @@ async def _repair_assertion_locator_once(step: dict, original: dict, evidence: d
                             "step_id": step["step_id"], "name": "mcp__chrome-devtools__take_screenshot",
                             "arguments": {"pageId": page_id}}
             captures = await runner.replay_playbook_steps([capture_call])
-            if _replay_interrupted(runner):
+            if not captures or _replay_interrupted(runner) or _is_permission_denied_or_disconnected(captures[0]):
                 return None
-            if captures and captures[0].get("status") in {"ok", "complete"}:
+            if captures[0].get("status") in {"ok", "complete"}:
                 problem, _ = _tool_output_problem(capture_call["name"], captures[0].get("output"))
                 if not problem:
                     from app.agent.tool_observations import extract_image_attachments
@@ -1388,10 +1464,12 @@ async def _repair_browser_locator_once(step: dict, args: dict, failed_result: di
     snapshot_call = {"call_id": f"playbook-heal-snapshot-{uuid.uuid4().hex}", "step_id": step["step_id"],
                      "name": "mcp__chrome-devtools__take_snapshot", "arguments": {"pageId": page_id}}
     snapshot_results = await runner.replay_playbook_steps([snapshot_call])
-    if not snapshot_results or snapshot_results[0].get("status") not in {"ok", "complete"} or _replay_interrupted(runner):
+    if (not snapshot_results or snapshot_results[0].get("status") not in {"ok", "complete"}
+            or _replay_interrupted(runner) or _is_permission_denied_or_disconnected(snapshot_results[0])):
         return None
+    snapshot_problem, _ = _tool_output_problem(snapshot_call["name"], snapshot_results[0].get("output"))
     snapshot = _mcp_text(snapshot_results[0].get("output"))[:20_000]
-    if not snapshot.strip():
+    if snapshot_problem or not snapshot.strip():
         return None
     prompt = {
         "step": {"tool": step["tool"], "description": step.get("description", ""),
@@ -1407,9 +1485,9 @@ async def _repair_browser_locator_once(step: dict, args: dict, failed_result: di
         screenshot_call = {"call_id": f"playbook-heal-image-{uuid.uuid4().hex}", "step_id": step["step_id"],
                            "name": "mcp__chrome-devtools__take_screenshot", "arguments": {"pageId": page_id}}
         captured = await runner.replay_playbook_steps([screenshot_call])
-        if _replay_interrupted(runner):
+        if not captured or _replay_interrupted(runner) or _is_permission_denied_or_disconnected(captured[0]):
             return None
-        if captured and captured[0].get("status") in {"ok", "complete"}:
+        if captured[0].get("status") in {"ok", "complete"}:
             problem, _ = _tool_output_problem(screenshot_call["name"], captured[0].get("output"))
             if not problem:
                 from app.agent.tool_observations import extract_image_attachments
@@ -1448,7 +1526,9 @@ async def _repair_browser_locator_once(step: dict, args: dict, failed_result: di
                    "name": "mcp__chrome-devtools__resolve_locator",
                    "arguments": {"pageId": page_id, **selector_args}}
     verify_results = await runner.replay_playbook_steps([verify_call])
-    if not verify_results or verify_results[0].get("status") not in {"ok", "complete"}:
+    if (not verify_results or verify_results[0].get("status") not in {"ok", "complete"}
+            or _replay_interrupted(runner)
+            or _tool_output_problem(verify_call["name"], verify_results[0].get("output"))[0]):
         return None
     resolved = _mcp_structured(verify_results[0].get("output")).get("resolved_locator")
     if not isinstance(resolved, dict) or resolved.get("origin") != origin:

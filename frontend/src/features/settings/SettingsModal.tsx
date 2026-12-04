@@ -10,7 +10,6 @@ import {
   ChevronDown,
   Container,
   Copy,
-  Folder,
   Globe2,
   KeyRound,
   Loader2,
@@ -18,7 +17,6 @@ import {
   Puzzle,
   RotateCcw,
   Save,
-  Search,
   Shield,
   UserRound,
   Wrench,
@@ -34,7 +32,6 @@ import { AboutSettings } from './AboutSettings'
 import { StorageSettings } from './StorageSettings'
 import { useSettingsDraft } from './useSettingsDraft'
 import { useDiscardPrompt } from '../../hooks/useDiscardPrompt'
-import { useModalFocus } from '../../hooks/useModalFocus'
 import { ConnectorPanel } from '../../components/ConnectorPanel'
 import {
   DEFAULT_CONNECTION_PORTAL,
@@ -44,12 +41,17 @@ import {
 import { Dropdown } from '../../components/Dropdown'
 import { ModelPicker } from '../../components/ModelPicker'
 import { useModelCatalogState, refreshModelCatalog } from '../../hooks/useModelCatalog'
+import { DialogShell, DiscardConfirmBar } from '../../components/ui/DialogShell'
 import {
   Badge,
   ChoiceCard,
+  Disclosure,
+  FolderInput,
   Note,
   PageHeader,
   ReadOnlyValue,
+  SearchInput,
+  SegmentedControl,
   SettingRow,
   SettingsCard,
   StackedRow,
@@ -203,11 +205,14 @@ export function SettingsModal({
     draft,
     isDirty,
     secrets: connectionSecretValues,
+    clearedSecrets: connectionClearedSecrets,
     saving,
     saveError,
     load: loadDraft,
     updateDraft,
     setSecret: updateConnectionSecret,
+    clearSecret: clearConnectionSecret,
+    undoClearSecret: undoClearConnectionSecret,
     applyStoredCredentialStatus,
     reconcileMcpCredentials,
     reconcileInstalledSkills,
@@ -242,11 +247,23 @@ export function SettingsModal({
   const [extensionCopyError, setExtensionCopyError] = useState('')
   const [saved, setSaved] = useState(false)
   const [loadError, setLoadError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
+  const [allowedDomainsText, setAllowedDomainsText] = useState('')
   const [expandedSkill, setExpandedSkill] = useState<string | null>(null)
   const { confirming: confirmDiscard, ask: askDiscard, keepEditing, keepEditingRef } = useDiscardPrompt()
 
+  const draftAllowedDomains = draft?.browser.allowed_domains
+  useEffect(() => {
+    if (!draftAllowedDomains) return
+    setAllowedDomainsText((current) => {
+      const parsed = current.split(',').map((item) => item.trim()).filter(Boolean)
+      const same = parsed.length === draftAllowedDomains.length
+        && parsed.every((item, index) => item === draftAllowedDomains[index])
+      return same ? current : draftAllowedDomains.join(', ')
+    })
+  }, [draftAllowedDomains])
+
   const scrollRef = useRef<HTMLDivElement>(null)
-  const dialogRef = useRef<HTMLDivElement>(null)
   const saveDiagnosticsRef = useRef<AbortController | null>(null)
   const mountedRef = useRef(false)
 
@@ -437,7 +454,7 @@ export function SettingsModal({
       cancelled = true
       controller.abort()
     }
-  }, [])
+  }, [loadAttempt])
 
   useEffect(() => {
     if (!diagnosticsRefreshKey) return
@@ -600,19 +617,15 @@ export function SettingsModal({
     await loadMcpDiagnostics()
   }
 
+  const customInstructionsDirty = customInstructions !== customInstructionsSavedContent
+
   const requestClose = () => {
-    if (isDirty) {
+    if (isDirty || customInstructionsDirty) {
       askDiscard()
       return
     }
     onClose()
   }
-
-  // Escape closes, but never silently throws away edits; at the discard prompt it keeps editing.
-  useModalFocus(dialogRef, {
-    onEscape: () => (confirmDiscard ? keepEditing() : requestClose()),
-    remountKey: Boolean(draft),
-  })
 
   // After setup, watch for the extension to connect once the user loads it in Chrome.
   const pollExtension = activeTab === 'browser'
@@ -636,18 +649,44 @@ export function SettingsModal({
 
   if (!draft) {
     return (
-      <div className="st-overlay fixed inset-0 below-app-bar z-50 flex items-center justify-center p-4">
-        <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Settings" tabIndex={-1} className="settings-shell max-w-md rounded-2xl px-5 py-4">
-          {loadError ? (
-            <div>
-              <p className="st-label" style={{ color: 'var(--st-danger)' }}>Settings failed to load.</p>
-              <p className="st-desc mt-1">{loadError}</p>
+      <DialogShell
+        ariaLabel="Settings"
+        onClose={onClose}
+        remountKey={Boolean(draft)}
+        className="relative w-full max-w-md px-5 py-4"
+      >
+        <button
+          type="button"
+          onClick={onClose}
+          className="st-btn st-btn-ghost st-btn-icon st-settings-close"
+          aria-label="Close settings"
+        >
+          <X size={15} aria-hidden="true" />
+        </button>
+        {loadError ? (
+          <div role="alert" className="pr-8">
+            <p className="st-label" style={{ color: 'var(--st-danger)' }}>Settings failed to load.</p>
+            <p className="st-desc mt-1">{loadError}</p>
+            <div className="mt-3 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadError('')
+                  setLoadAttempt((attempt) => attempt + 1)
+                }}
+                className="st-btn st-btn-secondary"
+              >
+                Retry
+              </button>
+              <button type="button" onClick={onClose} className="st-btn st-btn-ghost">
+                Close
+              </button>
             </div>
-          ) : (
-            <p className="st-desc">Loading settings…</p>
-          )}
-        </div>
-      </div>
+          </div>
+        ) : (
+          <p className="st-desc pr-8" role="status">Loading settings…</p>
+        )}
+      </DialogShell>
     )
   }
 
@@ -655,7 +694,6 @@ export function SettingsModal({
   // Built-in skills are always on and hidden; only skills the user added are listed.
   const userSkills = draft.available_skills.filter((skill) => !skill.hidden && skill.tier !== 'internal')
   const browserSkillEnabled = !!draft.tools.skills['browser-use'] && (browserSkill?.available ?? true)
-  const allowedDomainsInput = draft.browser.allowed_domains.join(', ')
   const extensionStatus = browserDiagnostics?.extension
   const waitingForExtension = Boolean(extensionStatus?.installed) && !extensionStatus?.connected
   const duplicateMcpNames = duplicateMcpServerNames(draft.mcp.servers)
@@ -666,7 +704,6 @@ export function SettingsModal({
     telegramBot: Boolean(draft.api_keys.has_telegram_bot_token),
   }
   const telegramAllowlistConfigured = Boolean(draft.telegram_allowed_user_ids.trim() || draft.telegram_allowed_chat_ids.trim())
-  const customInstructionsDirty = customInstructions !== customInstructionsSavedContent
   const speechProvider = activeKeyProvider(draft.speech_to_text.provider, {
     openai: draft.api_keys.has_openai_key,
     gemini: draft.api_keys.has_google_key,
@@ -707,49 +744,39 @@ export function SettingsModal({
         ? { icon: CheckCircle2, tone: 'ok' as const, text: FOOTER_COPY.saved }
         : isDirty
           ? { icon: AlertCircle, tone: 'warn' as const, text: FOOTER_COPY.dirty }
-          : { icon: CheckCircle2, tone: 'neutral' as const, text: FOOTER_COPY.clean }
+          : customInstructionsDirty
+            ? { icon: AlertCircle, tone: 'warn' as const, text: 'Unsaved custom instructions. Click Apply in Personalization to save.' }
+            : { icon: CheckCircle2, tone: 'neutral' as const, text: FOOTER_COPY.clean }
 
   return (
-    <div
-      className="st-overlay fixed inset-0 below-app-bar z-50 flex items-center justify-center p-4"
-      onClick={(e) => e.target === e.currentTarget && requestClose()}
+    <DialogShell
+      ariaLabel="Settings"
+      onClose={requestClose}
+      onEscape={() => (confirmDiscard ? keepEditing() : requestClose())}
+      remountKey={Boolean(draft)}
+      className="relative flex h-[min(86vh,820px)] w-full max-w-[960px] overflow-hidden"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Settings"
-        tabIndex={-1}
-        className="settings-shell relative flex h-[min(86vh,820px)] w-full max-w-[960px] overflow-hidden rounded-2xl"
+      <button
+        type="button"
+        onClick={requestClose}
+        className="st-btn st-btn-ghost st-btn-icon st-settings-close"
+        aria-label="Close settings"
       >
-        <button
-          type="button"
-          onClick={requestClose}
-          className="st-btn st-btn-ghost st-btn-icon st-settings-close"
-          aria-label="Close settings"
-        >
-          <X size={15} />
-        </button>
-        {/* ------------------------------------------------------ navigation */}
-        <aside className="st-nav hidden h-full w-52 shrink-0 flex-col p-3 md:flex">
-          <div className="mb-3 flex h-7 items-center gap-2 px-1">
-            <h2 className="st-title">Settings</h2>
-          </div>
+        <X size={15} />
+      </button>
+      {/* ------------------------------------------------------ navigation */}
+      <aside className="st-nav hidden h-full w-52 shrink-0 flex-col p-3 md:flex">
+        <div className="mb-3 flex h-7 items-center gap-2 px-1">
+          <h2 className="st-title">Settings</h2>
+        </div>
 
-          <div className="relative mb-3">
-            <Search
-              size={13}
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--st-text-faint)' }}
-            />
-            <input
-              value={navQuery}
-              onChange={(e) => setNavQuery(e.target.value)}
-              placeholder="Search settings"
-              aria-label="Search settings"
-              className="st-input st-search"
-            />
-          </div>
+        <SearchInput
+          value={navQuery}
+          onChange={setNavQuery}
+          placeholder="Search settings"
+          ariaLabel="Search settings"
+          className="mb-3"
+        />
 
           <nav className="st-scroll-hidden min-h-0 flex-1 overflow-y-auto">
             {visibleTabs ? (
@@ -923,9 +950,13 @@ export function SettingsModal({
                           </>
                         )}
                         {openaiAccountAuthUrl && !openaiAccount?.connected && (
-                          <a href={openaiAccountAuthUrl} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
+                          <a className="st-btn st-btn-secondary" href={openaiAccountAuthUrl} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
                         )}
-                        {openaiAccountError && <p role="alert" className="text-sm text-red-600">{openaiAccountError}</p>}
+                        {openaiAccountError && (
+                          <div role="alert" className="w-full">
+                            <Note tone="danger">{openaiAccountError}</Note>
+                          </div>
+                        )}
                       </div>
                       {openaiAccount?.connected && (
                         <div className="px-4 pb-4">
@@ -968,9 +999,12 @@ export function SettingsModal({
                           selectedPortal={activeConnectionPortal}
                           values={connectionSecretValues}
                           statuses={connectionSecretStatuses}
+                          clearedSecrets={connectionClearedSecrets}
                           showSecrets={showKey}
                           onPortalChange={setActiveConnectionPortal}
                           onSecretChange={updateConnectionSecret}
+                          onClearSecret={clearConnectionSecret}
+                          onUndoClearSecret={undoClearConnectionSecret}
                           onToggleSecrets={() => setShowKey((value) => !value)}
                         />
                       </div>
@@ -1184,34 +1218,20 @@ export function SettingsModal({
                     title={PAGE_COPY.tools.label}
                     description={PAGE_COPY.tools.blurb}
                   />
-                  <div role="tablist" aria-label="Tool types" className="st-segment mb-5 w-full sm:w-auto">
-                    {TOOLS_TABS.map((tab, index) => (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        id={`settings-tools-tab-${tab.id}`}
-                        aria-controls={`settings-tools-panel-${tab.id}`}
-                        aria-selected={toolsTab === tab.id}
-                        tabIndex={toolsTab === tab.id ? 0 : -1}
-                        className="st-segment-item flex-1 sm:flex-none"
-                        onClick={() => setToolsTab(tab.id)}
-                        onKeyDown={(event) => {
-                          const nextIndex = event.key === 'ArrowRight' ? (index + 1) % TOOLS_TABS.length
-                            : event.key === 'ArrowLeft' ? (index + TOOLS_TABS.length - 1) % TOOLS_TABS.length
-                              : event.key === 'Home' ? 0
-                                : event.key === 'End' ? TOOLS_TABS.length - 1 : null
-                          if (nextIndex === null) return
-                          event.preventDefault()
-                          const nextTab = TOOLS_TABS[nextIndex].id
-                          setToolsTab(nextTab)
-                          document.getElementById(`settings-tools-tab-${nextTab}`)?.focus()
-                        }}
-                      >
-                        {tab.label}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl
+                    mode="tabs"
+                    ariaLabel="Tool types"
+                    className="mb-5 w-full sm:w-auto"
+                    itemClassName="flex-1 sm:flex-none"
+                    value={toolsTab}
+                    onChange={setToolsTab}
+                    options={TOOLS_TABS.map((tab) => ({
+                      value: tab.id,
+                      label: tab.label,
+                      id: `settings-tools-tab-${tab.id}`,
+                      controlsId: `settings-tools-panel-${tab.id}`,
+                    }))}
+                  />
                 </>
               )}
 
@@ -1364,7 +1384,7 @@ export function SettingsModal({
                         )}
                         {extensionInstall && !extensionStatus?.connected && (
                           <div className="st-row-stacked space-y-3">
-                            <ol className="list-decimal space-y-1 pl-5 text-sm text-[var(--text-primary)]">
+                            <ol className="list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--st-text)' }}>
                               {BROWSER_COPY.extensionSteps.map((step) => <li key={step}>{step}</li>)}
                             </ol>
                             <div className="flex items-center gap-2">
@@ -1404,15 +1424,19 @@ export function SettingsModal({
                     <SettingsCard title="My Chrome" description={BROWSER_COPY.usesYourProfile}>
                       <SettingRow label="Navigation target domains" description={BROWSER_COPY.allowedDomains} wide>
                         <input
-                          value={allowedDomainsInput}
+                          value={allowedDomainsText}
                           aria-label="Navigation target domains"
-                          onChange={(e) => updateDraft((current) => ({
-                            ...current,
-                            browser: {
-                              ...current.browser,
-                              allowed_domains: e.target.value.split(',').map((item) => item.trim()).filter(Boolean),
-                            },
-                          }))}
+                          onChange={(e) => {
+                            const nextText = e.target.value
+                            setAllowedDomainsText(nextText)
+                            updateDraft((current) => ({
+                              ...current,
+                              browser: {
+                                ...current.browser,
+                                allowed_domains: nextText.split(',').map((item) => item.trim()).filter(Boolean),
+                              },
+                            }))
+                          }}
                           placeholder="example.com, docs.example.com"
                           className="st-input"
                         />
@@ -1421,8 +1445,8 @@ export function SettingsModal({
 
                     <SettingsCard title="Screenshots" description={BROWSER_COPY.screenshots}>
                       <StackedRow label="Screenshots folder">
-                        <OutputFolderInput
-                          label="Screenshots folder"
+                        <FolderInput
+                          ariaLabel="Screenshots folder"
                           value={draft.browser.screenshots_dir}
                           onChange={(screenshots_dir) => updateDraft((current) => ({
                             ...current,
@@ -1495,9 +1519,9 @@ export function SettingsModal({
                       </div>
                     </SettingsCard>
                     <SettingsCard title={`${PERMISSION_MODE_COPY[draft.permissions.mode].title} allows`}>
-                      <ul className="space-y-2 p-4 text-sm text-[var(--text-primary)]">
+                      <ul className="space-y-2 p-4 text-sm" style={{ color: 'var(--st-text)' }}>
                         {PERMISSION_MODE_COPY[draft.permissions.mode].rules.map((rule) => (
-                          <li key={rule} className="flex gap-2"><CheckCircle2 size={14} className="mt-0.5 shrink-0" />{rule}</li>
+                          <li key={rule} className="flex gap-2"><CheckCircle2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />{rule}</li>
                         ))}
                       </ul>
                       <div className="px-4 pb-4 st-desc">Folder and app restrictions apply in every mode. Sandbox isolation is configured separately.</div>
@@ -1507,10 +1531,13 @@ export function SettingsModal({
                         <div className="space-y-3 p-4">
                           <p className="st-desc">Edit <code>permissions.custom_profile</code> in this file. Save it, then reload settings to see your changes.</p>
                           <ReadOnlyValue label="Config file" value={draft.permissions_config_path || 'Runtime settings.json'} />
-                          <details>
-                            <summary className="st-desc cursor-pointer">View current config</summary>
-                            <pre className="mt-3 overflow-x-auto rounded-lg bg-[var(--bg-secondary)] p-3 text-xs">{JSON.stringify({ permissions: { mode: 'custom', custom_profile: draft.permissions.custom_profile } }, null, 2)}</pre>
-                          </details>
+                          <Disclosure
+                            summary="View current config"
+                            summaryClassName="st-desc cursor-pointer flex items-center justify-between gap-2"
+                            contentClassName="pt-3"
+                          >
+                            <pre className="st-code overflow-x-auto whitespace-pre">{JSON.stringify({ permissions: { mode: 'custom', custom_profile: draft.permissions.custom_profile } }, null, 2)}</pre>
+                          </Disclosure>
                         </div>
                       </SettingsCard>
                     )}
@@ -1532,17 +1559,12 @@ export function SettingsModal({
           {/* --------------------------------------------------------- footer */}
           <footer className="st-divider-t flex items-center justify-between gap-3 px-5 py-3.5">
             {confirmDiscard ? (
-              <>
-                <p className="st-desc">Close settings and lose your unsaved changes?</p>
-                <div className="flex items-center gap-2">
-                  <button ref={keepEditingRef} type="button" onClick={keepEditing} className="st-btn st-btn-ghost">
-                    Keep editing
-                  </button>
-                  <button type="button" onClick={onClose} className="st-btn st-btn-danger">
-                    Discard changes
-                  </button>
-                </div>
-              </>
+              <DiscardConfirmBar
+                message="Close settings and lose your unsaved changes?"
+                keepEditingRef={keepEditingRef}
+                onKeepEditing={keepEditing}
+                onDiscard={onClose}
+              />
             ) : (
               <>
                 <p className="st-desc flex items-center gap-1.5" role={saveError ? 'alert' : undefined}>
@@ -1579,8 +1601,7 @@ export function SettingsModal({
             )}
           </footer>
         </div>
-      </div>
-    </div>
+    </DialogShell>
   )
 }
 
@@ -1618,35 +1639,6 @@ function StatusCell({ label, value }: { label: string; value: string }) {
   )
 }
 
-function OutputFolderInput({
-  label,
-  value,
-  onChange,
-  onBrowse,
-}: {
-  label: string
-  value: string
-  onChange: (value: string) => void
-  onBrowse?: () => void
-}) {
-  return (
-    <div className="flex gap-2">
-      <input
-        value={value}
-        aria-label={label}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder="Folder path"
-        className="st-input min-w-0 flex-1 font-mono text-xs"
-      />
-      {onBrowse && (
-        <button type="button" onClick={onBrowse} className="st-btn st-btn-secondary shrink-0">
-          <Folder size={13} />
-          Browse
-        </button>
-      )}
-    </div>
-  )
-}
 function extensionConnectionStatus(diagnostics: BrowserUseDiagnostics | null, skillEnabled: boolean): string {
   if (!skillEnabled) return 'Off'
   if (!diagnostics) return 'Checking'

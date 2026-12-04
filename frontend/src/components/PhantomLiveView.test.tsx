@@ -44,4 +44,14 @@ describe('PhantomLiveView', () => {
     rerender(<PhantomLiveView run={{ ...run, status: 'completed' }} />)
     expect(screen.queryByLabelText('Phantom live view')).not.toBeInTheDocument()
   })
+
+  it('can be dismissed for the current run and reappears for a new run', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response(JSON.stringify({ available: false }), { status: 200 }))
+    const { rerender } = render(<PhantomLiveView run={run} />)
+    await waitFor(() => expect(apiFetch).toHaveBeenCalled())
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Phantom Live View' }))
+    expect(screen.queryByLabelText('Phantom live view')).not.toBeInTheDocument()
+    rerender(<PhantomLiveView run={{ ...run, run_id: 'run-next' }} />)
+    expect(screen.getByLabelText('Phantom live view')).toBeInTheDocument()
+  })
 })

@@ -71,6 +71,7 @@ export function useSettingsDraft() {
   const [saved, setSaved] = useState<AgentSettings | null>(null)
   const [secrets, setSecrets] = useState<ConnectionSecretValues>(EMPTY_SECRETS)
   const [dirtySecrets, setDirtySecrets] = useState<Set<ConnectionSecretId>>(() => new Set())
+  const [clearedSecrets, setClearedSecrets] = useState<Set<ConnectionSecretId>>(() => new Set())
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState('')
 
@@ -78,9 +79,9 @@ export function useSettingsDraft() {
 
   const isDirty = useMemo(() => {
     if (!draft || !savedSignature) return false
-    if (dirtySecrets.size > 0) return true
+    if (dirtySecrets.size > 0 || clearedSecrets.size > 0) return true
     return draftSignature(draft) !== savedSignature
-  }, [draft, dirtySecrets, savedSignature])
+  }, [draft, dirtySecrets, clearedSecrets, savedSignature])
 
   const load = (settings: AgentSettings) => {
     setDraft(settings)
@@ -105,8 +106,39 @@ export function useSettingsDraft() {
   }
 
   const setSecret = (secret: ConnectionSecretId, value: string) => {
-    setDirtySecrets((current) => new Set(current).add(secret))
+    setClearedSecrets((current) => {
+      if (!current.has(secret)) return current
+      const next = new Set(current)
+      next.delete(secret)
+      return next
+    })
+    setDirtySecrets((current) => {
+      const next = new Set(current)
+      if (value) next.add(secret)
+      else next.delete(secret)
+      return next
+    })
     setSecrets((current) => ({ ...current, [secret]: value }))
+  }
+
+  const clearSecret = (secret: ConnectionSecretId) => {
+    setDirtySecrets((current) => {
+      if (!current.has(secret)) return current
+      const next = new Set(current)
+      next.delete(secret)
+      return next
+    })
+    setClearedSecrets((current) => new Set(current).add(secret))
+    setSecrets((current) => ({ ...current, [secret]: '' }))
+  }
+
+  const undoClearSecret = (secret: ConnectionSecretId) => {
+    setClearedSecrets((current) => {
+      if (!current.has(secret)) return current
+      const next = new Set(current)
+      next.delete(secret)
+      return next
+    })
   }
 
   /** Reflect keys already in the OS store, e.g. after syncing them to the backend on open. */
@@ -143,10 +175,12 @@ export function useSettingsDraft() {
 
   const writeElectronSecrets = async (): Promise<StoredCredentialStatus | null> => {
     if (!window.electronAPI) return null
+    for (const secret of clearedSecrets) {
+      await window.electronAPI.deleteCredential(secret)
+    }
     for (const secret of dirtySecrets) {
       const value = secrets[secret]
       if (value) await window.electronAPI.setCredential(secret, value)
-      else await window.electronAPI.deleteCredential(secret)
     }
     return window.electronAPI.applyStoredCredentials()
   }
@@ -163,6 +197,7 @@ export function useSettingsDraft() {
     try {
       const browserSecretPayload: Partial<Record<(typeof BROWSER_SECRET_FIELDS)[ConnectionSecretId], string>> = {}
       if (!window.electronAPI) {
+        for (const secret of clearedSecrets) browserSecretPayload[BROWSER_SECRET_FIELDS[secret]] = ''
         for (const secret of dirtySecrets) browserSecretPayload[BROWSER_SECRET_FIELDS[secret]] = secrets[secret]
       }
 
@@ -191,7 +226,9 @@ export function useSettingsDraft() {
       setDraft(savedSettings)
       setSaved(savedSettings)
       if (!window.electronAPI) {
+        setSecrets(EMPTY_SECRETS)
         setDirtySecrets(new Set())
+        setClearedSecrets(new Set())
         return 'saved'
       }
 
@@ -200,7 +237,9 @@ export function useSettingsDraft() {
         if (credentialStatus) {
           setDraft((current) => (current ? withCredentialStatus(current, credentialStatus, { merge: false }) : current))
         }
+        setSecrets(EMPTY_SECRETS)
         setDirtySecrets(new Set())
+        setClearedSecrets(new Set())
         return 'saved'
       } catch (error) {
         setSaveError(`${FOOTER_COPY.keysFailed} ${errorText(error)}`)
@@ -215,11 +254,14 @@ export function useSettingsDraft() {
     draft,
     isDirty,
     secrets,
+    clearedSecrets,
     saving,
     saveError,
     load,
     updateDraft,
     setSecret,
+    clearSecret,
+    undoClearSecret,
     applyStoredCredentialStatus,
     reconcileMcpCredentials,
     reconcileInstalledSkills,

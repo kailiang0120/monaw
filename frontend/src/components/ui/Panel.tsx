@@ -1,6 +1,16 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react'
 import { createPortal } from 'react-dom'
-import { Info, type LucideIcon } from 'lucide-react'
+import { ChevronDown, FolderOpen, Info, Search, type LucideIcon } from 'lucide-react'
+import { getThemePortalContainer } from '../../lib/portal'
 
 /**
  * Building blocks for configuration surfaces — the settings modal and the
@@ -114,21 +124,29 @@ export function SettingsCard({
   title,
   description,
   action,
+  header,
   footnote,
+  ariaLabelledBy,
   children,
 }: {
   title?: string
   description?: string
   action?: ReactNode
+  header?: ReactNode
   footnote?: ReactNode
+  ariaLabelledBy?: string
   children: ReactNode
 }) {
   const cardRef = useRef<HTMLElement>(null)
   useCardRowAlignment(cardRef)
 
   return (
-    <section ref={cardRef} className="st-card">
-      {(title || action) && (
+    <section ref={cardRef} aria-labelledby={ariaLabelledBy} className="st-card">
+      {header ? (
+        <header className="st-card-head flex flex-wrap items-start justify-between gap-3">
+          {header}
+        </header>
+      ) : (title || action) && (
         <header className="st-card-head flex items-center justify-between gap-4">
           <RowText label={title} description={description} heading />
           {action && <div className="shrink-0">{action}</div>}
@@ -299,10 +317,12 @@ export function NumberRow({
 export function Note({
   tone = 'info',
   icon: Icon,
+  role,
   children,
 }: {
   tone?: 'neutral' | 'info' | 'warn' | 'danger'
   icon?: LucideIcon
+  role?: 'alert' | 'status'
   children: ReactNode
 }) {
   const toneClass = {
@@ -313,8 +333,8 @@ export function Note({
   }[tone]
 
   return (
-    <div className={`${toneClass} flex gap-2`}>
-      {Icon && <Icon size={14} className="mt-0.5 shrink-0" />}
+    <div role={role} className={`${toneClass} flex gap-2`}>
+      {Icon && <Icon size={14} className="mt-0.5 shrink-0" aria-hidden="true" />}
       <div className="min-w-0">{children}</div>
     </div>
   )
@@ -431,7 +451,7 @@ export function InfoTip({ label, description, inline }: { label: string; descrip
     }
   }, [open])
 
-  const container = triggerRef.current?.closest('.theme-dark, .theme-light') ?? document.body
+  const container = getThemePortalContainer(triggerRef.current)
   return (
     <span
       className={inline ? 'inline-flex shrink-0' : 'absolute right-2 top-2'}
@@ -491,22 +511,293 @@ export function PageHeader({
   )
 }
 
-/** A compact label + switch pair, for grids of related flags. */
-export function FlagToggle({
-  label,
-  ariaLabel,
-  checked,
+/** Standard themed search field with leading magnifying glass icon. */
+export function SearchInput({
+  value,
   onChange,
+  ariaLabel,
+  placeholder = 'Search',
+  className = '',
+  inputClassName = '',
+  inputRef,
+  id,
+  maxLength,
 }: {
-  label: string
+  value: string
+  onChange: (value: string) => void
   ariaLabel: string
-  checked: boolean
-  onChange: (checked: boolean) => void
+  placeholder?: string
+  className?: string
+  inputClassName?: string
+  inputRef?: RefObject<HTMLInputElement>
+  id?: string
+  maxLength?: number
 }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="st-desc">{label}</span>
-      <Switch label={ariaLabel} checked={checked} onChange={onChange} />
+    <div className={`relative ${className}`.trim()}>
+      <Search
+        size={13}
+        aria-hidden="true"
+        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-st-text-faint"
+      />
+      <input
+        ref={inputRef}
+        id={id}
+        type="search"
+        value={value}
+        maxLength={maxLength}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        className={`st-input st-search ${inputClassName}`.trim()}
+      />
+    </div>
+  )
+}
+
+export interface SegmentedOption<T extends string> {
+  value: T
+  label: string
+  id?: string
+  controlsId?: string
+}
+
+/** Segmented toggle bar supporting both ARIA tabs and pressed toggle groups. */
+export function SegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+  mode = 'group',
+  fullWidth = false,
+  className = '',
+  itemClassName = '',
+}: {
+  options: ReadonlyArray<SegmentedOption<T>>
+  value: T
+  onChange: (value: T) => void
+  ariaLabel: string
+  mode?: 'group' | 'tabs'
+  fullWidth?: boolean
+  className?: string
+  itemClassName?: string
+}) {
+  const buttonRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const isTabs = mode === 'tabs'
+
+  const handleKeyDown = (index: number, event: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (!isTabs || options.length === 0) return
+    const nextIndex =
+      event.key === 'ArrowRight'
+        ? (index + 1) % options.length
+        : event.key === 'ArrowLeft'
+          ? (index + options.length - 1) % options.length
+          : event.key === 'Home'
+            ? 0
+            : event.key === 'End'
+              ? options.length - 1
+              : null
+    if (nextIndex === null) return
+    event.preventDefault()
+    onChange(options[nextIndex].value)
+    buttonRefs.current[nextIndex]?.focus()
+  }
+
+  return (
+    <div
+      role={isTabs ? 'tablist' : 'group'}
+      aria-label={ariaLabel}
+      className={`st-segment ${fullWidth ? 'w-full' : ''} ${className}`.trim()}
+    >
+      {options.map((option, index) => {
+        const selected = option.value === value
+        return (
+          <button
+            key={option.value}
+            ref={(node) => {
+              buttonRefs.current[index] = node
+            }}
+            type="button"
+            id={option.id}
+            role={isTabs ? 'tab' : undefined}
+            aria-controls={isTabs ? option.controlsId : undefined}
+            aria-selected={isTabs ? selected : undefined}
+            aria-pressed={isTabs ? undefined : selected}
+            tabIndex={isTabs ? (selected ? 0 : -1) : undefined}
+            onClick={() => onChange(option.value)}
+            onKeyDown={(event) => handleKeyDown(index, event)}
+            className={`st-segment-item ${fullWidth ? 'flex-1' : ''} ${itemClassName}`.trim()}
+          >
+            {option.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** Accessible `<details>`/`<summary>` disclosure with animated chevron and CSS tokens. */
+export function Disclosure({
+  summary,
+  trailing,
+  children,
+  defaultOpen,
+  className = '',
+  summaryClassName = '',
+  contentClassName = '',
+  iconSize = 13,
+  showChevron = true,
+}: {
+  summary: ReactNode
+  trailing?: ReactNode
+  children: ReactNode
+  defaultOpen?: boolean
+  className?: string
+  summaryClassName?: string
+  contentClassName?: string
+  iconSize?: number
+  showChevron?: boolean
+}) {
+  return (
+    <details open={defaultOpen} className={`st-disclosure ${className}`.trim()}>
+      <summary className={summaryClassName || 'flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs hover:bg-st-hover'}>
+        <span className="min-w-0 flex-1">{summary}</span>
+        {(trailing || showChevron) && (
+          <span className="flex shrink-0 items-center gap-2">
+            {trailing}
+            {showChevron && (
+              <ChevronDown
+                size={iconSize}
+                className="st-disclosure-chevron shrink-0 text-st-text-faint"
+                aria-hidden="true"
+              />
+            )}
+          </span>
+        )}
+      </summary>
+      <div className={contentClassName || 'st-divider-t p-3'}>{children}</div>
+    </details>
+  )
+}
+
+/** Path input paired with an Electron directory picker and browser fallback notice. */
+export function FolderInput({
+  value,
+  onChange,
+  ariaLabel,
+  id,
+  name,
+  placeholder = 'Folder path',
+  disabled = false,
+  mono = true,
+  browseLabel = 'Browse',
+  browseAriaLabel,
+  showBrowseWithoutElectron = false,
+  onBrowse,
+  onChoosingChange,
+  inputRef,
+  autoCapitalize,
+  spellCheck,
+}: {
+  value: string
+  onChange: (value: string) => void
+  ariaLabel?: string
+  id?: string
+  name?: string
+  placeholder?: string
+  disabled?: boolean
+  mono?: boolean
+  browseLabel?: string
+  browseAriaLabel?: string
+  showBrowseWithoutElectron?: boolean
+  onBrowse?: () => void | Promise<void>
+  onChoosingChange?: (choosing: boolean) => void
+  inputRef?: RefObject<HTMLInputElement>
+  autoCapitalize?: string
+  spellCheck?: boolean
+}) {
+  const localInputRef = useRef<HTMLInputElement>(null)
+  const resolvedInputRef = inputRef ?? localInputRef
+  const [choosing, setChoosing] = useState(false)
+  const [browseError, setBrowseError] = useState('')
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const canBrowse = Boolean(onBrowse) || Boolean(window.electronAPI?.selectDirectory) || showBrowseWithoutElectron
+
+  const handleBrowse = async () => {
+    setBrowseError('')
+    if (onBrowse) {
+      await onBrowse()
+      return
+    }
+    if (!window.electronAPI?.selectDirectory) {
+      resolvedInputRef.current?.focus()
+      setBrowseError('Enter the folder path here. Folder browsing is available in the desktop app.')
+      return
+    }
+    setChoosing(true)
+    onChoosingChange?.(true)
+    try {
+      const selected = await window.electronAPI.selectDirectory(value || undefined)
+      if (mountedRef.current && selected) {
+        onChange(selected)
+      }
+    } catch (cause) {
+      if (mountedRef.current) {
+        setBrowseError(cause instanceof Error ? cause.message : 'Could not open the folder picker')
+      }
+    } finally {
+      if (mountedRef.current) {
+        setChoosing(false)
+        onChoosingChange?.(false)
+      }
+    }
+  }
+
+  return (
+    <div>
+      <div className="flex min-w-0 items-center gap-2">
+        <input
+          ref={resolvedInputRef}
+          id={id}
+          name={name}
+          value={value}
+          disabled={disabled || choosing}
+          aria-label={ariaLabel}
+          onChange={(event) => {
+            if (browseError) setBrowseError('')
+            onChange(event.target.value)
+          }}
+          placeholder={placeholder}
+          autoCapitalize={autoCapitalize}
+          spellCheck={spellCheck}
+          className={`st-input min-w-0 flex-1 ${mono ? 'font-mono text-xs' : ''}`.trim()}
+        />
+        {canBrowse && (
+          <button
+            type="button"
+            disabled={disabled || choosing}
+            aria-label={browseAriaLabel}
+            onClick={() => void handleBrowse()}
+            className="st-btn st-btn-secondary shrink-0"
+          >
+            <FolderOpen size={14} aria-hidden="true" />
+            {choosing ? 'Choosing…' : browseLabel}
+          </button>
+        )}
+      </div>
+      {browseError && (
+        <p role="alert" className="st-desc mt-2 text-st-danger">
+          {browseError}
+        </p>
+      )}
     </div>
   )
 }

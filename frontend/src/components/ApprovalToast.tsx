@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, ShieldAlert, X } from 'lucide-react'
-import { approveTicket, fetchPendingApprovals, rejectTicket } from '../lib/api/approvals'
+import { ShieldAlert } from 'lucide-react'
+import { fetchPendingApprovals } from '../lib/api/approvals'
 import type { ApprovalTicket } from '../lib/api/types'
 import { ExecutionEnvironment } from './ExecutionEnvironment'
 import { ActionApprovalCard } from './ActionApprovalCard'
+import { ApprovalActions, useApprovalDecision } from './ApprovalActions'
 
 interface Props {
   conversationId: string | null
@@ -14,9 +15,11 @@ interface Props {
 export function ApprovalToast({ conversationId, isStreaming, refreshKey = 0 }: Props) {
   const [toast, setToast] = useState<ApprovalTicket | null>(null)
   const [seenIds, setSeenIds] = useState<Set<string>>(new Set())
-  const [acting, setActing] = useState(false)
-  const [error, setError] = useState('')
   const [previewReadyId, setPreviewReadyId] = useState('')
+  const { status, error, approve, reject } = useApprovalDecision(toast?.id, {
+    onApproved: () => setToast(null),
+    onRejected: () => setToast(null),
+  })
   const onPreviewReady = useCallback(
     (ready: boolean) => {
       setPreviewReadyId(ready ? toast?.id || '' : '')
@@ -58,81 +61,43 @@ export function ApprovalToast({ conversationId, isStreaming, refreshKey = 0 }: P
     void poll()
   }, [isStreaming, poll, refreshKey])
 
-  const handleApprove = async () => {
-    if (!toast) return
-    setActing(true)
-    setError('')
-    try {
-      await approveTicket(toast.id)
-      setToast(null)
-    } catch {
-      setError('Could not approve. The request is still pending; try again.')
-    }
-    setActing(false)
-  }
-
-  const handleReject = async () => {
-    if (!toast) return
-    setActing(true)
-    setError('')
-    try {
-      await rejectTicket(toast.id)
-      setToast(null)
-    } catch {
-      setError('Could not reject. The request is still pending; try again.')
-    }
-    setActing(false)
-  }
-
   if (!toast) return null
 
   return (
-    <div className="fixed right-4 top-4 z-[60] max-h-[calc(100dvh-2rem)] w-80 animate-fade-in overflow-y-auto">
-      <div className="rounded-2xl border border-amber-400/25 bg-[#171615]/95 p-4 shadow-2xl shadow-black/30 backdrop-blur-md">
+    <div
+      role="alertdialog"
+      aria-label="Approval required"
+      className="fixed right-4 top-[calc(var(--app-bar-height)+0.75rem)] z-[60] max-h-[calc(100dvh-var(--app-bar-height)-1.5rem)] w-80 animate-fade-in overflow-y-auto"
+    >
+      <div className="panel rounded-2xl p-4" style={{ borderColor: 'var(--st-warn-border)' }}>
         <div className="mb-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <ShieldAlert size={16} className="shrink-0 text-amber-300" />
-            <span className="text-xs font-semibold text-amber-200">Approval required</span>
+            <ShieldAlert size={16} className="shrink-0" style={{ color: 'var(--st-warn)' }} aria-hidden="true" />
+            <span className="text-xs font-semibold" style={{ color: 'var(--st-warn)' }}>Approval required</span>
           </div>
-          <span className="status-pill border-amber-400/20 bg-amber-400/10 text-amber-200">
+          <span className="st-badge st-badge-warn">
             {toast.risk_level || 'review'}
           </span>
         </div>
-        <p className="mb-1 text-[11px] leading-relaxed text-neutral-200">
+        <p className="mb-1 text-[11px] leading-relaxed" style={{ color: 'var(--st-text)' }}>
           {toast.action_description}
         </p>
-        <p className="mb-3 text-[10px] leading-relaxed text-neutral-500">{toast.reason}</p>
+        <p className="mb-3 text-[10px] leading-relaxed" style={{ color: 'var(--st-text-faint)' }}>{toast.reason}</p>
         <ExecutionEnvironment environment={toast.payload.args?.sandbox?.execution_environment} />
         <ActionApprovalCard
           action={toast.action_descriptor}
           ticketId={toast.id}
           onPreviewReady={onPreviewReady}
         />
-        {error && (
-          <p role="alert" className="mb-3 text-xs text-red-300">
-            {error}
-          </p>
-        )}
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleApprove}
-            disabled={
-              acting || (!!toast.action_descriptor?.preview_required && previewReadyId !== toast.id)
-            }
-            className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-400 disabled:opacity-50"
-          >
-            <Check size={12} /> {toast.action_descriptor ? 'Approve once' : 'Approve'}
-          </button>
-          <button
-            type="button"
-            onClick={handleReject}
-            disabled={acting}
-            className="ghost-button flex-1 rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-          >
-            <X size={12} /> Reject
-          </button>
-        </div>
+        <ApprovalActions
+          status={status}
+          approveLabel={toast.action_descriptor ? 'Approve once' : 'Approve'}
+          approveDisabled={Boolean(toast.action_descriptor?.preview_required && previewReadyId !== toast.id)}
+          onApprove={() => void approve()}
+          onReject={() => void reject()}
+          error={error}
+          fullWidth
+        />
       </div>
     </div>
   )

@@ -37,4 +37,12 @@ describe('CompilePlaybookAction', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(visibleText)
     expect(screen.getByRole('dialog')).toBeInTheDocument()
   })
+
+  it('closes on Escape when not busy', () => {
+    render(<CompilePlaybookAction run={run} prompt="Find invoices" onSaved={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Compile as Playbook' }))
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    fireEvent.keyDown(document.activeElement ?? window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
 })

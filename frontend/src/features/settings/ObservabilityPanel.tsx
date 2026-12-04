@@ -1,17 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
-  ChevronDown,
   ChevronRight,
   Clock3,
   Play,
   RefreshCw,
-  Search,
   Trash2,
   X,
 } from 'lucide-react'
 import { MessageDialog } from '../../components/ui/MessageDialog'
-import { Badge, Note, SettingsCard } from '../../components/ui/Panel'
+import { Badge, Disclosure, Note, SearchInput, SegmentedControl, SettingsCard } from '../../components/ui/Panel'
 import { Dropdown } from '../../components/Dropdown'
 import { SupportReport } from './SupportReport'
 import {
@@ -454,70 +452,67 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
           </div>
         </div>
 
-        <details className="st-obs-disclosure st-divider-t">
-          <summary className="flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-medium transition-colors hover:bg-[var(--st-surface-hover)]">
-            <span style={{ color: 'var(--st-text)' }}>Trends &amp; breakdown</span>
-            <span className="flex items-center gap-2 st-hint">
-              <span>{formatBytes(storageBytes)} stored</span>
-              <ChevronDown size={14} className="st-obs-disclosure-chevron" aria-hidden="true" />
-            </span>
-          </summary>
-
-          <div className="st-divider-t space-y-4 p-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <MiniChart
-                title="Token usage"
-                items={summary.token_usage_over_time.map((item) => ({
-                  label: item.day.slice(5),
-                  value: Number(item.tokens || 0),
-                  caption: `${formatNumber(item.runs)} runs`,
-                }))}
-                max={trendMax}
-              />
-              <MiniChart
-                title="Duration"
-                items={summary.duration_trend.map((item) => ({
-                  label: item.day.slice(5),
-                  value: Number(item.average_duration_ms || 0),
-                  caption: formatDuration(Number(item.average_duration_ms || 0)),
-                }))}
-                max={durationTrendMax}
-              />
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
-                <RankList
-                  title="Model usage"
-                  items={summary.model_usage.map((item) => ({
-                    label: `${item.provider}/${item.model}`,
-                    value: item.runs,
-                    caption: `${formatNumber(item.tokens)} tokens`,
-                  }))}
-                />
-              </div>
-              <RankList
-                title="Top error reasons"
-                items={summary.top_error_reasons.map((item) => ({ label: item.reason, value: item.count }))}
-              />
-              <RankList
-                title="Failing tools"
-                items={summary.top_failing_tools.map((item) => ({ label: item.tool_name || 'unknown', value: item.count }))}
-              />
-            </div>
-
-            <div className="st-divider-t flex flex-wrap items-center justify-between gap-2 pt-3 text-[11px]" style={{ color: 'var(--st-text-faint)' }}>
-              <span className="min-w-0 truncate" title={summary.storage_path || undefined}>
-                {summary.storage_path || 'Storage path unavailable'}
-              </span>
-              <span className="shrink-0">
-                {formatNumber(summary.top_error_reasons.length)} error pattern{summary.top_error_reasons.length === 1 ? '' : 's'}
-                {' · '}
-                {formatNumber(droppedEvents)} dropped event{droppedEvents === 1 ? '' : 's'}
-              </span>
-            </div>
+        <Disclosure
+          className="st-divider-t"
+          summary={<span style={{ color: 'var(--st-text)' }}>Trends &amp; breakdown</span>}
+          trailing={<span className="st-hint">{formatBytes(storageBytes)} stored</span>}
+          summaryClassName="flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-medium transition-colors hover:bg-st-hover"
+          contentClassName="st-divider-t space-y-4 p-4"
+          iconSize={14}
+        >
+          <div className="grid gap-4 sm:grid-cols-2">
+            <MiniChart
+              title="Token usage"
+              items={summary.token_usage_over_time.map((item) => ({
+                label: item.day.slice(5),
+                value: Number(item.tokens || 0),
+                caption: `${formatNumber(item.runs)} runs`,
+              }))}
+              max={trendMax}
+            />
+            <MiniChart
+              title="Duration"
+              items={summary.duration_trend.map((item) => ({
+                label: item.day.slice(5),
+                value: Number(item.average_duration_ms || 0),
+                caption: formatDuration(Number(item.average_duration_ms || 0)),
+              }))}
+              max={durationTrendMax}
+            />
           </div>
-        </details>
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <RankList
+                title="Model usage"
+                items={summary.model_usage.map((item) => ({
+                  label: `${item.provider}/${item.model}`,
+                  value: item.runs,
+                  caption: `${formatNumber(item.tokens)} tokens`,
+                }))}
+              />
+            </div>
+            <RankList
+              title="Top error reasons"
+              items={summary.top_error_reasons.map((item) => ({ label: item.reason, value: item.count }))}
+            />
+            <RankList
+              title="Failing tools"
+              items={summary.top_failing_tools.map((item) => ({ label: item.tool_name || 'unknown', value: item.count }))}
+            />
+          </div>
+
+          <div className="st-divider-t flex flex-wrap items-center justify-between gap-2 pt-3 text-[11px]" style={{ color: 'var(--st-text-faint)' }}>
+            <span className="min-w-0 truncate" title={summary.storage_path || undefined}>
+              {summary.storage_path || 'Storage path unavailable'}
+            </span>
+            <span className="shrink-0">
+              {formatNumber(summary.top_error_reasons.length)} error pattern{summary.top_error_reasons.length === 1 ? '' : 's'}
+              {' · '}
+              {formatNumber(droppedEvents)} dropped event{droppedEvents === 1 ? '' : 's'}
+            </span>
+          </div>
+        </Disclosure>
       </SettingsCard>
 
       {error && (
@@ -529,19 +524,17 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
 
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="st-segment" role="group" aria-label="Activity views">
-            {(['runs', 'errors', 'backend', 'report'] as ViewMode[]).map((item) => (
-              <button
-                key={item}
-                type="button"
-                aria-pressed={view === item}
-                onClick={() => setView(item)}
-                className="st-segment-item"
-              >
-                {item === 'runs' ? 'Runs' : item === 'errors' ? 'Errors' : item === 'backend' ? 'Backend log' : 'Support report'}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl<ViewMode>
+            ariaLabel="Activity views"
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'runs', label: 'Runs' },
+              { value: 'errors', label: 'Errors' },
+              { value: 'backend', label: 'Backend log' },
+              { value: 'report', label: 'Support report' },
+            ]}
+          />
           {viewCountLabel && (
             <span className="st-hint">{viewCountLabel}</span>
           )}
@@ -549,20 +542,13 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
 
         {(view === 'runs' || view === 'errors') && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[180px] flex-1">
-              <Search
-                size={13}
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--st-text-faint)' }}
-              />
-              <input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                placeholder="Search traces"
-                aria-label="Search traces"
-                className="st-input st-search"
-              />
-            </div>
+            <SearchInput
+              className="min-w-[180px] flex-1"
+              value={query}
+              onChange={setQuery}
+              placeholder="Search traces"
+              ariaLabel="Search traces"
+            />
             {view === 'runs' && (
               <>
                 <Dropdown
@@ -933,22 +919,20 @@ function RunDetail({
             <p className="st-hint mb-2 font-medium">Tool IO</p>
             <div className="overflow-hidden rounded-lg border" style={{ borderColor: 'var(--st-border)' }}>
               {toolEvents.map((event, index) => (
-                <details
+                <Disclosure
                   key={event.event_id}
-                  className={`st-obs-disclosure ${index > 0 ? 'st-divider-t' : ''}`}
-                >
-                  <summary className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-[var(--st-surface-hover)]">
-                    <span style={{ color: 'var(--st-text)' }}>
+                  className={index > 0 ? 'st-divider-t' : ''}
+                  summaryClassName="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-st-hover"
+                  summary={
+                    <span className="text-st-text">
                       {event.tool_name || 'tool'} · {event.status || '-'} · {formatDuration(event.duration_ms)}
                     </span>
-                    <ChevronDown size={13} className="st-obs-disclosure-chevron shrink-0" style={{ color: 'var(--st-text-faint)' }} aria-hidden="true" />
-                  </summary>
-                  <div className="st-divider-t p-3">
-                    <pre className="st-code max-h-56 overflow-auto whitespace-pre-wrap break-words">
-                      {jsonText({ input: event.input, output: event.output })}
-                    </pre>
-                  </div>
-                </details>
+                  }
+                >
+                  <pre className="st-code max-h-56 overflow-auto whitespace-pre-wrap break-words">
+                    {jsonText({ input: event.input, output: event.output })}
+                  </pre>
+                </Disclosure>
               ))}
             </div>
           </div>
@@ -1025,28 +1009,30 @@ function ErrorsList({
     >
       {topPadding > 0 && <div aria-hidden style={{ height: topPadding }} />}
       {visibleErrors.map((item, index) => (
-        <details
+        <Disclosure
           key={item.error_id}
-          className={`st-obs-disclosure ${index > 0 ? 'st-divider-t' : ''}`}
+          className={index > 0 ? 'st-divider-t' : ''}
+          showChevron={false}
+          summaryClassName="flex items-center gap-2 px-3.5 py-2.5 text-xs hover:bg-st-hover"
+          summary={
+            <div className="flex items-center gap-2">
+              <Badge tone="danger">{item.level || 'error'}</Badge>
+              <span className="shrink-0 font-medium text-st-text">
+                {item.error_type || item.logger_name || 'error'}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-st-text-muted">
+                {item.message}
+              </span>
+              <span className="shrink-0 text-[11px] text-st-text-faint">
+                {formatTime(item.created_at)}
+              </span>
+            </div>
+          }
         >
-          <summary className="flex items-center gap-2 px-3.5 py-2.5 text-xs hover:bg-[var(--st-surface-hover)]">
-            <Badge tone="danger">{item.level || 'error'}</Badge>
-            <span className="shrink-0 font-medium" style={{ color: 'var(--st-text)' }}>
-              {item.error_type || item.logger_name || 'error'}
-            </span>
-            <span className="min-w-0 flex-1 truncate" style={{ color: 'var(--st-text-muted)' }}>
-              {item.message}
-            </span>
-            <span className="shrink-0 text-[11px]" style={{ color: 'var(--st-text-faint)' }}>
-              {formatTime(item.created_at)}
-            </span>
-          </summary>
-          <div className="st-divider-t p-3">
-            <pre className="st-code max-h-72 overflow-auto whitespace-pre-wrap break-words">
-              {item.traceback || jsonText(item.metadata)}
-            </pre>
-          </div>
-        </details>
+          <pre className="st-code max-h-72 overflow-auto whitespace-pre-wrap break-words">
+            {item.traceback || jsonText(item.metadata)}
+          </pre>
+        </Disclosure>
       ))}
       {bottomPadding > 0 && <div aria-hidden style={{ height: bottomPadding }} />}
     </div>

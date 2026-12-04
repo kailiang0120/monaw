@@ -116,4 +116,36 @@ describe('useModalFocus', () => {
     tab()
     expect(screen.getByRole('button', { name: 'Cancel deletion' })).toHaveFocus()
   })
+
+  it('skips hidden controls when wrapping Tab and ignores IME Escape', () => {
+    const onEscape = vi.fn()
+    render(
+      <div role="dialog" aria-label="Hidden ends" tabIndex={-1} ref={(node) => { if (node) (window as any).__dlg = node }}>
+        <DialogWithHiddenEnds onEscape={onEscape} />
+      </div>,
+    )
+    const visibleFirst = screen.getByRole('button', { name: 'Visible first' })
+    const visibleLast = screen.getByRole('button', { name: 'Visible last' })
+    visibleFirst.focus()
+    tab(true)
+    expect(visibleLast).toHaveFocus()
+    tab(false)
+    expect(visibleFirst).toHaveFocus()
+
+    fireEvent.keyDown(visibleFirst, { key: 'Escape', isComposing: true })
+    expect(onEscape).not.toHaveBeenCalled()
+  })
 })
+
+function DialogWithHiddenEnds({ onEscape }: { onEscape: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useModalFocus(ref, { onEscape })
+  return (
+    <div ref={ref} role="dialog" aria-label="Inner hidden" tabIndex={-1}>
+      <button type="button" style={{ display: 'none' }}>Hidden first</button>
+      <button type="button">Visible first</button>
+      <button type="button">Visible last</button>
+      <button type="button" hidden>Hidden last</button>
+    </div>
+  )
+}

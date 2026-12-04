@@ -1,8 +1,9 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertCircle, Plus, Trash2 } from 'lucide-react'
 
-import { Dropdown } from '../../components/Dropdown'
+import { Dropdown, type DropdownOption } from '../../components/Dropdown'
 import {
+  FolderInput,
   Note,
   NumberRow,
   ReadOnlyValue,
@@ -42,8 +43,21 @@ export function McpSettings({
   onCredentialsChanged,
 }: Props) {
   const [mcpTemplate, setMcpTemplate] = useState<MCPServerTemplateKey>('custom')
-  const [openMcpAdvanced, setOpenMcpAdvanced] = useState<Record<number, boolean>>({})
+  const [openMcpAdvanced, setOpenMcpAdvanced] = useState<Record<string, boolean>>({})
   const [reconnectingServer, setReconnectingServer] = useState('')
+  const [reconnectErrors, setReconnectErrors] = useState<Record<string, string>>({})
+  const serverKeyMapRef = useRef(new WeakMap<McpServer, string>())
+  const nextServerKeyRef = useRef(0)
+
+  const getServerKey = (server: McpServer): string => {
+    if (server.server_id) return `id:${server.server_id}`
+    let key = serverKeyMapRef.current.get(server)
+    if (!key) {
+      key = `local:${++nextServerKeyRef.current}`
+      serverKeyMapRef.current.set(server, key)
+    }
+    return key
+  }
 
   const mcpFeatureEnabled = !!mcp.enabled
   const mcpFeatureDiagnostics = Object.values(diagnostics)
@@ -54,15 +68,32 @@ export function McpSettings({
   const updateServer = (index: number, updater: (server: McpServer) => McpServer) => {
     onChange((current) => ({
       ...current,
-      servers: current.servers.map((server, serverIndex) => serverIndex === index ? updater(server) : server),
+      servers: current.servers.map((server, serverIndex) => {
+        if (serverIndex !== index) return server
+        const nextServer = updater(server)
+        const existingKey = getServerKey(server)
+        serverKeyMapRef.current.set(nextServer, existingKey)
+        return nextServer
+      }),
     }))
   }
 
   const handleReconnectServer = async (name: string) => {
     if (!name) return
     setReconnectingServer(name)
+    setReconnectErrors((current) => {
+      if (!current[name]) return current
+      const next = { ...current }
+      delete next[name]
+      return next
+    })
     try {
       onDiagnostic(name, await reconnectMCPServer(name))
+    } catch (error) {
+      setReconnectErrors((current) => ({
+        ...current,
+        [name]: error instanceof Error && error.message ? error.message : 'Could not reconnect server.',
+      }))
     } finally {
       setReconnectingServer('')
     }
@@ -127,6 +158,7 @@ export function McpSettings({
         </SettingsCard>
       ) : (
         mcp.servers.map((server, index) => {
+          const serverKey = getServerKey(server)
           const diagnostic = server.name ? diagnostics[server.name] : undefined
           const statusText = !mcpFeatureEnabled
             ? 'MCP bridge is off'
@@ -142,15 +174,16 @@ export function McpSettings({
 
           return (
             <McpServerCard
-              key={`mcp-server-${index}`}
+              key={serverKey}
               server={server}
               index={index}
               diagnostic={diagnostic}
               statusText={statusText}
+              reconnectError={server.name ? reconnectErrors[server.name] : ''}
               bridgeEnabled={mcpFeatureEnabled && (diagnostic?.feature_available ?? mcpFeatureAvailable)}
               reconnectingServer={reconnectingServer}
-              advancedOpen={!!openMcpAdvanced[index]}
-              onToggleAdvanced={() => setOpenMcpAdvanced((current) => ({ ...current, [index]: !current[index] }))}
+              advancedOpen={!!openMcpAdvanced[serverKey]}
+              onToggleAdvanced={() => setOpenMcpAdvanced((current) => ({ ...current, [serverKey]: !current[serverKey] }))}
               onReconnect={() => handleReconnectServer(server.name)}
               onRemove={() => onChange((current) => ({
                 ...current,
@@ -174,6 +207,7 @@ function McpServerCard({
   index,
   diagnostic,
   statusText,
+  reconnectError,
   bridgeEnabled,
   reconnectingServer,
   advancedOpen,
@@ -188,6 +222,7 @@ function McpServerCard({
   index: number
   diagnostic?: MCPServerDiagnostics
   statusText: string
+  reconnectError?: string
   bridgeEnabled: boolean
   reconnectingServer: string
   advancedOpen: boolean
@@ -281,13 +316,12 @@ function McpServerCard({
       )}
 
       {!isHttp && (
-      <SettingRow label="Working folder" wide>
-          <input
+        <SettingRow label="Working folder" wide>
+          <FolderInput
             value={server.cwd}
-            aria-label={`Working directory ${index + 1}`}
-            onChange={(e) => onUpdate((current) => ({ ...current, cwd: e.target.value }))}
+            ariaLabel={`Working directory ${index + 1}`}
+            onChange={(cwd) => onUpdate((current) => ({ ...current, cwd }))}
             placeholder="Optional"
-            className="st-input font-mono text-xs"
           />
         </SettingRow>
       )}
@@ -303,21 +337,28 @@ function McpServerCard({
       </SettingRow>
 
       <div className="st-card-foot flex flex-wrap items-center justify-between gap-3">
-        <span
-          className="st-hint"
-          style={{
-            color: diagnostic?.connected
-              ? 'var(--st-ok)'
-              : diagnostic?.last_error
-                ? 'var(--st-warn)'
-                : 'var(--st-text-faint)',
-          }}
-        >
-          {statusText}
-          {diagnostic?.state ? ` · ${diagnostic.state}` : ''}
-        </span>
+        <div className="min-w-0 flex-1">
+          <span
+            className="st-hint"
+            style={{
+              color: diagnostic?.connected
+                ? 'var(--st-ok)'
+                : diagnostic?.last_error
+                  ? 'var(--st-warn)'
+                  : 'var(--st-text-faint)',
+            }}
+          >
+            {statusText}
+            {diagnostic?.state ? ` · ${diagnostic.state}` : ''}
+          </span>
+          {reconnectError && (
+            <p role="alert" className="st-desc mt-1" style={{ color: 'var(--st-danger)' }}>
+              {reconnectError}
+            </p>
+          )}
+        </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={onToggleAdvanced} className="st-btn st-btn-ghost">
+          <button type="button" onClick={onToggleAdvanced} aria-expanded={advancedOpen} className="st-btn st-btn-ghost">
             {advancedOpen ? 'Hide advanced' : 'Advanced'}
           </button>
           <button
@@ -400,25 +441,15 @@ function McpServerCard({
               entries={server.tool_risk_overrides as Record<string, string>}
               keyPlaceholder="Remote tool name"
               valuePlaceholder="low, medium, or high"
-              onAdd={() => onUpdate((current) => ({
+              defaultValue="medium"
+              valueOptions={[
+                { value: 'low', label: 'Low' },
+                { value: 'medium', label: 'Medium' },
+                { value: 'high', label: 'High' },
+              ]}
+              onCommit={(next) => onUpdate((current) => ({
                 ...current,
-                tool_risk_overrides: { ...current.tool_risk_overrides, '': 'medium' },
-              }))}
-              onChange={(entryIndex, key, value) => onUpdate((current) => ({
-                ...current,
-                tool_risk_overrides: renameEntry(
-                  current.tool_risk_overrides as Record<string, string>,
-                  entryIndex,
-                  key,
-                  value,
-                ) as AgentSettings['mcp']['servers'][number]['tool_risk_overrides'],
-              }))}
-              onRemove={(entryIndex) => onUpdate((current) => ({
-                ...current,
-                tool_risk_overrides: removeEntry(
-                  current.tool_risk_overrides as Record<string, string>,
-                  entryIndex,
-                ) as AgentSettings['mcp']['servers'][number]['tool_risk_overrides'],
+                tool_risk_overrides: next as AgentSettings['mcp']['servers'][number]['tool_risk_overrides'],
               }))}
             />
           </div>
@@ -431,15 +462,7 @@ function McpServerCard({
                 entries={server.headers}
                 keyPlaceholder="Header"
                 valuePlaceholder="Value"
-                onAdd={() => onUpdate((current) => ({ ...current, headers: { ...current.headers, '': '' } }))}
-                onChange={(entryIndex, key, value) => onUpdate((current) => ({
-                  ...current,
-                  headers: renameEntry(current.headers, entryIndex, key, value),
-                }))}
-                onRemove={(entryIndex) => onUpdate((current) => ({
-                  ...current,
-                  headers: removeEntry(current.headers, entryIndex),
-                }))}
+                onCommit={(next) => onUpdate((current) => ({ ...current, headers: next }))}
               />
             ) : (
               <KeyValueEditor
@@ -449,15 +472,7 @@ function McpServerCard({
                 entries={server.env}
                 keyPlaceholder="Name"
                 valuePlaceholder="Value"
-                onAdd={() => onUpdate((current) => ({ ...current, env: { ...current.env, '': '' } }))}
-                onChange={(entryIndex, key, value) => onUpdate((current) => ({
-                  ...current,
-                  env: renameEntry(current.env, entryIndex, key, value),
-                }))}
-                onRemove={(entryIndex) => onUpdate((current) => ({
-                  ...current,
-                  env: removeEntry(current.env, entryIndex),
-                }))}
+                onCommit={(next) => onUpdate((current) => ({ ...current, env: next }))}
               />
             )}
           </div>
@@ -470,29 +485,6 @@ function McpServerCard({
       )}
     </section>
   )
-}
-
-/** Replace the entry at `index`, preserving key order. */
-function renameEntry(
-  entries: Record<string, string>,
-  index: number,
-  key: string,
-  value: string,
-): Record<string, string> {
-  const next: Record<string, string> = {}
-  Object.entries(entries).forEach(([entryKey, entryValue], currentIndex) => {
-    if (currentIndex === index) next[key] = value
-    else next[entryKey] = entryValue
-  })
-  return next
-}
-
-function removeEntry(entries: Record<string, string>, index: number): Record<string, string> {
-  const next: Record<string, string> = {}
-  Object.entries(entries).forEach(([entryKey, entryValue], currentIndex) => {
-    if (currentIndex !== index) next[entryKey] = entryValue
-  })
-  return next
 }
 
 function EditableList({
@@ -519,7 +511,7 @@ function EditableList({
       <div className="flex items-center justify-between gap-3">
         <p className="st-label">{title}</p>
         <button type="button" onClick={onAdd} className="st-btn st-btn-ghost">
-          <Plus size={12} />
+          <Plus size={12} aria-hidden="true" />
           {addLabel}
         </button>
       </div>
@@ -541,13 +533,31 @@ function EditableList({
               className="st-btn st-btn-ghost st-btn-icon shrink-0"
               aria-label={`Remove ${title} item ${itemIndex + 1}`}
             >
-              <Trash2 size={13} />
+              <Trash2 size={13} aria-hidden="true" />
             </button>
           </div>
         ))
       )}
     </div>
   )
+}
+
+type KeyValueRow = { id: number; key: string; value: string }
+
+function entriesEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  return keysA.length === keysB.length && keysA.every((key, index) => key === keysB[index] && a[key] === b[key])
+}
+
+function rowsToRecord(rows: KeyValueRow[]): Record<string, string> {
+  const next: Record<string, string> = {}
+  for (const row of rows) {
+    if (!Object.prototype.hasOwnProperty.call(next, row.key)) {
+      next[row.key] = row.value
+    }
+  }
+  return next
 }
 
 function KeyValueEditor({
@@ -557,9 +567,9 @@ function KeyValueEditor({
   entries,
   keyPlaceholder,
   valuePlaceholder,
-  onAdd,
-  onChange,
-  onRemove,
+  defaultValue = '',
+  valueOptions,
+  onCommit,
 }: {
   title: string
   addLabel: string
@@ -567,49 +577,102 @@ function KeyValueEditor({
   entries: Record<string, string>
   keyPlaceholder: string
   valuePlaceholder: string
-  onAdd: () => void
-  onChange: (entryIndex: number, key: string, value: string) => void
-  onRemove: (entryIndex: number) => void
+  defaultValue?: string
+  valueOptions?: DropdownOption<string>[]
+  onCommit: (next: Record<string, string>) => void
 }) {
-  const entryList = Object.entries(entries)
+  const nextRowId = useRef(0)
+  const [rows, setRows] = useState<KeyValueRow[]>(() =>
+    Object.entries(entries).map(([key, value]) => ({ id: ++nextRowId.current, key, value })),
+  )
+
+  useEffect(() => {
+    setRows((current) => {
+      if (entriesEqual(rowsToRecord(current), entries)) return current
+      return Object.entries(entries).map(([key, value]) => ({ id: ++nextRowId.current, key, value }))
+    })
+  }, [entries])
+
+  const keyCounts = rows.reduce<Record<string, number>>((counts, row) => {
+    counts[row.key] = (counts[row.key] ?? 0) + 1
+    return counts
+  }, {})
+  const duplicateKeys = Object.entries(keyCounts)
+    .filter(([key, count]) => key !== '' && count > 1)
+    .map(([key]) => key)
+
+  const commitRows = (nextRows: KeyValueRow[]) => {
+    setRows(nextRows)
+    onCommit(rowsToRecord(nextRows))
+  }
+
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-3">
         <p className="st-label">{title}</p>
-        <button type="button" onClick={onAdd} className="st-btn st-btn-ghost">
-          <Plus size={12} />
+        <button
+          type="button"
+          onClick={() => setRows((current) => [...current, { id: ++nextRowId.current, key: '', value: defaultValue }])}
+          className="st-btn st-btn-ghost"
+        >
+          <Plus size={12} aria-hidden="true" />
           {addLabel}
         </button>
       </div>
-      {entryList.length === 0 ? (
+      {duplicateKeys.length > 0 && (
+        <p role="alert" className="st-desc" style={{ color: 'var(--st-danger)' }}>
+          Duplicate names are ignored until renamed: {duplicateKeys.join(', ')}
+        </p>
+      )}
+      {rows.length === 0 ? (
         <p className="st-hint">{emptyText}</p>
       ) : (
-        entryList.map(([entryKey, entryValue], entryIndex) => (
-          <div key={`${title}-${entryIndex}`} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-            <input
-              value={entryKey}
-              aria-label={`${title} name ${entryIndex + 1}`}
-              onChange={(e) => onChange(entryIndex, e.target.value, entryValue)}
-              placeholder={keyPlaceholder}
-              className="st-input min-w-0 font-mono text-xs"
-            />
-            <input
-              value={entryValue}
-              aria-label={`${title} value ${entryIndex + 1}`}
-              onChange={(e) => onChange(entryIndex, entryKey, e.target.value)}
-              placeholder={valuePlaceholder}
-              className="st-input min-w-0 font-mono text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => onRemove(entryIndex)}
-              className="st-btn st-btn-ghost st-btn-icon"
-              aria-label={`Remove ${title} item ${entryIndex + 1}`}
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
-        ))
+        rows.map((row, entryIndex) => {
+          const isDuplicate = row.key !== '' && (keyCounts[row.key] ?? 0) > 1
+          return (
+            <div key={row.id} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+              <input
+                value={row.key}
+                aria-label={`${title} name ${entryIndex + 1}`}
+                aria-invalid={isDuplicate || undefined}
+                onChange={(e) => {
+                  const key = e.target.value
+                  commitRows(rows.map((item) => (item.id === row.id ? { ...item, key } : item)))
+                }}
+                placeholder={keyPlaceholder}
+                className="st-input min-w-0 font-mono text-xs"
+              />
+              {valueOptions ? (
+                <Dropdown
+                  ariaLabel={`${title} value ${entryIndex + 1}`}
+                  value={row.value}
+                  options={valueOptions}
+                  onChange={(value) => commitRows(rows.map((item) => (item.id === row.id ? { ...item, value } : item)))}
+                  size="sm"
+                />
+              ) : (
+                <input
+                  value={row.value}
+                  aria-label={`${title} value ${entryIndex + 1}`}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    commitRows(rows.map((item) => (item.id === row.id ? { ...item, value } : item)))
+                  }}
+                  placeholder={valuePlaceholder}
+                  className="st-input min-w-0 font-mono text-xs"
+                />
+              )}
+              <button
+                type="button"
+                onClick={() => commitRows(rows.filter((item) => item.id !== row.id))}
+                className="st-btn st-btn-ghost st-btn-icon"
+                aria-label={`Remove ${title} item ${entryIndex + 1}`}
+              >
+                <Trash2 size={13} aria-hidden="true" />
+              </button>
+            </div>
+          )
+        })
       )}
     </div>
   )

@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { apiFetch, BASE } from '../../lib/api/client'
 import type { AgentSettings } from '../../lib/api/types'
 import { Dropdown } from '../../components/Dropdown'
-import { SettingRow } from '../../components/ui/Panel'
+import { FolderInput, SettingRow } from '../../components/ui/Panel'
 import { activeKeyProvider } from './settingsConfig'
 
 type Memory = AgentSettings['memory']
@@ -35,6 +35,7 @@ export function MemoryRetrieval({ memory, onChange, keys, chatProvider }: {
   keys: { openai: boolean; gemini: boolean }
   chatProvider: string
 }) {
+  const workspaceId = useId()
   const [query, setQuery] = useState('')
   const [workspace, setWorkspace] = useState('')
   const [results, setResults] = useState<Result[] | null>(null)
@@ -96,7 +97,15 @@ export function MemoryRetrieval({ memory, onChange, keys, chatProvider }: {
         <button type="button" className="st-btn st-btn-secondary" disabled={busy} onClick={() => void run('rebuild')}>Rebuild index</button>
         <span className="st-desc">Save settings first.</span>
       </div>}
-      <label className="block st-desc">Workspace folder (leave blank for default)<input className="st-input mt-1" value={workspace} onChange={e => { invalidate(); setWorkspace(e.target.value) }} /></label>
+      <div className="space-y-1">
+        <label htmlFor={workspaceId} className="block st-desc">Workspace folder (leave blank for default)</label>
+        <FolderInput
+          id={workspaceId}
+          value={workspace}
+          placeholder="Default workspace"
+          onChange={(next) => { invalidate(); setWorkspace(next) }}
+        />
+      </div>
       <label className="block st-desc">Preview memory for a message<input className="st-input mt-1" value={query} onChange={e => { invalidate(); setQuery(e.target.value) }} /></label>
       <button type="button" className="st-btn st-btn-secondary" disabled={busy || !query.trim()} onClick={() => void run('preview')}>Preview</button>
       {status && <p role="status" className="st-desc">{status}</p>}

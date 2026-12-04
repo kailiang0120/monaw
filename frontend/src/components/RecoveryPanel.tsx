@@ -292,18 +292,18 @@ export function RecoveryPanel({
     <section aria-label="Recovery and file changes" className="space-y-2">
       <header className="flex items-center gap-2">
         {needsReview
-          ? <ShieldAlert size={14} className="shrink-0 text-amber-300" aria-hidden="true" />
-          : <RotateCcw size={14} className="shrink-0 text-neutral-400" aria-hidden="true" />}
-        <h2 className="text-xs font-medium text-neutral-200">{needsReview ? 'Review before continuing' : 'File changes'}</h2>
+          ? <ShieldAlert size={14} className="shrink-0 text-st-warn" aria-hidden="true" />
+          : <RotateCcw size={14} className="shrink-0 text-st-text-muted" aria-hidden="true" />}
+        <h2 className="text-xs font-medium text-st-text">{needsReview ? 'Review before continuing' : 'File changes'}</h2>
       </header>
 
       {snapshot.status === 'interrupted' && (
-        <p className="text-[11px] leading-relaxed text-amber-200" role="status">
+        <p className="text-[11px] leading-relaxed text-st-warn" role="status">
           This execution was interrupted. Check any action that may have taken effect before continuing.
         </p>
       )}
       {needsReview && (
-        <p className="text-[11px] leading-relaxed text-amber-200" role="status">
+        <p className="text-[11px] leading-relaxed text-st-warn" role="status">
           The execution stopped with operations that need attention. An operation marked uncertain may have taken effect; unverified results will not be repeated automatically.
         </p>
       )}
@@ -328,20 +328,20 @@ export function RecoveryPanel({
           if (!isUnresolved && !isCandidate) return null
 
           return (
-            <li key={operation.operation_id} className="rounded-lg border border-white/[0.06] bg-black/15 px-2.5 py-2">
+            <li key={operation.operation_id} className="rounded-lg border border-st-border bg-st-sunken px-2.5 py-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
                   {isUnresolved
-                    ? <AlertTriangle size={13} className="shrink-0 text-amber-300" aria-hidden="true" />
-                    : <CheckCircle2 size={13} className="shrink-0 text-emerald-300" aria-hidden="true" />}
+                    ? <AlertTriangle size={13} className="shrink-0 text-st-warn" aria-hidden="true" />
+                    : <CheckCircle2 size={13} className="shrink-0 text-st-ok" aria-hidden="true" />}
                   <div className="min-w-0">
-                    <p className="break-words text-[11px] text-neutral-300">
-                      {humanize(operation.operation_kind)} <span className="text-neutral-500">· {humanize(operation.status)}</span>
+                    <p className="break-words text-[11px] text-st-text">
+                      {humanize(operation.operation_kind)} <span className="text-st-text-faint">· {humanize(operation.status)}</span>
                     </p>
-                    {typeof operation.input_summary.path === 'string' && <p className="mt-1 break-all font-mono text-[10px] text-neutral-400">{operation.input_summary.path}</p>}
-                    {operation.reason_code && operation.reason_code !== operation.status && <p className="mt-1 break-words text-[10px] text-neutral-500">{humanize(operation.reason_code)}</p>}
+                    {typeof operation.input_summary.path === 'string' && <p className="mt-1 break-all font-mono text-[10px] text-st-text-muted">{operation.input_summary.path}</p>}
+                    {operation.reason_code && operation.reason_code !== operation.status && <p className="mt-1 break-words text-[10px] text-st-text-faint">{humanize(operation.reason_code)}</p>}
                     {operation.effect_class === 'opaque_effect' && isUnresolved && (
-                      <p className="mt-1 text-[10px] leading-relaxed text-amber-200">This action can’t be checked automatically. Review its effect before continuing.</p>
+                      <p className="mt-1 text-[10px] leading-relaxed text-st-warn">This action can’t be checked automatically. Review its effect before continuing.</p>
                     )}
                   </div>
                 </div>
@@ -352,7 +352,7 @@ export function RecoveryPanel({
                       type="button"
                       disabled={pendingResolution !== null || pendingUndoId !== null}
                       onClick={() => void runResolution(operation.operation_id, 'verify')}
-                      className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-medium text-neutral-300 hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-st-border px-2 py-1 text-[10px] font-medium text-st-text-muted hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {pendingResolution?.id === operation.operation_id && pendingResolution.action === 'verify'
                         ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : <CheckCircle2 size={11} aria-hidden="true" />}
@@ -364,7 +364,7 @@ export function RecoveryPanel({
                       type="button"
                       disabled={pendingResolution !== null || pendingUndoId !== null}
                       onClick={() => void runResolution(operation.operation_id, 'skip')}
-                      className="rounded-md border border-white/[0.08] px-2 py-1 text-[10px] font-medium text-neutral-300 hover:bg-white/[0.06] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-md border border-st-border px-2 py-1 text-[10px] font-medium text-st-text-muted hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Skip
                     </button>
@@ -372,51 +372,51 @@ export function RecoveryPanel({
                   {isCandidate && (
                     undoOutcomes[operation.operation_id]
                       ? <div className="flex items-center gap-2">
-                          <span className="text-[10px] text-amber-200" role="status">
+                          <span className="text-[10px] text-st-warn" role="status">
                             Undo returned {humanize(undoOutcomes[operation.operation_id])}. Check the latest status before retrying.
                           </span>
                           <button
                             type="button"
                             onClick={() => void refreshUndoStatus(operation)}
-                            className="shrink-0 text-[10px] text-neutral-400 underline underline-offset-2 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40"
+                            className="shrink-0 text-[10px] text-st-text-muted underline underline-offset-2 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
                           >
                             Refresh
                           </button>
                         </div>
                       : capability?.status === 'available' && onUndo
                       ? pendingUndoId === operation.operation_id
-                        ? <span className="inline-flex items-center gap-1 text-[10px] text-amber-200" role="status"><Loader2 size={11} className="animate-spin" aria-hidden="true" />Undoing…</span>
+                        ? <span className="inline-flex items-center gap-1 text-[10px] text-st-warn" role="status"><Loader2 size={11} className="animate-spin" aria-hidden="true" />Undoing…</span>
                         : pendingUndoPreviewId === operation.operation_id
-                        ? <span className="inline-flex items-center gap-1 text-[10px] text-amber-200" role="status"><Loader2 size={11} className="animate-spin" aria-hidden="true" />Preparing Undo preview…</span>
+                        ? <span className="inline-flex items-center gap-1 text-[10px] text-st-warn" role="status"><Loader2 size={11} className="animate-spin" aria-hidden="true" />Preparing Undo preview…</span>
                         : undoPreview
-                        ? <span className="text-[10px] text-amber-200" role="status">Review the changes below</span>
+                        ? <span className="text-[10px] text-st-warn" role="status">Review the changes below</span>
                         : <button
                             type="button"
                             disabled={pendingUndoId !== null || pendingUndoPreviewId !== null || pendingResolution !== null || hasOtherUndoPreview}
                             onClick={() => void prepareUndoPreview(operation)}
-                            className="inline-flex items-center gap-1 rounded-md border border-red-400/20 px-2 py-1 text-[10px] font-medium text-red-200 hover:bg-red-400/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40 disabled:cursor-not-allowed disabled:opacity-50"
+                            className="inline-flex items-center gap-1 rounded-md border border-st-danger-border px-2 py-1 text-[10px] font-medium text-st-danger hover:bg-st-danger-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border disabled:cursor-not-allowed disabled:opacity-50"
                           >
                             <RotateCcw size={11} aria-hidden="true" /> Undo
                           </button>
                       : capability
-                        ? <span className={`text-[10px] ${capability.status === 'conflict' ? 'text-amber-200' : 'text-neutral-500'}`} role={capability.status === 'conflict' ? 'status' : undefined}>
+                        ? <span className={`text-[10px] ${capability.status === 'conflict' ? 'text-st-warn' : 'text-st-text-faint'}`} role={capability.status === 'conflict' ? 'status' : undefined}>
                             {CAPABILITY_COPY[capability.status]}
                           </span>
                         : undoCheckErrors[operation.operation_id]
-                          ? <span className="text-[10px] text-amber-200" role="status">{undoCheckErrors[operation.operation_id]}</span>
-                          : <span className="inline-flex items-center gap-1 text-[10px] text-neutral-500" role="status"><Clock3 size={11} aria-hidden="true" />Checking Undo…</span>
+                          ? <span className="text-[10px] text-st-warn" role="status">{undoCheckErrors[operation.operation_id]}</span>
+                          : <span className="inline-flex items-center gap-1 text-[10px] text-st-text-faint" role="status"><Clock3 size={11} aria-hidden="true" />Checking Undo…</span>
                   )}
                 </div>
               </div>
               {undoPreview && capability?.status === 'available' && onUndo && (
                 <section
                   aria-label="Undo confirmation preview"
-                  className="mt-2 space-y-2 rounded-md border border-red-400/20 bg-red-400/[0.04] p-2.5"
+                  className="mt-2 space-y-2 rounded-md border border-st-danger-border bg-st-danger-soft p-2.5"
                   role="group"
                 >
                   <div>
-                    <h3 className="text-[10px] font-medium text-neutral-200">Review what Undo will change</h3>
-                    <p className="mt-1 text-[10px] leading-relaxed text-neutral-400">
+                    <h3 className="text-[10px] font-medium text-st-text">Review what Undo will change</h3>
+                    <p className="mt-1 text-[10px] leading-relaxed text-st-text-muted">
                       This preview is bound to the current file state and expires in {Math.max(0, Math.ceil(undoPreview.expires_in_seconds / 60))} minutes.
                     </p>
                   </div>
@@ -425,18 +425,18 @@ export function RecoveryPanel({
                       const diff = file.preview
                       const diffText = typeof diff.text === 'string' ? diff.text : ''
                       return (
-                        <li key={`${file.path}-${file.role}`} className="rounded border border-white/[0.06] bg-black/20 p-2">
-                          <p className="break-all font-mono text-[10px] text-neutral-300">{file.path}</p>
-                          <p className="mt-0.5 text-[10px] text-neutral-500">Undo will {humanize(file.action)} this file.</p>
+                        <li key={`${file.path}-${file.role}`} className="rounded border border-st-border bg-st-sunken p-2">
+                          <p className="break-all font-mono text-[10px] text-st-text">{file.path}</p>
+                          <p className="mt-0.5 text-[10px] text-st-text-faint">Undo will {humanize(file.action)} this file.</p>
                           <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px]">
-                            <dt className="text-neutral-600">Current</dt>
-                            <dd className="text-neutral-400">{undoFileState(file.before)}</dd>
-                            <dt className="text-neutral-600">After Undo</dt>
-                            <dd className="text-neutral-400">{undoFileState(file.after)}</dd>
+                            <dt className="text-st-text-faint">Current</dt>
+                            <dd className="text-st-text-muted">{undoFileState(file.before)}</dd>
+                            <dt className="text-st-text-faint">After Undo</dt>
+                            <dd className="text-st-text-muted">{undoFileState(file.after)}</dd>
                           </dl>
                           {diff.kind === 'unified_diff' && diffText
                             ? <UnifiedDiff label={`Undo text diff for ${file.path}`} text={diffText} className="mt-2 max-h-48" />
-                            : <p className="mt-2 text-[10px] text-neutral-500">A text diff is unavailable for this file; the byte sizes above show the change.</p>}
+                            : <p className="mt-2 text-[10px] text-st-text-faint">A text diff is unavailable for this file; the byte sizes above show the change.</p>}
                         </li>
                       )
                     })}
@@ -444,26 +444,26 @@ export function RecoveryPanel({
                   <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      disabled={pendingUndoId !== null || pendingResolution !== null}
-                      onClick={() => void runUndo(operation)}
-                      className="rounded-md border border-red-400/30 bg-red-400/10 px-2.5 py-1.5 text-[10px] font-medium text-red-200 hover:bg-red-400/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Undo
-                    </button>
-                    <button
-                      type="button"
                       autoFocus
                       disabled={pendingUndoId !== null}
                       onClick={() => cancelUndoPreview(operation.operation_id)}
-                      className="rounded-md px-2.5 py-1.5 text-[10px] text-neutral-400 hover:bg-white/[0.06] hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="rounded-md px-2.5 py-1.5 text-[10px] text-st-text-muted hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pendingUndoId !== null || pendingResolution !== null}
+                      onClick={() => void runUndo(operation)}
+                      className="rounded-md border border-st-danger-border bg-st-danger-soft px-2.5 py-1.5 text-[10px] font-medium text-st-danger hover:border-st-danger focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Undo
                     </button>
                   </div>
                 </section>
               )}
               {actionErrors[operation.operation_id] && (
-                <p className="mt-2 text-[10px] text-amber-200" role="alert">{actionErrors[operation.operation_id]}</p>
+                <p className="mt-2 text-[10px] text-st-warn" role="alert">{actionErrors[operation.operation_id]}</p>
               )}
             </li>
           )

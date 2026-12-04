@@ -39,8 +39,8 @@ export function StartupScreen({ status, progress, onRetry, onContinue }: {
       </div>
       {slow && (
         <div className="flex flex-wrap justify-center gap-3">
-          <button type="button" className="control rounded-lg px-4 py-2 text-sm" onClick={onRetry}>Try again</button>
-          <button type="button" className="rounded-lg px-4 py-2 text-sm text-[var(--st-text-muted)] hover:text-[var(--st-text)]" onClick={onContinue}>Open app</button>
+          <button type="button" className="st-btn st-btn-ghost" onClick={onContinue}>Open app</button>
+          <button type="button" className="st-btn st-btn-secondary" onClick={onRetry}>Try again</button>
         </div>
       )}
     </main>

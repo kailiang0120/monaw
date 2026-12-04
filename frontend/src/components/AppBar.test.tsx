@@ -61,4 +61,19 @@ describe('AppBar window buttons', () => {
 
     expect(screen.queryByRole('group', { name: 'Window' })).not.toBeInTheDocument()
   })
+
+  it('supports keyboard rename and ignores IME composition Enter', () => {
+    const onRenameConversation = vi.fn().mockResolvedValue(true)
+    render(<AppBar {...props} conversationTitle="Quarterly report" onRenameConversation={onRenameConversation} />)
+
+    const titleButton = screen.getByRole('button', { name: 'Quarterly report' })
+    fireEvent.click(titleButton)
+    const input = screen.getByRole('textbox', { name: 'Conversation title' })
+    fireEvent.change(input, { target: { value: 'New title' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    expect(onRenameConversation).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: false })
+    expect(onRenameConversation).toHaveBeenCalledWith('New title')
+  })
 })

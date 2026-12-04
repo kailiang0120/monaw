@@ -6,6 +6,7 @@ const FOCUSABLE = [
   'input:not([disabled]):not([type="hidden"])',
   'select:not([disabled])',
   'textarea:not([disabled])',
+  'summary',
   '[tabindex]:not([tabindex="-1"])',
 ].join(',')
 
@@ -23,8 +24,28 @@ function isTopmost(dialog: HTMLElement): boolean {
   return !later.some((other) => !other.contains(dialog))
 }
 
+function isVisible(element: HTMLElement, root: HTMLElement): boolean {
+  let current: HTMLElement | null = element
+  while (current) {
+    if (current.hidden || current.hasAttribute('inert')) return false
+    const parentDetails = current.parentElement
+    if (
+      parentDetails instanceof HTMLDetailsElement
+      && !parentDetails.open
+      && current.tagName.toLowerCase() !== 'summary'
+    ) {
+      return false
+    }
+    const style = window.getComputedStyle(current)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    if (current === root) break
+    current = current.parentElement
+  }
+  return true
+}
+
 function focusables(dialog: HTMLElement): HTMLElement[] {
-  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((element) => isVisible(element, dialog))
 }
 
 /** Focus the first candidate that can take focus; hidden ones (e.g. display: none) cannot. */
@@ -76,6 +97,7 @@ export function useModalFocus(dialogRef: RefObject<HTMLElement | null>, { onEsca
       // A native modal owns its focus and Escape, including when nested in Settings.
       if (document.activeElement?.closest('dialog[open]')) return
       if (event.key === 'Escape') {
+        if (event.isComposing || event.keyCode === 229) return
         // A control inside the dialog (a picker, an inline edit) already used this Escape.
         if (event.defaultPrevented) return
         event.preventDefault()
@@ -84,7 +106,7 @@ export function useModalFocus(dialogRef: RefObject<HTMLElement | null>, { onEsca
       }
       if (event.key !== 'Tab') return
       const focused = document.activeElement as HTMLElement | null
-      if (focused?.closest('[role="listbox"]') && !dialog.contains(focused)) return
+      if (focused?.closest('.st-menu, [role="listbox"]') && !dialog.contains(focused)) return
       const controls = focusables(dialog)
       if (controls.length === 0) {
         event.preventDefault()

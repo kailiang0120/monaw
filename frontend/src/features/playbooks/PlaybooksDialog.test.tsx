@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { deletePlaybook, exportPlaybook, fetchPlaybook, fetchPlaybooks, importPlaybook, updatePlaybookDateDefaults, updatePlaybookSemanticRouting, updatePlaybookTriggers, type Playbook, type PlaybookSummary } from '../../lib/api/playbooks'
+import { mockNativeDialog } from '../../test/nativeDialog'
 import { PlaybooksDialog } from './PlaybooksDialog'
 
 vi.mock('../../lib/api/playbooks', () => ({
@@ -16,7 +17,9 @@ const two: Playbook = { ...one, id: 'book-two', name: 'Two', version: 2 }
 const summaries: PlaybookSummary[] = [one, two]
 
 describe('PlaybooksDialog', () => {
-  afterEach(() => { cleanup(); vi.clearAllMocks() })
+  let restoreDialog: (() => void) | undefined
+  beforeEach(() => { restoreDialog = mockNativeDialog() })
+  afterEach(() => { restoreDialog?.(); cleanup(); vi.clearAllMocks() })
 
   it('runs the selected playbook by ID even when trigger intents duplicate', async () => {
     vi.mocked(fetchPlaybooks).mockResolvedValue(summaries)
@@ -92,16 +95,18 @@ describe('PlaybooksDialog', () => {
       .mockRejectedValueOnce(new Error('Version conflict; reload before saving'))
     render(<PlaybooksDialog onClose={vi.fn()} onRunPlaybook={vi.fn()} />)
     fireEvent.click((await screen.findByText('One')).closest('button')!)
-    fireEvent.change(await screen.findByLabelText('Date default for report_date'), { target: { value: 'utc_date' } })
+    const trigger = await screen.findByRole('button', { name: 'Date default for report_date' })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('option', { name: 'Today, UTC' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save date defaults' }))
     expect(await screen.findByRole('status')).toHaveTextContent('Date defaults saved')
     expect(updatePlaybookDateDefaults).toHaveBeenCalledWith('book-one', 1, { report_date: 'utc_date' })
     expect(screen.getByText(/Defaults to today \(UTC\)/)).toBeInTheDocument()
-    const select = screen.getByLabelText('Date default for report_date')
-    fireEvent.change(select, { target: { value: 'local_date' } })
+    fireEvent.click(trigger)
+    fireEvent.click(screen.getByRole('option', { name: 'Today, device local time' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save date defaults' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Version conflict')
-    expect(select).toHaveFocus()
+    expect(trigger).toHaveFocus()
     expect(updatePlaybookDateDefaults).toHaveBeenLastCalledWith('book-one', 2, { report_date: 'local_date' })
   })
 
@@ -168,5 +173,29 @@ describe('PlaybooksDialog', () => {
     await waitFor(() => expect(importPlaybook).toHaveBeenCalledWith(JSON.parse(json)))
     expect(await screen.findByText('Playbook imported.')).toBeInTheDocument()
     expect(screen.getByText('Load report')).toBeInTheDocument()
+  })
+
+  it('closes on Escape and confirms playbook deletion via MessageDialog instead of window.confirm', async () => {
+    vi.mocked(fetchPlaybooks).mockResolvedValue([one])
+    vi.mocked(fetchPlaybook).mockResolvedValue(one)
+    vi.mocked(deletePlaybook).mockResolvedValue(undefined as never)
+    const confirmSpy = vi.spyOn(window, 'confirm')
+    const onClose = vi.fn()
+    render(<PlaybooksDialog onClose={onClose} onRunPlaybook={vi.fn()} />)
+    fireEvent.click((await screen.findByText('One')).closest('button')!)
+    await screen.findByText('Load report')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete playbook' }))
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete playbook?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(deletePlaybook).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete playbook' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(deletePlaybook).toHaveBeenCalledWith('book-one'))
+
+    fireEvent.keyDown(document.activeElement ?? window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 })

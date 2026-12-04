@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import sqlite3
 from types import SimpleNamespace
@@ -1406,6 +1407,104 @@ def test_step_outputs_bind_readonly_json_and_text_forward_in_both_runners():
     assert turn_calls[4]["arguments"]["value"] == f"Answer=42 from {origin}"
 
 
+def test_runtime_values_are_not_reinterpreted_as_template_references():
+    book = {"name": "Literal template text", "trigger_intent": "run literal template test",
+        "parameters_schema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+        "steps": [
+            {"step_id": "source", "tool": "calculator", "args_template": {"expression": "1"},
+             "outputs": {"result": {"from": "text"}}},
+            {"step_id": "sink", "tool": "calculator", "args_template": {
+                "expression": "{{query}}|{{steps.source.result}}"}},
+            {"step_id": "literal", "tool": "calculator", "args_template": {"expression": "{{query}}"}},
+        ]}
+    parameters = {"query": "{{steps.source.result}}"}
+    seen = []
+    async def invoke(tool, args):
+        seen.append(args["expression"])
+        return {"status": "ok", "output": "{{query}}"}
+    assert asyncio.run(replay_playbook(book, parameters, invoke))["status"] == "ok"
+    assert seen == ["1", "{{steps.source.result}}|{{query}}", "{{steps.source.result}}"]
+
+    calls = []
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        async def replay_playbook_steps(self, entries):
+            calls.append(entries[0]["arguments"]["expression"])
+            return [{"status": "complete", "output": "{{query}}"}]
+    assert asyncio.run(replay_in_turn(book, parameters, Runner()))["status"] == "ok"
+    assert calls == seen
+
+
+def test_url_assertion_parameter_preflight_stops_before_any_action():
+    book = {"name": "Assertion parameters", "trigger_intent": "check assertion parameters",
+        "parameters_schema": {"type": "object", "properties": {
+            "expected": {"type": "string"}, "numeric": {"type": "integer"}}},
+        "steps": [{"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": "https://example.test"},
+                   "assertions": [{"type": "url_contains", "origin": "https://example.test", "value": "{{expected}}"}]}]}
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            self.calls.extend(entries)
+            return [{"status": "complete", "output": "{}"}]
+    runner = Runner()
+    result = asyncio.run(replay_in_turn(book, {}, runner))
+    assert result["status"] == "error" and result["no_actions_run"] is True
+    assert runner.calls == []
+    book["steps"][0]["assertions"][0]["value"] = "{{numeric}}"
+    result = asyncio.run(replay_in_turn(book, {"numeric": 7}, runner))
+    assert result["status"] == "error" and result["no_actions_run"] is True
+    assert runner.calls == []
+    invoked = []
+    async def invoke(tool, args):
+        invoked.append((tool, args))
+        return {"status": "ok"}
+    result = asyncio.run(replay_playbook(book, {"numeric": 7}, invoke))
+    assert result["status"] == "error" and result["no_actions_run"] is True
+    assert "require the turn replay runner" in result["error"] and invoked == []
+
+
+def test_assertion_parameter_text_is_not_interpreted_as_step_output():
+    origin = "https://example.test"
+    book = {"name": "Literal assertion", "trigger_intent": "check literal assertion",
+        "parameters_schema": {"type": "object", "properties": {"expected": {"type": "string"}}, "required": ["expected"]},
+        "steps": [
+            {"step_id": "source", "tool": "calculator", "args_template": {"expression": "1"},
+             "outputs": {"path": {"from": "text"}}},
+            {"step_id": "open", "tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin},
+             "assertions": [{"type": "url_contains", "origin": origin, "value": "{{expected}}"}]},
+        ]}
+    class Runner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        async def replay_playbook_steps(self, entries):
+            name = entries[0]["name"]
+            if name == "calculator":
+                output = "/success"
+            elif name.endswith("new_page"):
+                output = json.dumps({"structured_content": {"page_id": 7}})
+            else:
+                output = json.dumps({"structured_content": {"page_id": 7, "origin": origin,
+                    "url": origin + "/success", "phantom": True}})
+            return [{"status": "complete", "output": output}]
+    result = asyncio.run(replay_in_turn(book, {"expected": "{{steps.source.path}}"}, Runner()))
+    assert result["status"] == "needs_review"
+
+
+def test_step_output_pattern_timeout_stops_before_later_actions():
+    book = {"name": "Bounded pattern", "trigger_intent": "check bounded pattern", "steps": [
+        {"step_id": "source", "tool": "calculator", "args_template": {"expression": "1"},
+         "outputs": {"value": {"from": "text", "max_length": 1000, "pattern": "(a|aa)+$"}}},
+        {"step_id": "later", "tool": "calculator", "args_template": {"expression": "{{steps.source.value}}"}},
+    ]}
+    called = []
+    async def invoke(tool, args):
+        called.append((tool, args))
+        return {"status": "ok", "output": "a" * 600 + "!"}
+    result = asyncio.run(replay_playbook(book, {}, invoke))
+    assert result["status"] == "error" and "matching time limit" in result["error"]
+    assert len(called) == 1
+
+
 def test_step_outputs_reject_unsafe_bindings_and_compiler_inventions():
     origin = "https://example.test"
     with pytest.raises(ValueError, match="cannot export"):
@@ -1463,6 +1562,38 @@ def test_step_outputs_reject_unsafe_bindings_and_compiler_inventions():
     called.clear()
     assert asyncio.run(replay_playbook(secret_book, {}, length_invoke))["status"] == "error"
     assert called == ["calculator"]
+
+    # The turn runner reads its redacted history. Never pass a redaction
+    # marker, including one embedded in an otherwise valid value, to an action.
+    for redacted in ("[REDACTED]", "prefix-[redacted]-suffix", "[REDACTED PRIVATE KEY]", "api_key=my-secret-value"):
+        called.clear()
+        async def redacted_invoke(tool, _args):
+            called.append(tool)
+            return {"status": "ok", "output": redacted}
+        result = asyncio.run(replay_playbook(secret_book, {}, redacted_invoke))
+        assert result["status"] == "error" and called == ["calculator"]
+
+    class RedactedRunner:
+        lifecycle = SimpleNamespace(review_requested=False)
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            self.calls.extend(entries)
+            return [{"status": "complete", "output": "[REDACTED]"}]
+    runner = RedactedRunner()
+    result = asyncio.run(replay_in_turn(secret_book, {}, runner))
+    assert result["status"] == "error"
+    assert [entry["name"] for entry in runner.calls] == ["calculator"]
+    json_book = copy.deepcopy(secret_book)
+    json_book["steps"][0]["outputs"]["val"] = {"from": "json_path", "path": ["result"]}
+    class RedactedJsonRunner(RedactedRunner):
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            self.calls.extend(entries)
+            return [{"status": "complete", "output": json.dumps({"result": "[REDACTED]"})}]
+    json_runner = RedactedJsonRunner()
+    result = asyncio.run(replay_in_turn(json_book, {}, json_runner))
+    assert result["status"] == "error"
+    assert [entry["name"] for entry in json_runner.calls] == ["calculator"]
 
     from app.agent.playbooks import _check_bound_new_page_url
     injection_book = {
@@ -1630,3 +1761,331 @@ def test_steering_before_fallback_or_repair_stops_cleanly_without_calling_model(
     result = asyncio.run(replay_in_turn(book, {}, runner))
     assert result["status"] == "error"
     assert runner.names == ["mcp__chrome-devtools__new_page", "mcp__chrome-devtools__click"]
+
+
+def test_browser_extension_disconnect_pre_and_post_dispatch_never_repeats_actions():
+    from app.skills.browser_use.extension.bridge import ExtensionError
+    from app.skills.browser_use.extension.dom_inspection import ACTION_TARGET, LOCATOR_FACTS, READ_ELEMENT
+    from app.skills.browser_use.extension.page_state import PAGE_STATE
+    from app.skills.browser_use.extension.session import ToolError
+    from app.skills.browser_use.extension.toolset import ActionPreflightError, BrowserTools, _TARGET_FACTS
+
+    origin = "https://example.test"
+
+    def _ax(node_id, role, name="", children=(), backend=None, parent=None):
+        node = {"nodeId": str(node_id), "role": {"value": role}, "name": {"value": name}, "ignored": False,
+                "childIds": [str(c) for c in children], "properties": []}
+        if backend is not None:
+            node["backendDOMNodeId"] = backend
+        if parent is not None:
+            node["parentId"] = str(parent)
+        return node
+
+    class DisconnectingBridge:
+        def __init__(self, fail_on: str):
+            self.connected = True
+            self.fail_on = fail_on
+            self.listeners = []
+            self.mouse_presses = 0
+            self.new_pages = 0
+            self.current_tool = ""
+            self.url = origin + "/"
+            self.tabs = []
+
+        def add_listener(self, listener):
+            self.listeners.append(listener)
+
+        def emit(self, method, params, tab_id):
+            for listener in self.listeners:
+                listener({"type": "event", "event": "cdp", "tabId": tab_id, "method": method, "params": params})
+
+        async def request(self, method, params=None, *, timeout=30.0):
+            params = params or {}
+            if self.fail_on == "pre_click_list_tabs" and self.current_tool == "click" and method == "tabs.list":
+                self.connected = False
+                raise ExtensionError("disconnected", "Extension disconnected")
+            if method == "tabs.list":
+                return list(self.tabs)
+            if method == "tabs.create":
+                self.new_pages += 1
+                tab = {"id": 8, "url": "about:blank", "title": "", "active": False, "focusedWindow": False, "phantom": True}
+                self.tabs.append(tab)
+                return tab
+            assert method == "cdp"
+            cdp, args = params["method"], params["params"]
+            if self.fail_on == "get_page_info" and self.mouse_presses >= 1 and cdp == "Runtime.evaluate" and args["expression"] == PAGE_STATE:
+                self.connected = False
+                raise ExtensionError("disconnected", "Extension disconnected")
+            if self.fail_on == "resolve_locator" and self.mouse_presses >= 1 and cdp == "Accessibility.getFullAXTree":
+                self.connected = False
+                raise ExtensionError("disconnected", "Extension disconnected")
+            if cdp == "Input.dispatchMouseEvent" and args.get("type") == "mousePressed":
+                self.mouse_presses += 1
+                if self.fail_on == "mid_click_dispatch":
+                    self.connected = False
+                    raise ExtensionError("disconnected", "Extension disconnected during click")
+            if cdp == "Page.getFrameTree":
+                return {"frameTree": {"frame": {"id": "F1", "loaderId": "L1", "url": self.url}}}
+            if cdp == "Page.getLayoutMetrics":
+                return {"cssLayoutViewport": {"clientWidth": 800, "clientHeight": 600}}
+            if cdp == "Page.createIsolatedWorld":
+                return {"executionContextId": 1}
+            if cdp == "Accessibility.getFullAXTree":
+                return {"nodes": [
+                    _ax(1, "RootWebArea", "Example", children=[2], backend=1),
+                    _ax(2, "button", "Save", parent=1, backend=11),
+                ]}
+            if cdp == "DOM.getContentQuads":
+                return {"quads": [[10, 20, 110, 20, 110, 60, 10, 60]]}
+            if cdp == "DOM.resolveNode":
+                return {"object": {"objectId": f"obj-{args['backendNodeId']}"}}
+            if cdp == "Runtime.callFunctionOn":
+                fn = args["functionDeclaration"]
+                if fn == _TARGET_FACTS:
+                    return {"result": {"value": {"tag": "button", "attached": True, "frame_url": self.url}}}
+                if fn == LOCATOR_FACTS:
+                    return {"result": {"value": {"css_selector": "#save", "xpath": "/html/body/button", "tag": "button", "sensitive": False}}}
+                if fn in {READ_ELEMENT, ACTION_TARGET}:
+                    return {"result": {"value": {"attached": True, "visible": True, "enabled": True, "ready": True, "bounds": {"x": 10, "y": 20, "width": 100, "height": 40}}}}
+                return {"result": {"value": True}}
+            if cdp == "Runtime.evaluate":
+                if args["expression"] == "document.readyState":
+                    return {"result": {"value": "complete"}}
+                if args["expression"] == PAGE_STATE:
+                    return {"result": {"value": {"document": "L1", "revision": 0, "url": self.url, "width": 800, "height": 600, "scale": 1}}}
+                if args["expression"] == "location.href":
+                    return {"result": {"value": self.url}}
+                return {"result": {"value": True}}
+            if cdp == "Page.navigate":
+                self.tabs[0]["url"] = self.url
+                self.emit("Page.frameNavigated", {"frame": {"id": "F1", "loaderId": "L1", "url": self.url}}, params["tabId"])
+                asyncio.get_running_loop().call_soon(self.emit, "Page.loadEventFired", {}, params["tabId"])
+                return {"frameId": "F1", "loaderId": "L1"}
+            return {}
+
+    def _run_disconnect(fail_on: str, assertions: list[dict] | None = None):
+        bridge = DisconnectingBridge(fail_on)
+        tools = BrowserTools(bridge, require_authorization=True)
+
+        class Model:
+            calls = 0
+            async def chat(self, **_kwargs):
+                self.calls += 1
+                return "{}"
+
+        class Runner:
+            lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+            llm_client = Model()
+            async def replay_playbook_steps(self, calls):
+                call = calls[0]
+                short = call["name"].removeprefix("mcp__chrome-devtools__")
+                args = call["arguments"]
+                bridge.current_tool = short
+                try:
+                    ctx = (await tools.call("__monaw_action_context", {"tool_name": short, "arguments": args})).structured_content["browser_action_context"]
+                    out = await tools.call(short, {**args, "__monaw_authorization": ctx})
+                    structured = dict(out.structured_content)
+                    if out.action_outcome is not None:
+                        structured["action_outcome"] = out.action_outcome
+                    return [{"status": "complete", "output": json.dumps({
+                        "structured_content": structured, "is_error": out.is_error,
+                        "content": [{"type": "text", "text": line} for line in out.lines],
+                    })}]
+                except ActionPreflightError as exc:
+                    return [{"status": "complete", "output": json.dumps({"is_error": True,
+                        "structured_content": {"action_preflight_failure": {"reason_code": exc.reason_code, "action_executed": False}}})}]
+                except (ToolError, ExtensionError) as exc:
+                    return [{"status": "complete", "output": json.dumps({"is_error": True,
+                        "content": [{"type": "text", "text": str(exc)}]})}]
+
+        book = {"name": "Disconnect test", "trigger_intent": "disconnect test", "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True, "includeSnapshot": False}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {
+                "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}, "includeSnapshot": False},
+             "locators": {"secondary": {"origin": origin, "role": "button", "name": "Save backup"}},
+             "assertions": assertions or []},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {
+                "pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}, "includeSnapshot": False}},
+        ]}
+        runner = Runner()
+        result = asyncio.run(replay_in_turn(book, {}, runner))
+        return result, bridge, runner
+
+    pre_result, pre_bridge, pre_runner = _run_disconnect("pre_click_list_tabs")
+    assert pre_result["status"] == "error"
+    assert pre_result["failed_step"] == 1
+    assert pre_bridge.new_pages == 1
+    assert pre_bridge.mouse_presses == 0
+    assert pre_runner.llm_client.calls == 0
+
+    mid_result, mid_bridge, mid_runner = _run_disconnect("mid_click_dispatch")
+    assert mid_result["status"] == "needs_review"
+    assert mid_result["failed_step"] == 1
+    assert mid_bridge.new_pages == 1
+    assert mid_bridge.mouse_presses == 1
+    assert mid_runner.llm_client.calls == 0
+
+    url_result, url_bridge, url_runner = _run_disconnect("get_page_info", [{"type": "url_contains", "origin": origin, "value": "/"}])
+    assert url_result["status"] == "needs_review"
+    assert url_bridge.mouse_presses == 1
+    assert url_runner.llm_client.calls == 0
+
+    elem_result, elem_bridge, elem_runner = _run_disconnect("resolve_locator", [{"type": "element_exists", "locator": {"origin": origin, "role": "button", "name": "Save"}}])
+    assert elem_result["status"] == "needs_review"
+    assert elem_bridge.mouse_presses == 1
+    assert elem_runner.llm_client.calls == 0
+
+
+def test_permission_revocation_during_replay_assertions_and_repair_never_repeats_actions():
+    from app.agent.playbooks import _repair_assertion_locator_once, _repair_browser_locator_once, _repair_desktop_locator_once
+
+    origin = "https://example.test"
+    book = {"name": "Revoke", "trigger_intent": "revoke test", "steps": [
+        {"step_id": "s0", "tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+        {"step_id": "s1", "tool": "mcp__chrome-devtools__fill", "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "cssSelector": "#name"}, "value": "x"}},
+        {"step_id": "s2", "tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}}},
+        {"step_id": "s3", "tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "After"}}},
+    ]}
+
+    class Model:
+        calls = 0
+        _supports_vision = True
+        async def chat(self, **_kwargs):
+            self.calls += 1
+            return "{}"
+
+    class MidRevokeRunner:
+        lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+        llm_client = Model()
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            call = entries[0]
+            self.calls.append(call["name"])
+            if call["name"].endswith("new_page"):
+                return [{"status": "complete", "output": json.dumps({"structured_content": {"page_id": 4}})}]
+            if call["name"].endswith("fill"):
+                return [{"status": "complete", "output": json.dumps({"status": "ok"})}]
+            return [{"status": "blocked", "output": json.dumps({"status": "blocked", "reason_code": "domain_not_allowed"})}]
+
+    revoke_runner = MidRevokeRunner()
+    revoked = asyncio.run(replay_in_turn(book, {}, revoke_runner))
+    assert revoked["status"] == "error" and revoked["failed_step"] == 2
+    assert revoke_runner.calls == ["mcp__chrome-devtools__new_page", "mcp__chrome-devtools__fill", "mcp__chrome-devtools__click"]
+    assert revoke_runner.llm_client.calls == 0
+
+    # Permission revocation or disconnect during repair screenshot must abort without calling the model or retrying.
+    for blocked_output in (
+        {"status": "blocked", "output": json.dumps({"status": "blocked", "reason_code": "permission_denied"})},
+        {"status": "error", "output": json.dumps({"status": "blocked", "reason_code": "browser_runtime_context_unavailable"})},
+    ):
+        class BrowserHealRunner:
+            lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+            llm_client = Model()
+            calls = []
+            async def replay_playbook_steps(self, entries):
+                name = entries[0]["name"]
+                self.calls.append(name)
+                if name.endswith("take_snapshot"):
+                    return [{"status": "complete", "output": json.dumps({"content": [{"type": "text", "text": "button Save"}]})}]
+                return [blocked_output]
+
+        heal_runner = BrowserHealRunner()
+        failed_preflight = {"output": json.dumps({"is_error": True, "structured_content": {
+            "action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False}}})}
+        assert asyncio.run(_repair_browser_locator_once(book["steps"][2], {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}}, failed_preflight, heal_runner, 4, 2)) is None
+        assert heal_runner.llm_client.calls == 0
+        assert not any(name.endswith("click") for name in heal_runner.calls)
+
+        assert asyncio.run(_repair_assertion_locator_once(
+            {"step_id": "s2", "description": "check"}, {"origin": origin, "cssSelector": "#old"},
+            {"origin": origin, "role": "status", "name": "Done"}, heal_runner, 4, [],
+        )) is None
+        assert heal_runner.llm_client.calls == 0
+
+    class SnapshotErrorRunner:
+        lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+        llm_client = Model()
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            self.calls.append(entries[0]["name"])
+            return [{"status": "complete", "output": json.dumps({"is_error": True, "content": [{"type": "text", "text": "The Monaw Chrome extension disconnected."}]})}]
+
+    snap_err_runner = SnapshotErrorRunner()
+    failed_preflight = {"output": json.dumps({"is_error": True, "structured_content": {
+        "action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False}}})}
+    assert asyncio.run(_repair_browser_locator_once(book["steps"][2], {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}}, failed_preflight, snap_err_runner, 4, 2)) is None
+    assert snap_err_runner.llm_client.calls == 0
+    assert snap_err_runner.calls == ["mcp__chrome-devtools__take_snapshot"]
+
+    class DesktopHealRunner:
+        lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+        llm_client = Model()
+        async def replay_playbook_steps(self, _entries):
+            return [{"status": "blocked", "output": json.dumps({"status": "blocked", "reason_code": "permission_denied"})}]
+
+    desktop_runner = DesktopHealRunner()
+    assert asyncio.run(_repair_desktop_locator_once(
+        {"desktop_target": {"process_name": "app.exe", "title": "App"},
+         "element_locator": {"automation_id": "old", "control_type": "Button"},
+         "action": {"type": "invoke"}},
+        [{"automation_id": "new", "control_type": "Button", "name": "Save"}],
+        desktop_runner,
+        window={"hwnd": 1, "pid": 2, "process_create_time": 3.0, "process_name": "app.exe", "title": "App"},
+    )) is None
+    assert desktop_runner.llm_client.calls == 0
+
+    # Interruption arriving during repair verification must stop before retry dispatch.
+    class PauseAtVerifyRunner:
+        lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+        llm_client = type("M", (), {"_supports_vision": False, "chat": staticmethod(
+            lambda **_k: asyncio.sleep(0, result=json.dumps({"locator": {"origin": origin, "role": "button", "name": "New"}}))
+        )})()
+        calls = []
+        async def replay_playbook_steps(self, entries):
+            name = entries[0]["name"]
+            self.calls.append(name)
+            if name.endswith("take_snapshot"):
+                return [{"status": "complete", "output": json.dumps({"content": [{"type": "text", "text": "button New"}]})}]
+            if name.endswith("resolve_locator"):
+                self.lifecycle.pause_requested = True
+                return [{"status": "complete", "output": json.dumps({"structured_content": {"resolved_locator": {"origin": origin, "uid": "fresh"}}})}]
+            pytest.fail("retry click must not dispatch after pause")
+
+    pause_runner = PauseAtVerifyRunner()
+    assert asyncio.run(_repair_browser_locator_once(
+        book["steps"][2], {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Old"}},
+        {"output": json.dumps({"is_error": True, "structured_content": {
+            "action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False}}})},
+        pause_runner, 4, 2,
+    )) is None
+    assert pause_runner.calls == ["mcp__chrome-devtools__take_snapshot", "mcp__chrome-devtools__resolve_locator"]
+
+    # Permission revocation during post-action assertions must stop for review without repeating click.
+    for assertion in (
+        {"type": "url_contains", "origin": origin, "value": "/done"},
+        {"type": "element_exists", "locator": {"origin": origin, "role": "status", "name": "Done"}},
+    ):
+        assert_book = {
+            "name": "Assert revoke", "trigger_intent": "assert revoke",
+            "steps": [
+                {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+                {"tool": "mcp__chrome-devtools__click",
+                 "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Save"}},
+                 "assertions": [assertion]},
+            ],
+        }
+        class AssertRevokeRunner:
+            lifecycle = SimpleNamespace(review_requested=False, pause_requested=False)
+            calls = []
+            async def replay_playbook_steps(self, entries):
+                name = entries[0]["name"]
+                self.calls.append(name)
+                if name.endswith("new_page"):
+                    return [{"status": "complete", "output": json.dumps({"structured_content": {"page_id": 9}})}]
+                if name.endswith("click"):
+                    return [{"status": "complete", "output": json.dumps({"status": "ok"})}]
+                return [{"status": "blocked", "output": json.dumps({"status": "blocked", "reason_code": "permission_denied"})}]
+        ar = AssertRevokeRunner()
+        res = asyncio.run(replay_in_turn(assert_book, {}, ar))
+        assert res["status"] == "needs_review"
+        assert ar.calls.count("mcp__chrome-devtools__click") == 1

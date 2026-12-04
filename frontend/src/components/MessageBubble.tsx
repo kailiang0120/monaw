@@ -2,13 +2,13 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { ActionApprovalCard } from './ActionApprovalCard'
+import { ApprovalActions, useApprovalDecision } from './ApprovalActions'
 import { BrowserVerificationStatus } from './BrowserVerificationStatus'
 import { browserActionOutcome } from '../lib/browserAction'
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  CircleDashed,
   ChevronDown,
   ChevronRight,
   Download,
@@ -18,7 +18,6 @@ import {
   Play,
   SquareTerminal,
   Wrench,
-  X,
   XCircle,
 } from 'lucide-react'
 import mascotAlert from '../assets/mascots/alert.gif'
@@ -33,7 +32,6 @@ import { FileChangePreview, type FileChangePreviewData } from './FileChangePrevi
 import { TurnChanges } from './TurnChanges'
 import { FoldableMessage } from './FoldableMessage'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
-import { approveTicket, rejectTicket } from '../lib/api/approvals'
 import { fetchMessageToolCalls } from '../lib/api/conversations'
 import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
 import { chatMarkdownUrlTransform, resolveChatLink } from '../lib/chatLinks'
@@ -159,17 +157,23 @@ export const MessageBubble = memo(function MessageBubble({
   const previewDialog = previewAttachment
     ? <ImagePreviewDialog attachment={previewAttachment} onClose={closePreview} />
     : null
+  const visibleContent = message.previewContent || message.content
+  const hasBody = visibleContent.trim().length > 0
+  const formattedContent = useMemo(
+    () => (!isUser && hasBody ? cachedFormatAgentResponse({ ...message, content: visibleContent }) : ''),
+    [hasBody, isUser, message, visibleContent],
+  )
 
   if (isUser) {
     return (
       <div className="mb-2 flex justify-end animate-slide-up">
-        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-accent px-3.5 py-2 text-sm leading-relaxed text-white shadow-lg shadow-accent/10">
+        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-accent px-3.5 py-2 text-sm leading-relaxed text-accent-on shadow-sm">
           <FoldableMessage content={message.content} eligible={foldLongContent}>
             <div className="whitespace-pre-wrap break-words">{message.content}</div>
           </FoldableMessage>
           <AttachmentStrip attachments={message.attachments} compact onPreview={setPreviewAttachment} />
           {message.steeringStatus && (
-            <p className="mt-1 text-[10px] text-white">
+            <p className="mt-1 text-[10px] text-accent-on">
               {message.steeringStatus === 'applied' ? 'Applied to the running task' : 'Waiting for the next step'}
             </p>
           )}
@@ -178,13 +182,6 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
     )
   }
-
-  const visibleContent = message.previewContent || message.content
-  const hasBody = visibleContent.trim().length > 0
-  const formattedContent = useMemo(
-    () => (hasBody ? cachedFormatAgentResponse({ ...message, content: visibleContent }) : ''),
-    [hasBody, message, visibleContent],
-  )
   const runStatus = message.streaming ? 'streaming' : message.runStatus ?? 'complete'
   const mascotSrc = runStatus === 'streaming' ? mascotThinking
     : runStatus === 'complete' ? mascotSuccess
@@ -200,7 +197,7 @@ export const MessageBubble = memo(function MessageBubble({
 
   return (
     <article className="mb-5 space-y-2.5" aria-label={`${assistantLabel} response`}>
-      <div className="flex items-center gap-2 border-b border-white/[0.08] pb-1.5">
+      <div className="flex items-center gap-2 border-b border-st-border pb-1.5">
         <picture className="h-7 w-7 shrink-0" >
           <source media="(prefers-reduced-motion: reduce)" srcSet={mascotStillSrc} />
           <img src={mascotSrc} alt={`${assistantLabel} mascot`} className="h-full w-full object-contain" draggable={false} />
@@ -212,25 +209,25 @@ export const MessageBubble = memo(function MessageBubble({
             startedAtMs={message.responseStartedAtMs}
             durationMs={message.responseDurationMs}
           />
-        ) : <span className="text-xs text-neutral-500">{assistantLabel}</span>}
+        ) : <span className="text-xs text-st-text-faint">{assistantLabel}</span>}
       </div>
 
       {displayActivities.map((item) => item.type === 'progress'
-        ? <p key={item.id} className="text-sm leading-relaxed text-neutral-300" role="status" aria-live="polite">{item.content}</p>
+        ? <p key={item.id} className="text-sm leading-relaxed text-st-text-muted" role="status" aria-live="polite">{item.content}</p>
         : <ToolActivityGroup key={item.id} messageId={message.id} toolCalls={item.toolCalls} />)}
 
       {message.playbookRun && (
-        <section className="rounded-lg border border-white/[0.08] bg-white/[0.025] px-3 py-2 text-xs" aria-label="Playbook replay status" role="status" aria-live="polite">
-          <p className={message.playbookRun.status === 'error' ? 'text-red-300' : message.playbookRun.status === 'needs_review' ? 'text-amber-200' : message.playbookRun.status === 'ok' ? 'text-emerald-200' : 'text-neutral-300'}>
+        <section className="rounded-lg border border-st-border bg-st-sunken px-3 py-2 text-xs" aria-label="Playbook replay status" role="status" aria-live="polite">
+          <p className={message.playbookRun.status === 'error' ? 'text-st-danger' : message.playbookRun.status === 'needs_review' ? 'text-st-warn' : message.playbookRun.status === 'ok' ? 'text-st-ok' : 'text-st-text-muted'}>
             {message.playbookRun.status === 'running' ? `Running playbook${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
               : message.playbookRun.status === 'ok' ? `Playbook completed${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
                 : message.playbookRun.status === 'cancelled' ? 'Playbook stopped for a new instruction'
                 : message.playbookRun.status === 'needs_review' ? `Playbook needs review${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`
                   : `Playbook stopped with an error${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`}
           </p>
-          {message.playbookRun.match === 'semantic' && <p className="mt-1 text-neutral-400">Matched by meaning using the model.</p>}
+          {message.playbookRun.match === 'semantic' && <p className="mt-1 text-st-text-muted">Matched by meaning using the model.</p>}
           {message.playbookRun.healedSteps.length > 0 && (
-            <p className="mt-1 text-neutral-400">
+            <p className="mt-1 text-st-text-muted">
               Repaired steps: {message.playbookRun.healedSteps.map(({ step, version }) => `${step + 1} (version ${version})`).join(', ')}
             </p>
           )}
@@ -238,7 +235,7 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       {(runStatus === 'paused' || runStatus === 'error') && (
-        <p className={runStatus === 'error' ? 'text-xs text-red-300' : 'text-xs text-amber-300'}>
+        <p className={runStatus === 'error' ? 'text-xs text-st-danger' : 'text-xs text-st-warn'}>
           {runStatus === 'error' ? 'Stopped with an error' : 'Paused'}
         </p>
       )}
@@ -253,14 +250,14 @@ export const MessageBubble = memo(function MessageBubble({
 
       {hasBody && (
         <FoldableMessage content={visibleContent} eligible={foldLongContent && !message.streaming}>
-          <div className="agent-prose max-w-none text-sm leading-relaxed text-neutral-200">
+          <div className="agent-prose max-w-none text-sm leading-relaxed text-st-text">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               urlTransform={chatMarkdownUrlTransform}
               components={{
                 pre({ children }) {
                   return (
-                    <pre className="my-4 overflow-x-auto rounded-xl border border-white/[0.08] bg-black/30 p-4">
+                    <pre className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken p-4">
                       {children}
                     </pre>
                   )
@@ -270,7 +267,7 @@ export const MessageBubble = memo(function MessageBubble({
                   if (isInline) {
                     return (
                       <code
-                        className="rounded-md border border-white/[0.08] bg-white/[0.06] px-1.5 py-0.5 font-mono text-xs code-token"
+                        className="rounded-md border border-st-border bg-st-muted px-1.5 py-0.5 font-mono text-xs code-token"
                         {...props}
                       >
                         {children}
@@ -279,15 +276,15 @@ export const MessageBubble = memo(function MessageBubble({
                   }
 
                   return (
-                    <code className={`font-mono text-xs text-neutral-200 ${className ?? ''}`} {...props}>
+                    <code className={`font-mono text-xs text-st-text ${className ?? ''}`} {...props}>
                       {children}
                     </code>
                   )
                 },
                 table({ children }) {
                   return (
-                    <div className="my-4 overflow-x-auto rounded-xl border border-white/[0.08] bg-white/[0.025]">
-                      <table className="min-w-full border-collapse text-left text-xs text-neutral-200">
+                    <div className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken">
+                      <table className="min-w-full border-collapse text-left text-xs text-st-text">
                         {children}
                       </table>
                     </div>
@@ -295,14 +292,14 @@ export const MessageBubble = memo(function MessageBubble({
                 },
                 th({ children }) {
                   return (
-                    <th className="border-b border-white/[0.08] bg-white/[0.04] px-3 py-2 font-semibold text-neutral-100">
+                    <th className="border-b border-st-border bg-st-muted px-3 py-2 font-semibold text-st-text">
                       {children}
                     </th>
                   )
                 },
                 td({ children }) {
                   return (
-                    <td className="border-t border-white/[0.06] px-3 py-2 align-top">
+                    <td className="border-t border-st-border px-3 py-2 align-top">
                       {children}
                     </td>
                   )
@@ -393,7 +390,7 @@ function WorkDuration({
   const label = `${activity}${duration ? ` for ${duration}` : ''}`
 
   return (
-    <div className="text-xs text-neutral-500" role="status" aria-live="off">
+    <div className="text-xs tabular-nums text-st-text-faint" role="status" aria-live="off">
       {label}
     </div>
   )
@@ -435,16 +432,16 @@ function AttachmentStrip({
               type="button"
               key={attachment.id}
               onClick={() => void downloadAttachment(attachment)}
-              className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition-colors ${
+              className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)] ${
                 compact
-                  ? 'bg-black/15 text-white/85 hover:bg-black/25'
-                  : 'border border-white/[0.08] bg-white/[0.03] text-neutral-400 hover:border-white/[0.14] hover:text-neutral-200'
+                  ? 'user-bubble-chip'
+                  : 'border border-st-border bg-st-sunken text-st-text-muted hover:border-st-border-strong hover:text-st-text'
               }`}
               title={attachment.path}
             >
               <FileText size={12} className="shrink-0" />
               <span className="truncate">{attachment.name}</span>
-              {!compact && <Download size={11} className="shrink-0 text-neutral-600" />}
+              {!compact && <Download size={11} className="shrink-0 text-st-text-faint" />}
             </button>
           ))}
         </div>
@@ -497,17 +494,17 @@ function ImageAttachmentCard({
     <button
       type="button"
       onClick={() => onPreview(attachment)}
-      className={`group block shrink-0 overflow-hidden rounded-xl border transition-colors ${
+      className={`group block shrink-0 overflow-hidden rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)] ${
         compact
-          ? 'w-36 border-white/15 bg-black/10 hover:bg-black/15'
-          : 'w-44 border-white/[0.08] bg-white/[0.025] hover:border-white/[0.16] hover:bg-white/[0.04]'
+          ? 'user-bubble-media w-36'
+          : 'w-44 border-st-border bg-st-sunken hover:border-st-border-strong hover:bg-st-hover'
       }`}
       title="Open image preview"
       aria-label={`Open image ${attachment.name}`}
     >
       <span
-        className={`relative flex w-full items-center justify-center overflow-hidden bg-black/25 ${
-          compact ? 'h-24' : 'h-32'
+        className={`relative flex w-full items-center justify-center overflow-hidden ${
+          compact ? 'user-bubble-media-frame h-24' : 'h-32 bg-st-sunken'
         }`}
       >
         {!previewFailed && previewHref ? (
@@ -531,13 +528,13 @@ function ImageAttachmentCard({
           />
         ) : previewFailed ? (
           <span className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
-            <Image size={24} className={compact ? 'text-white/70' : 'text-neutral-500'} aria-hidden />
-            <span className={compact ? 'text-[11px] text-white/80' : 'text-[11px] text-neutral-400'}>
+            <Image size={24} className={compact ? 'opacity-80' : 'text-st-text-faint'} aria-hidden />
+            <span className={compact ? 'text-[11px]' : 'text-[11px] text-st-text-muted'}>
               Preview unavailable
             </span>
           </span>
         ) : (
-          <Loader2 size={20} className="animate-spin text-neutral-500" aria-label="Loading preview" />
+          <Loader2 size={20} className="animate-spin text-st-text-faint" aria-label="Loading preview" />
         )}
       </span>
     </button>
@@ -569,7 +566,7 @@ function ToolActivityGroup({
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-neutral-400 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/30"
+        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
       >
         {allCommands ? <SquareTerminal size={14} className="shrink-0" aria-hidden />
           : <Wrench size={14} className="shrink-0" aria-hidden />}
@@ -594,7 +591,7 @@ function callRanOnHost(toolCall: ToolCall): boolean {
 
 function HostBadge() {
   return (
-    <span className="status-pill shrink-0 border-amber-400/20 bg-amber-400/10 text-amber-200">
+    <span className="status-pill shrink-0 border-st-warn-border bg-st-warn-soft text-st-warn">
       On your PC
     </span>
   )
@@ -621,12 +618,12 @@ function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatu
     return <Loader2 className="shrink-0 animate-spin text-accent-light" size={13} aria-hidden />
   }
   if (status === 'error') {
-    return <XCircle className="shrink-0 text-red-300" size={13} aria-hidden />
+    return <XCircle className="shrink-0 text-st-danger" size={13} aria-hidden />
   }
   if (status === 'finished') {
-    return <Check className="shrink-0 text-emerald-300" size={13} aria-hidden />
+    return <Check className="shrink-0 text-st-ok" size={13} aria-hidden />
   }
-  return <Wrench className="shrink-0 text-neutral-500" size={13} aria-hidden />
+  return <Wrench className="shrink-0 text-st-text-faint" size={13} aria-hidden />
 }
 
 function toolInputSummary(toolCall: ToolCall): string {
@@ -750,32 +747,32 @@ function ToolCallScroller({
         return (
             <li
               key={key}
-              className={`min-w-0 overflow-hidden rounded-lg border ${isExpanded ? 'mb-2 border-white/[0.06] bg-black/15' : 'border-transparent'}`}
+              className={`min-w-0 overflow-hidden rounded-lg border ${isExpanded ? 'mb-2 border-st-border bg-st-sunken' : 'border-transparent'}`}
             >
               <button
                 type="button"
                 aria-expanded={isExpanded}
                 onClick={() => setExpandedId(isExpanded ? null : key)}
-                className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/30"
+                className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
                 title={label}
               >
                 {/^(?:exec|exec_)/.test(toolCall.tool)
-                  ? <SquareTerminal size={13} className="shrink-0 text-neutral-500" aria-hidden />
-                  : <Wrench size={13} className="shrink-0 text-neutral-500" aria-hidden />}
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-neutral-400">{label}</span>
+                  ? <SquareTerminal size={13} className="shrink-0 text-st-text-faint" aria-hidden />
+                  : <Wrench size={13} className="shrink-0 text-st-text-faint" aria-hidden />}
+                <span className="min-w-0 flex-1 truncate font-mono text-xs text-st-text-muted">{label}</span>
                 {callRanOnHost(toolCall) && <HostBadge />}
                 {outcome && !toolCall.pending ? <BrowserVerificationStatus outcome={outcome} /> : <ToolTabStatusIcon status={status} />}
-                <span className="shrink-0 text-neutral-600" aria-hidden>
+                <span className="shrink-0 text-st-text-faint" aria-hidden>
                   {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </span>
               </button>
               {isExpanded && (
-                <div className="space-y-3 border-t border-white/[0.06] px-2.5 py-2.5">
+                <div className="space-y-3 border-t border-st-border px-2.5 py-2.5">
                   {toolCall.previewOnly && loadingDetails && (
-                    <p className="text-[11px] italic text-neutral-500">Loading full tool details...</p>
+                    <p className="text-[11px] italic text-st-text-faint">Loading full tool details...</p>
                   )}
                   {detailsError && (
-                    <p className="text-[11px] text-amber-300">{detailsError}</p>
+                    <p className="text-[11px] text-st-warn">{detailsError}</p>
                   )}
                   {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
                   {toolCall.output !== undefined ? (
@@ -786,7 +783,7 @@ function ToolCallScroller({
                       <ToolPayloadInline label="Result" value={toolCall.output} />
                     </>
                   ) : toolCall.pending ? (
-                    <p className="text-[11px] italic text-neutral-500">Running...</p>
+                    <p className="text-[11px] italic text-st-text-faint">Running...</p>
                   ) : null}
                 </div>
               )}
@@ -805,7 +802,7 @@ function ToolPayloadInline({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <p className="section-label">{label}</p>
-      <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-white/[0.04] bg-black/20 p-3 font-mono text-xs leading-5 text-neutral-400">
+      <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-st-border bg-st-sunken p-3 font-mono text-xs leading-5 text-st-text-muted">
         {displayValue}
       </pre>
       {truncated && (
@@ -849,75 +846,57 @@ function toolEnvironment(value: string): Environment | undefined {
 }
 
 function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
-  const [localStatus, setLocalStatus] = useState<'idle' | 'approving' | 'rejecting' | 'approved' | 'rejected'>('idle')
-  const [error, setError] = useState('')
+  const [resolvedDecision, setResolvedDecision] = useState<'approved' | 'rejected' | null>(null)
   const [previewReadyId, setPreviewReadyId] = useState('')
+  useEffect(() => {
+    setResolvedDecision(null)
+  }, [notice.ticket_id])
+  const { status, error, approve, reject } = useApprovalDecision(notice.ticket_id, {
+    onApproved: () => setResolvedDecision('approved'),
+    onRejected: () => setResolvedDecision('rejected'),
+  })
   const onPreviewReady = useCallback((ready: boolean) => {
     setPreviewReadyId(ready ? notice.ticket_id : '')
   }, [notice.ticket_id])
   const filePreview = useMemo(() => normalizeFileChangePreview(notice.file_preview), [notice.file_preview])
 
-  const handleApprove = async () => {
-    setLocalStatus('approving')
-    setError('')
-    try {
-      await approveTicket(notice.ticket_id)
-      setLocalStatus('approved')
-    } catch {
-      setLocalStatus('idle')
-      setError('Could not approve. The request is still pending; try again.')
-    }
-  }
-
-  const handleReject = async () => {
-    setLocalStatus('rejecting')
-    setError('')
-    try {
-      await rejectTicket(notice.ticket_id)
-      setLocalStatus('rejected')
-    } catch {
-      setLocalStatus('idle')
-      setError('Could not reject. The request is still pending; try again.')
-    }
-  }
-
-  if (notice.type !== 'required' || localStatus === 'approved' || localStatus === 'rejected') {
-    const denied = notice.decision === 'deny' || localStatus === 'rejected'
-    const resolved = !denied && (localStatus === 'approved' || notice.type === 'resolved')
+  if (notice.type !== 'required' || resolvedDecision !== null) {
+    const denied = notice.decision === 'deny' || resolvedDecision === 'rejected'
+    const resolved = !denied && (resolvedDecision === 'approved' || notice.type === 'resolved')
     const resumed = notice.type === 'resumed'
     const automatic = notice.resolved_by?.startsWith('auto_review')
     const Icon = denied ? XCircle : resolved ? CheckCircle2 : resumed ? Play : XCircle
     const label = denied ? (automatic ? 'Denied by Auto Review' : 'Rejected')
       : resolved ? (automatic ? 'Approved by Auto Review' : 'Approved') : resumed ? 'Executing' : 'Rejected'
     const tone = !denied && (resolved || resumed)
-      ? 'border-emerald-400/20 bg-emerald-400/10 text-emerald-300'
-      : 'border-red-400/20 bg-red-400/10 text-red-300'
+      ? 'border-st-ok-border bg-st-ok-soft text-st-ok'
+      : 'border-st-danger-border bg-st-danger-soft text-st-danger'
 
     return (
       <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${tone}`}>
         <Icon size={14} className="shrink-0" />
         <div className="min-w-0">
           <span className="font-medium">{label}</span>
-          <p className="mt-1 text-neutral-400">{notice.action}</p>
+          <p className="mt-1 text-st-text-muted">{notice.action}</p>
           <ExecutionEnvironment environment={notice.execution_environment} />
           <ActionApprovalCard action={notice.action_descriptor} />
-          {(denied || automatic) && notice.reason && <p className="mt-1 text-neutral-300">{notice.reason}</p>}
+          {(denied || automatic) && notice.reason && <p className="mt-1 text-st-text-muted">{notice.reason}</p>}
         </div>
       </div>
     )
   }
 
   return (
-    <div className="rounded-xl border border-amber-400/25 bg-amber-400/10 p-3">
+    <div className="rounded-xl border border-st-warn-border bg-st-warn-soft p-3">
       <div className="mb-3 flex items-start gap-3">
-        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-300" />
+        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-st-warn" />
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-amber-200">Approval required</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-neutral-200">{notice.action}</p>
+          <p className="text-xs font-semibold text-st-warn">Approval required</p>
+          <p className="mt-1 text-[11px] leading-relaxed text-st-text">{notice.action}</p>
           <ExecutionEnvironment environment={notice.execution_environment} />
           <ActionApprovalCard action={notice.action_descriptor} ticketId={notice.ticket_id} onPreviewReady={onPreviewReady} />
           {notice.reason && (
-            <p className="mt-1 text-[10px] text-neutral-500">{notice.reason}</p>
+            <p className="mt-1 text-[10px] text-st-text-faint">{notice.reason}</p>
           )}
         </div>
       </div>
@@ -926,27 +905,15 @@ function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
           <FileChangePreview preview={filePreview} />
         </div>
       )}
-      {error && <p role="alert" className="mb-3 pl-7 text-xs text-red-300">{error}</p>}
-      <div className="flex items-center gap-2 pl-7">
-        <button
-          type="button"
-          onClick={handleApprove}
-          disabled={localStatus !== 'idle' || (!!notice.action_descriptor?.preview_required && previewReadyId !== notice.ticket_id)}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-emerald-400 disabled:opacity-50"
-        >
-          {localStatus === 'approving' ? <CircleDashed size={12} className="animate-spin" /> : <Check size={12} />}
-          {localStatus === 'approving' ? 'Approving' : notice.action_descriptor ? 'Approve once' : 'Approve'}
-        </button>
-        <button
-          type="button"
-          onClick={handleReject}
-          disabled={localStatus !== 'idle'}
-          className="ghost-button rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-        >
-          {localStatus === 'rejecting' ? <CircleDashed size={12} className="animate-spin" /> : <X size={12} />}
-          {localStatus === 'rejecting' ? 'Rejecting' : 'Reject'}
-        </button>
-      </div>
+      <ApprovalActions
+        className="pl-7"
+        status={status}
+        approveLabel={notice.action_descriptor ? 'Approve once' : 'Approve'}
+        approveDisabled={Boolean(notice.action_descriptor?.preview_required && previewReadyId !== notice.ticket_id)}
+        onApprove={() => void approve()}
+        onReject={() => void reject()}
+        error={error}
+      />
     </div>
   )
 }

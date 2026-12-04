@@ -235,4 +235,39 @@ describe('useSettingsDraft', () => {
     act(() => result.current.updateDraft((current) => ({ ...current, memory: { ...current.memory, enabled: true } })))
     expect(result.current.isDirty).toBe(false)
   })
+
+  it('resets plaintext secrets after saving and does not delete saved keys when backspacing an edit', async () => {
+    const deleteCredential = vi.fn().mockResolvedValue(undefined)
+    const setCredential = vi.fn().mockResolvedValue(undefined)
+    window.electronAPI = {
+      setCredential,
+      deleteCredential,
+      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: true, google: false, tavily: false, telegramBot: false }),
+    } as unknown as NonNullable<typeof window.electronAPI>
+
+    const { result } = loaded(buildSettings({ api_keys: { has_openai_key: true, has_google_key: false, has_tavily_key: false, has_telegram_bot_token: false, has_telegram_allowlist: false } }))
+    mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v2' }))
+
+    act(() => result.current.setSecret('openai', 'sk-temp'))
+    expect(result.current.isDirty).toBe(true)
+    act(() => result.current.setSecret('openai', ''))
+    expect(result.current.isDirty).toBe(false)
+
+    act(() => result.current.setSecret('openai', 'sk-final'))
+    await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+    expect(setCredential).toHaveBeenCalledWith('openai', 'sk-final')
+    expect(deleteCredential).not.toHaveBeenCalled()
+    expect(result.current.secrets.openai).toBe('')
+
+    act(() => result.current.clearSecret('openai'))
+    expect(result.current.isDirty).toBe(true)
+    expect(result.current.clearedSecrets.has('openai')).toBe(true)
+    act(() => result.current.undoClearSecret('openai'))
+    expect(result.current.isDirty).toBe(false)
+
+    act(() => result.current.clearSecret('openai'))
+    await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+    expect(deleteCredential).toHaveBeenCalledWith('openai')
+    expect(result.current.clearedSecrets.size).toBe(0)
+  })
 })

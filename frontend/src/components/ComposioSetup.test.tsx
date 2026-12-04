@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ComposioSetup } from './ComposioSetup'
 import { ComposioAccountPanel } from './ComposioAccountPanel'
 import { connectorRequest } from '../lib/api/connectors'
+import { mockNativeDialog } from '../test/nativeDialog'
 
 vi.mock('../lib/api/connectors', () => ({ connectorRequest: vi.fn() }))
 
+let restoreDialog: (() => void) | undefined
+beforeEach(() => { restoreDialog = mockNativeDialog() })
 afterEach(() => {
+  restoreDialog?.()
   cleanup()
   delete (window as any).electronAPI
   vi.restoreAllMocks()
@@ -35,6 +39,12 @@ it('guides setup and hands keys only to privileged desktop IPC, then removes the
   expect(screen.queryByDisplayValue('private-test-key')).not.toBeInTheDocument()
   expect(connectorRequest).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(changeComposioKey).toHaveBeenCalledTimes(1)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Remove key' }))
+  const removeButtons = screen.getAllByRole('button', { name: 'Remove key' })
+  fireEvent.click(removeButtons[removeButtons.length - 1])
   await waitFor(() => expect(changeComposioKey).toHaveBeenLastCalledWith({ action: 'remove' }))
   await screen.findByLabelText('Platform API key')
   expect(onChanged).toHaveBeenLastCalledWith(false)

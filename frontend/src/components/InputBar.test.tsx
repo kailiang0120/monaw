@@ -29,6 +29,19 @@ describe('InputBar model picker', () => {
     expect(input).toHaveValue('')
   })
 
+  it('dismisses slash command suggestions on Escape without clearing typed text', () => {
+    render(<InputBar onSend={vi.fn()} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/comp' } })
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(input).toHaveValue('/comp')
+  })
+
   it('allows choosing a folder only before a chat is created', () => {
     const common = { onSend: vi.fn(), onStop: vi.fn(), isStreaming: false, modelOptions: FALLBACK_MODEL_OPTIONS,
       contextRefreshKey: 0, approvalMode: 'default' as const, onApprovalModeChange: vi.fn(),

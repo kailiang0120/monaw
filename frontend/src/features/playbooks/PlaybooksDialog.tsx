@@ -1,6 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Download, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
-import { deletePlaybook, exportPlaybook, fetchPlaybook, fetchPlaybooks, importPlaybook, updatePlaybookDateDefaults, updatePlaybookSemanticRouting, updatePlaybookTriggers, type Playbook, type PlaybookSummary } from '../../lib/api/playbooks'
+import { Dropdown } from '../../components/Dropdown'
+import { DialogShell } from '../../components/ui/DialogShell'
+import { MessageDialog } from '../../components/ui/MessageDialog'
+import { Disclosure, Note } from '../../components/ui/Panel'
+import {
+  deletePlaybook,
+  exportPlaybook,
+  fetchPlaybook,
+  fetchPlaybooks,
+  importPlaybook,
+  updatePlaybookDateDefaults,
+  updatePlaybookSemanticRouting,
+  updatePlaybookTriggers,
+  type Playbook,
+  type PlaybookSummary,
+} from '../../lib/api/playbooks'
 
 type ParameterProperty = {
   type?: string
@@ -14,6 +29,12 @@ type ParameterProperty = {
   enum?: unknown[]
   'x-monaw-source'?: string
 }
+
+const DATE_SOURCE_OPTIONS = [
+  { value: '', label: 'Provide each run' },
+  { value: 'local_date', label: 'Today, device local time' },
+  { value: 'utc_date', label: 'Today, UTC' },
+]
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value))
@@ -84,10 +105,23 @@ function downloadJson(name: string, value: unknown) {
 }
 
 export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => void; onRunPlaybook: (playbook: Playbook, parameters: Record<string, unknown>) => void }) {
+  const titleId = useId()
+  const importId = useId()
+  const triggerInputId = useId()
+  const triggerHelpId = useId()
+  const triggerErrorId = useId()
+  const semanticTitleId = useId()
+  const semanticHelpId = useId()
+  const semanticCheckboxId = useId()
+  const semanticErrorId = useId()
+  const dateTitleId = useId()
+  const dateErrorId = useId()
+
   const [items, setItems] = useState<PlaybookSummary[]>([])
   const [selected, setSelected] = useState<Playbook | null>(null)
   const [documentText, setDocumentText] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [parameterValues, setParameterValues] = useState<Record<string, string | boolean>>({})
@@ -99,11 +133,16 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
   const [semanticEnabled, setSemanticEnabled] = useState(false)
   const [semanticError, setSemanticError] = useState('')
   const triggerRef = useRef<HTMLTextAreaElement>(null)
-  const dateRef = useRef<HTMLSelectElement>(null)
+  const dateRef = useRef<HTMLButtonElement>(null)
   const semanticRef = useRef<HTMLInputElement>(null)
+  const selectRequestRef = useRef(0)
+
   useEffect(() => { setParameterValues({}); setParameterError('') }, [selected?.id])
   useEffect(() => {
-    setTriggerText((selected?.trigger_examples || []).join('\n')); setTriggerError(''); setDateError(''); setSemanticError('')
+    setTriggerText((selected?.trigger_examples || []).join('\n'))
+    setTriggerError('')
+    setDateError('')
+    setSemanticError('')
     setSemanticEnabled(selected?.parameters_schema['x-monaw-semantic-routing'] === true)
     setDateDefaults(selected ? Object.fromEntries(parameterProperties(selected).filter(([, property]) => property.type === 'string').map(([key, property]) => [key, property['x-monaw-source'] || ''])) : {})
   }, [selected?.id])
@@ -112,28 +151,54 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
   useEffect(() => { if (semanticError && !busy) semanticRef.current?.focus() }, [semanticError, busy])
 
   const refresh = async (selectId?: string) => {
-    setBusy(true); setError('')
+    const requestId = ++selectRequestRef.current
+    setBusy(true)
+    setError('')
     try {
       const next = await fetchPlaybooks()
+      if (requestId !== selectRequestRef.current) return
       setItems(next)
       const id = selectId || selected?.id
       if (id && next.some((item) => item.id === id)) {
         const refreshed = await fetchPlaybook(id)
+        if (requestId !== selectRequestRef.current) return
         setSelected(refreshed)
         setTriggerText((refreshed.trigger_examples || []).join('\n'))
         setDateDefaults(Object.fromEntries(parameterProperties(refreshed).filter(([, property]) => property.type === 'string').map(([key, property]) => [key, property['x-monaw-source'] || ''])))
         setSemanticEnabled(refreshed.parameters_schema['x-monaw-semantic-routing'] === true)
-        setTriggerError(''); setDateError(''); setSemanticError('')
+        setTriggerError('')
+        setDateError('')
+        setSemanticError('')
+      } else {
+        setSelected(null)
       }
-      else if (!id) setSelected(null)
-      else setSelected(null)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load playbooks') }
-    finally { setBusy(false) }
+    } catch (cause) {
+      if (requestId === selectRequestRef.current) {
+        setError(cause instanceof Error ? cause.message : 'Could not load playbooks')
+      }
+    } finally {
+      if (requestId === selectRequestRef.current) setBusy(false)
+    }
   }
   useEffect(() => { void refresh() }, [])
 
+  const selectItem = async (id: string) => {
+    const requestId = ++selectRequestRef.current
+    setError('')
+    setNotice('')
+    try {
+      const detail = await fetchPlaybook(id)
+      if (requestId === selectRequestRef.current) setSelected(detail)
+    } catch (cause) {
+      if (requestId === selectRequestRef.current) {
+        setError(cause instanceof Error ? cause.message : 'Could not load playbook')
+      }
+    }
+  }
+
   const handleImport = async () => {
-    setError(''); setNotice('')
+    setError('')
+    setNotice('')
     try {
       const parsed: unknown = JSON.parse(documentText)
       setBusy(true)
@@ -141,22 +206,35 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
       setNotice('Playbook imported.')
       setDocumentText('')
       await refresh(result.id)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Import failed') }
-    finally { setBusy(false) }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Import failed')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleExport = async () => {
     if (!selected) return
-    try { downloadJson(selected.name, await exportPlaybook(selected.id)) }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Export failed') }
+    try {
+      downloadJson(selected.name, await exportPlaybook(selected.id))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Export failed')
+    }
   }
 
-  const handleDelete = async () => {
-    if (!selected || !window.confirm(`Delete “${selected.name}”? This cannot be undone.`)) return
-    setBusy(true); setError('')
-    try { await deletePlaybook(selected.id); setSelected(null); await refresh() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Delete failed') }
-    finally { setBusy(false) }
+  const performDelete = async () => {
+    if (!selected) return
+    setBusy(true)
+    setError('')
+    try {
+      await deletePlaybook(selected.id)
+      setSelected(null)
+      await refresh()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Delete failed')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleRun = () => {
@@ -170,7 +248,9 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
 
   const handleSaveTriggers = async () => {
     if (!selected) return
-    setBusy(true); setTriggerError(''); setNotice('')
+    setBusy(true)
+    setTriggerError('')
+    setNotice('')
     try {
       const examples = triggerText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
       const updated = await updatePlaybookTriggers(selected.id, selected.version, examples)
@@ -178,98 +258,422 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
       setItems((current) => current.map((item) => item.id === updated.id ? updated : item))
       setTriggerText(updated.trigger_examples.join('\n'))
       setNotice('Trigger examples saved.')
-    } catch (cause) { setTriggerError(cause instanceof Error ? cause.message : 'Could not save trigger examples') }
-    finally { setBusy(false) }
+    } catch (cause) {
+      setTriggerError(cause instanceof Error ? cause.message : 'Could not save trigger examples')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleSaveDates = async () => {
     if (!selected) return
-    setBusy(true); setDateError(''); setNotice('')
+    setBusy(true)
+    setDateError('')
+    setNotice('')
     try {
       const sources = Object.fromEntries(Object.entries(dateDefaults).map(([key, value]) => [key, value || null]))
       const updated = await updatePlaybookDateDefaults(selected.id, selected.version, sources)
       setSelected((current) => current?.id === updated.id ? updated : current)
       setItems((current) => current.map((item) => item.id === updated.id ? updated : item))
       setNotice('Date defaults saved.')
-    } catch (cause) { setDateError(cause instanceof Error ? cause.message : 'Could not save date defaults') }
-    finally { setBusy(false) }
+    } catch (cause) {
+      setDateError(cause instanceof Error ? cause.message : 'Could not save date defaults')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleSaveSemantic = async () => {
     if (!selected) return
-    setBusy(true); setSemanticError(''); setNotice('')
+    setBusy(true)
+    setSemanticError('')
+    setNotice('')
     try {
       const updated = await updatePlaybookSemanticRouting(selected.id, selected.version, semanticEnabled)
       setSelected((current) => current?.id === updated.id ? updated : current)
       setItems((current) => current.map((item) => item.id === updated.id ? updated : item))
       setSemanticEnabled(updated.parameters_schema['x-monaw-semantic-routing'] === true)
       setNotice('Meaning-based matching saved.')
-    } catch (cause) { setSemanticError(cause instanceof Error ? cause.message : 'Could not save meaning-based matching') }
-    finally { setBusy(false) }
+    } catch (cause) {
+      setSemanticError(cause instanceof Error ? cause.message : 'Could not save meaning-based matching')
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section role="dialog" aria-modal="true" aria-labelledby="playbooks-title" className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 text-neutral-100 shadow-2xl">
-        <header className="flex items-center justify-between border-b border-white/10 px-5 py-4">
-          <div><h2 id="playbooks-title" className="text-base font-semibold">Playbook library</h2><p className="mt-0.5 text-xs text-neutral-400">Saved workflows stored by Monaw on this device.</p></div>
-          <button type="button" onClick={onClose} aria-label="Close playbooks" className="rounded-md p-2 text-neutral-400 hover:bg-white/10 hover:text-white"><X size={16} /></button>
-        </header>
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(220px,0.8fr)_minmax(0,1.4fr)]">
-          <div className="flex min-h-0 flex-col border-r border-white/10">
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3"><span className="text-xs text-neutral-400">{items.length} saved</span><button type="button" onClick={() => void refresh()} disabled={busy} aria-label="Refresh playbooks" className="rounded p-1.5 text-neutral-400 hover:bg-white/10"><RefreshCw size={14} /></button></div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-2">
-              {items.map((item) => <button type="button" key={item.id} disabled={busy} onClick={() => { void fetchPlaybook(item.id).then(setSelected).catch((cause) => setError(cause.message)) }} className={`mb-1 w-full rounded-lg p-3 text-left hover:bg-white/[0.06] ${selected?.id === item.id ? 'bg-white/[0.08]' : ''}`}><span className="block truncate text-sm">{item.name}</span><span className="mt-1 block truncate text-[11px] text-neutral-500">v{item.version} · {item.success_count} successful runs</span></button>)}
-              {!items.length && !busy && <p className="p-4 text-xs text-neutral-500">No playbooks saved yet.</p>}
-            </div>
-            <div className="border-t border-white/10 p-3"><label htmlFor="playbook-import" className="mb-2 flex items-center gap-2 text-xs font-medium"><Plus size={14} />Import playbook JSON</label><textarea id="playbook-import" value={documentText} onChange={(event) => setDocumentText(event.target.value)} placeholder="Paste a .playbook.json document" className="h-20 w-full resize-y rounded-md border border-white/10 bg-black/30 p-2 text-xs outline-none focus:border-emerald-400/60"/><button type="button" disabled={busy || !documentText.trim()} onClick={() => void handleImport()} className="mt-2 w-full rounded-md bg-emerald-500/15 px-3 py-2 text-xs text-emerald-200 disabled:opacity-40">Import</button></div>
+    <>
+      <DialogShell
+        as="section"
+        ariaLabelledBy={titleId}
+        onClose={onClose}
+        onEscape={() => {
+          if (!confirmDelete) onClose()
+        }}
+        onBackdropClose={() => {
+          if (!confirmDelete) onClose()
+        }}
+        className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden"
+      >
+        <header className="st-divider-b flex items-center justify-between px-5 py-4">
+          <div>
+            <h2 id={titleId} className="st-title">Playbook library</h2>
+            <p className="st-desc mt-0.5">Saved workflows stored by Monaw on this device.</p>
           </div>
-          <div className="min-h-0 overflow-y-auto p-5">
-            {selected ? <>
-              <div className="flex items-start justify-between gap-3"><div><h3 className="text-lg font-semibold">{selected.name}</h3><p className="mt-1 text-sm text-neutral-400">{selected.trigger_intent}</p></div><div className="flex gap-2"><button type="button" onClick={() => void handleExport()} className="rounded-md border border-white/10 p-2 text-neutral-300 hover:bg-white/10" aria-label="Export playbook"><Download size={15}/></button><button type="button" onClick={() => void handleDelete()} disabled={busy} className="rounded-md border border-white/10 p-2 text-red-300 hover:bg-red-500/10" aria-label="Delete playbook"><Trash2 size={15}/></button></div></div>
-              <form aria-labelledby="playbook-trigger-label" className="mt-4 rounded-lg border border-white/10 p-3" onSubmit={(event) => { event.preventDefault(); void handleSaveTriggers() }}>
-                <label id="playbook-trigger-label" htmlFor="playbook-trigger-examples" className="block text-xs font-semibold text-neutral-200">Additional trigger phrases</label>
-                <p id="playbook-trigger-help" className="mt-1 text-[11px] text-neutral-400">One exact phrase per line. Include each manual string parameter as {'{{name}}'}; automatic dates can be omitted. Ambiguous matches use the normal agent instead.</p>
-                <textarea ref={triggerRef} id="playbook-trigger-examples" name="trigger_examples" value={triggerText} disabled={busy} onChange={(event) => { setTriggerText(event.target.value); setTriggerError('') }} aria-describedby={triggerError ? 'playbook-trigger-help playbook-trigger-error' : 'playbook-trigger-help'} aria-invalid={Boolean(triggerError)} className="mt-2 min-h-20 w-full resize-y rounded-md border border-white/20 bg-black/30 p-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400" />
-                {triggerError && <p id="playbook-trigger-error" role="alert" className="mt-2 text-xs text-red-300">{triggerError}</p>}
-                <button type="submit" disabled={busy} className="mt-2 rounded-md bg-white/10 px-3 py-2 text-xs text-neutral-100 disabled:opacity-40">Save trigger phrases</button>
-              </form>
-              <form aria-labelledby="playbook-semantic-title" className="mt-4 rounded-lg border border-white/10 p-3" onSubmit={(event) => { event.preventDefault(); void handleSaveSemantic() }}>
-                <h4 id="playbook-semantic-title" className="text-xs font-semibold text-neutral-200">Meaning-based matching</h4>
-                <p id="playbook-semantic-help" className="mt-1 text-[11px] text-neutral-400">Use the model to match requests by meaning. This uses model tokens and can select a different workflow; normal permissions still apply. Only string parameters without automatic date defaults are supported. Exact phrases do not use the model.</p>
-                <div className="mt-2 flex items-center gap-2"><input ref={semanticRef} id="playbook-semantic-enabled" name="semantic_enabled" type="checkbox" checked={semanticEnabled} disabled={busy} onChange={(event) => { setSemanticEnabled(event.target.checked); setSemanticError('') }} aria-describedby={semanticError ? 'playbook-semantic-help playbook-semantic-error' : 'playbook-semantic-help'} aria-invalid={Boolean(semanticError)} className="accent-emerald-400" /><label htmlFor="playbook-semantic-enabled" className="text-xs text-neutral-200">Enable meaning-based matching for this playbook</label></div>
-                {semanticError && <p id="playbook-semantic-error" role="alert" className="mt-2 text-xs text-red-300">{semanticError}</p>}
-                <button type="submit" disabled={busy} className="mt-2 rounded-md bg-white/10 px-3 py-2 text-xs text-neutral-100 disabled:opacity-40">Save matching preference</button>
-              </form>
-              <div className="mt-4 rounded-lg border border-emerald-400/15 bg-emerald-400/[0.04] p-3">
-                <h4 className="text-xs font-semibold text-emerald-100">Run with parameters</h4>
-                {parameterProperties(selected).map(([key, property], index) => {
-                  const automaticDate = ['local_date', 'utc_date'].includes(String(property['x-monaw-source']))
-                  const required = Array.isArray(selected.parameters_schema.required) && selected.parameters_schema.required.includes(key) && !automaticDate
-                  const id = `playbook-param-${selected.id}-${index}`
-                  if (property.type === 'boolean') return <label key={key} htmlFor={id} className="mt-3 flex items-center gap-2 text-xs text-neutral-300"><input id={id} type="checkbox" checked={parameterValues[key] === true} onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.checked }))} className="accent-emerald-400" />{property.title || key}{required ? ' *' : ''}</label>
-                  const supported = ['string', 'number', 'integer'].includes(String(property.type))
-                  return <label key={key} htmlFor={id} className="mt-3 block text-xs text-neutral-300">{property.title || key}{required ? ' *' : ''}{property.description && <span className="ml-1 text-[10px] text-neutral-500">{property.description}</span>}{automaticDate && <span className="ml-1 text-[10px] text-neutral-400">Defaults to today ({property['x-monaw-source'] === 'utc_date' ? 'UTC' : 'device local time'}).</span>}<input id={id} type={automaticDate ? 'date' : property.type === 'number' || property.type === 'integer' ? 'number' : 'text'} step={property.type === 'integer' ? 1 : property.type === 'number' ? 'any' : undefined} min={property.minimum} max={property.maximum} minLength={property.minLength} maxLength={property.maxLength} required={required} disabled={!supported} value={typeof parameterValues[key] === 'string' ? parameterValues[key] as string : ''} onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.value }))} className="mt-1 block w-full rounded-md border border-white/10 bg-black/30 px-3 py-2 text-sm outline-none focus:border-emerald-400/50 disabled:opacity-50" />{!supported && <span className="mt-1 block text-[10px] text-amber-300">This parameter type is unsupported.</span>}</label>
-                })}
-                {parameterError && <p role="alert" className="mt-2 text-xs text-red-300">{parameterError}</p>}
-                <button type="button" disabled={parameterProperties(selected).some(([, property]) => !['string', 'number', 'integer', 'boolean'].includes(String(property.type)))} onClick={handleRun} className="mt-3 inline-flex items-center gap-2 rounded-md bg-emerald-500/15 px-3 py-2 text-xs text-emerald-100 disabled:cursor-not-allowed disabled:opacity-40"><Play size={13}/>Run playbook</button>
-                <p className="mt-2 text-[11px] text-neutral-500">Runs this saved playbook ID through chat and the normal action approval flow.</p>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close playbooks"
+            className="st-btn st-btn-ghost st-btn-icon shrink-0"
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        </header>
+
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.4fr)]">
+          <div className="st-nav flex min-h-0 flex-col border-b md:border-b-0" style={{ borderColor: 'var(--st-border)' }}>
+            <div className="st-divider-b flex items-center justify-between px-4 py-2.5">
+              <span className="st-hint tabular-nums">{items.length} saved</span>
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                disabled={busy}
+                aria-label="Refresh playbooks"
+                className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
+              >
+                <RefreshCw size={14} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
+              </button>
+            </div>
+            <div className="st-scroll min-h-0 flex-1 overflow-y-auto p-2">
+              {items.map((item) => {
+                const isSelected = selected?.id === item.id
+                return (
+                  <button
+                    type="button"
+                    key={item.id}
+                    disabled={busy}
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => void selectItem(item.id)}
+                    className="st-nav-item mb-1 flex-col items-start gap-0.5 p-2.5"
+                    style={isSelected ? { background: 'var(--st-surface)', borderColor: 'var(--st-border)', color: 'var(--st-text)' } : undefined}
+                  >
+                    <span className="block w-full truncate text-sm font-medium">{item.name}</span>
+                    <span className="st-hint block w-full truncate tabular-nums">
+                      v{item.version} · {item.success_count} successful runs
+                    </span>
+                  </button>
+                )
+              })}
+              {!items.length && !busy && <p className="st-hint p-4">No playbooks saved yet.</p>}
+            </div>
+            <div className="st-divider-t p-3">
+              <label htmlFor={importId} className="st-label mb-2 flex items-center gap-1.5">
+                <Plus size={14} aria-hidden="true" />
+                Import playbook JSON
+              </label>
+              <textarea
+                id={importId}
+                value={documentText}
+                onChange={(event) => setDocumentText(event.target.value)}
+                placeholder="Paste a .playbook.json document"
+                className="st-input h-20 resize-y"
+              />
+              <button
+                type="button"
+                disabled={busy || !documentText.trim()}
+                onClick={() => void handleImport()}
+                className="st-btn st-btn-primary mt-2 w-full"
+              >
+                Import
+              </button>
+            </div>
+          </div>
+
+          <div className="st-scroll min-h-0 overflow-y-auto p-5">
+            {notice && (
+              <div role="status" className="mb-4">
+                <Note tone="info">{notice}</Note>
               </div>
-              {parameterProperties(selected).some(([, property]) => property.type === 'string') && <form aria-labelledby="playbook-date-title" className="mt-4 rounded-lg border border-white/10 p-3" onSubmit={(event) => { event.preventDefault(); void handleSaveDates() }}>
-                <h4 id="playbook-date-title" className="text-xs font-semibold text-neutral-200">Date defaults</h4>
-                <p className="mt-1 text-[11px] text-neutral-400">Choose today’s date only when the saved request is meant to use today. Local dates use this device’s clock.</p>
-                {parameterProperties(selected).filter(([, property]) => property.type === 'string').map(([key, property], index) => <label key={key} htmlFor={`playbook-date-source-${index}`} className="mt-3 block text-xs text-neutral-300">Date default for {property.title || key}<select ref={index === 0 ? dateRef : undefined} id={`playbook-date-source-${index}`} name={`source-${key}`} disabled={busy} aria-invalid={Boolean(dateError)} aria-describedby={dateError ? 'playbook-date-error' : undefined} value={dateDefaults[key] || ''} onChange={(event) => { setDateDefaults((current) => ({ ...current, [key]: event.target.value })); setDateError('') }} className="mt-1 block w-full rounded-md border border-white/20 bg-neutral-900 px-3 py-2 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400"><option value="">Provide each run</option><option value="local_date">Today, device local time</option><option value="utc_date">Today, UTC</option></select></label>)}
-                {dateError && <p id="playbook-date-error" role="alert" className="mt-2 text-xs text-red-300">{dateError}</p>}
-                <button type="submit" disabled={busy} className="mt-2 rounded-md bg-white/10 px-3 py-2 text-xs text-neutral-100 disabled:opacity-40">Save date defaults</button>
-              </form>}
-              <dl className="mt-5 grid grid-cols-3 gap-3 text-xs"><div className="rounded-lg bg-white/[0.04] p-3"><dt className="text-neutral-500">Version</dt><dd className="mt-1">{selected.version}</dd></div><div className="rounded-lg bg-white/[0.04] p-3"><dt className="text-neutral-500">Successful runs</dt><dd className="mt-1">{selected.success_count}</dd></div><div className="rounded-lg bg-white/[0.04] p-3"><dt className="text-neutral-500">Last healed</dt><dd className="mt-1">{selected.last_healed_at ? new Date(selected.last_healed_at).toLocaleString() : 'Never'}</dd></div></dl>
-              <h4 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-neutral-400">Parameters</h4><pre className="overflow-x-auto rounded-lg bg-black/30 p-3 text-[11px] text-neutral-300">{JSON.stringify(selected.parameters_schema, null, 2)}</pre>
-              <h4 className="mb-2 mt-6 text-xs font-semibold uppercase tracking-wide text-neutral-400">Steps ({selected.steps.length})</h4><div className="space-y-2">{selected.steps.map((step, index) => <div key={String(step.step_id || index)} className="rounded-lg border border-white/[0.08] p-3"><p className="text-xs font-medium">{String(step.description || step.tool || `Step ${index + 1}`)}</p><pre className="mt-2 overflow-x-auto text-[10px] text-neutral-500">{JSON.stringify(step, null, 2)}</pre></div>)}</div>
-            </> : <div className="flex h-full min-h-48 items-center justify-center text-sm text-neutral-500">Select a playbook to inspect its steps and details.</div>}
-            {notice && <p role="status" className="mt-4 text-xs text-emerald-300">{notice}</p>}{error && <p role="alert" className="mt-4 text-xs text-red-300">{error}</p>}
+            )}
+            {error && (
+              <div role="alert" className="mb-4">
+                <Note tone="danger">{error}</Note>
+              </div>
+            )}
+
+            {selected ? (
+              <div className="space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="st-page-title">{selected.name}</h3>
+                    <p className="st-desc mt-1">{selected.trigger_intent}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleExport()}
+                      className="st-btn st-btn-secondary st-btn-icon"
+                      aria-label="Export playbook"
+                      title="Export playbook"
+                    >
+                      <Download size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(true)}
+                      disabled={busy}
+                      className="st-btn st-btn-danger st-btn-icon"
+                      aria-label="Delete playbook"
+                      title="Delete playbook"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <form
+                  aria-labelledby={triggerInputId}
+                  className="st-card p-3.5"
+                  onSubmit={(event) => { event.preventDefault(); void handleSaveTriggers() }}
+                >
+                  <label htmlFor={triggerInputId} className="st-label block">Additional trigger phrases</label>
+                  <p id={triggerHelpId} className="st-hint mt-1">
+                    One exact phrase per line. Include each manual string parameter as {'{{name}}'}; automatic dates can be omitted. Ambiguous matches use the normal agent instead.
+                  </p>
+                  <textarea
+                    ref={triggerRef}
+                    id={triggerInputId}
+                    name="trigger_examples"
+                    value={triggerText}
+                    disabled={busy}
+                    onChange={(event) => { setTriggerText(event.target.value); setTriggerError('') }}
+                    aria-describedby={triggerError ? `${triggerHelpId} ${triggerErrorId}` : triggerHelpId}
+                    aria-invalid={Boolean(triggerError)}
+                    className="st-input mt-2 min-h-20 resize-y"
+                  />
+                  {triggerError && (
+                    <p id={triggerErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                      {triggerError}
+                    </p>
+                  )}
+                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                    Save trigger phrases
+                  </button>
+                </form>
+
+                <form
+                  aria-labelledby={semanticTitleId}
+                  className="st-card p-3.5"
+                  onSubmit={(event) => { event.preventDefault(); void handleSaveSemantic() }}
+                >
+                  <h4 id={semanticTitleId} className="st-label">Meaning-based matching</h4>
+                  <p id={semanticHelpId} className="st-hint mt-1">
+                    Use the model to match requests by meaning. This uses model tokens and can select a different workflow; normal permissions still apply. Only string parameters without automatic date defaults are supported. Exact phrases do not use the model.
+                  </p>
+                  <div className="mt-2.5 flex items-center gap-2">
+                    <input
+                      ref={semanticRef}
+                      id={semanticCheckboxId}
+                      name="semantic_enabled"
+                      type="checkbox"
+                      checked={semanticEnabled}
+                      disabled={busy}
+                      onChange={(event) => { setSemanticEnabled(event.target.checked); setSemanticError('') }}
+                      aria-describedby={semanticError ? `${semanticHelpId} ${semanticErrorId}` : semanticHelpId}
+                      aria-invalid={Boolean(semanticError)}
+                    />
+                    <label htmlFor={semanticCheckboxId} className="st-desc" style={{ color: 'var(--st-text)' }}>
+                      Enable meaning-based matching for this playbook
+                    </label>
+                  </div>
+                  {semanticError && (
+                    <p id={semanticErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                      {semanticError}
+                    </p>
+                  )}
+                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                    Save matching preference
+                  </button>
+                </form>
+
+                <form
+                  className="st-card p-3.5"
+                  style={{ borderColor: 'var(--st-accent-border)', background: 'var(--st-accent-soft)' }}
+                  onSubmit={(event) => { event.preventDefault(); handleRun() }}
+                >
+                  <h4 className="st-label" style={{ color: 'var(--st-accent-text)' }}>Run with parameters</h4>
+                  {parameterProperties(selected).map(([key, property], index) => {
+                    const automaticDate = ['local_date', 'utc_date'].includes(String(property['x-monaw-source']))
+                    const required = Array.isArray(selected.parameters_schema.required) && selected.parameters_schema.required.includes(key) && !automaticDate
+                    const id = `playbook-param-${selected.id}-${index}`
+                    if (property.type === 'boolean') {
+                      return (
+                        <label key={key} htmlFor={id} className="st-desc mt-3 flex items-center gap-2" style={{ color: 'var(--st-text)' }}>
+                          <input
+                            id={id}
+                            type="checkbox"
+                            checked={parameterValues[key] === true}
+                            onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.checked }))}
+                          />
+                          {property.title || key}{required ? ' *' : ''}
+                        </label>
+                      )
+                    }
+                    const supported = ['string', 'number', 'integer'].includes(String(property.type))
+                    return (
+                      <label key={key} htmlFor={id} className="st-label mt-3 block">
+                        {property.title || key}{required ? ' *' : ''}
+                        {property.description && <span className="st-hint ml-1">{property.description}</span>}
+                        {automaticDate && (
+                          <span className="st-hint ml-1">
+                            Defaults to today ({property['x-monaw-source'] === 'utc_date' ? 'UTC' : 'device local time'}).
+                          </span>
+                        )}
+                        <input
+                          id={id}
+                          type={automaticDate ? 'date' : property.type === 'number' || property.type === 'integer' ? 'number' : 'text'}
+                          step={property.type === 'integer' ? 1 : property.type === 'number' ? 'any' : undefined}
+                          min={property.minimum}
+                          max={property.maximum}
+                          minLength={property.minLength}
+                          maxLength={property.maxLength}
+                          required={required}
+                          disabled={!supported}
+                          value={typeof parameterValues[key] === 'string' ? parameterValues[key] as string : ''}
+                          onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.value }))}
+                          className="st-input mt-1"
+                        />
+                        {!supported && (
+                          <span className="st-hint mt-1 block" style={{ color: 'var(--st-warn)' }}>
+                            This parameter type is unsupported.
+                          </span>
+                        )}
+                      </label>
+                    )
+                  })}
+                  {parameterError && (
+                    <p role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                      {parameterError}
+                    </p>
+                  )}
+                  <button
+                    type="submit"
+                    disabled={parameterProperties(selected).some(([, property]) => !['string', 'number', 'integer', 'boolean'].includes(String(property.type)))}
+                    className="st-btn st-btn-primary mt-3"
+                  >
+                    <Play size={13} aria-hidden="true" />
+                    Run playbook
+                  </button>
+                  <p className="st-hint mt-2">Runs this saved playbook ID through chat and the normal action approval flow.</p>
+                </form>
+
+                {parameterProperties(selected).some(([, property]) => property.type === 'string') && (
+                  <form
+                    aria-labelledby={dateTitleId}
+                    className="st-card p-3.5"
+                    onSubmit={(event) => { event.preventDefault(); void handleSaveDates() }}
+                  >
+                    <h4 id={dateTitleId} className="st-label">Date defaults</h4>
+                    <p className="st-hint mt-1">
+                      Choose today’s date only when the saved request is meant to use today. Local dates use this device’s clock.
+                    </p>
+                    {parameterProperties(selected).filter(([, property]) => property.type === 'string').map(([key, property], index) => {
+                      const fieldLabel = `Date default for ${property.title || key}`
+                      const fieldId = `playbook-date-source-${index}`
+                      return (
+                        <div key={key} className="mt-3 space-y-1">
+                          <label htmlFor={fieldId} className="st-label block">{fieldLabel}</label>
+                          <Dropdown
+                            id={fieldId}
+                            ariaLabel={fieldLabel}
+                            buttonRef={index === 0 ? dateRef : undefined}
+                            value={dateDefaults[key] || ''}
+                            disabled={busy}
+                            options={DATE_SOURCE_OPTIONS}
+                            ariaDescribedBy={dateError ? dateErrorId : undefined}
+                            onChange={(value) => {
+                              setDateDefaults((current) => ({ ...current, [key]: value }))
+                              setDateError('')
+                            }}
+                          />
+                        </div>
+                      )
+                    })}
+                    {dateError && (
+                      <p id={dateErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                        {dateError}
+                      </p>
+                    )}
+                    <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                      Save date defaults
+                    </button>
+                  </form>
+                )}
+
+                <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="st-card p-3">
+                    <dt className="st-hint">Version</dt>
+                    <dd className="st-label mt-1 tabular-nums">{selected.version}</dd>
+                  </div>
+                  <div className="st-card p-3">
+                    <dt className="st-hint">Successful runs</dt>
+                    <dd className="st-label mt-1 tabular-nums">{selected.success_count}</dd>
+                  </div>
+                  <div className="st-card p-3">
+                    <dt className="st-hint">Last healed</dt>
+                    <dd className="st-label mt-1 tabular-nums">
+                      {selected.last_healed_at ? new Date(selected.last_healed_at).toLocaleString() : 'Never'}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="st-card">
+                  <Disclosure
+                    summary={<span className="st-group-label">Parameters schema</span>}
+                    summaryClassName="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                  >
+                    <pre className="st-code overflow-x-auto whitespace-pre">{JSON.stringify(selected.parameters_schema, null, 2)}</pre>
+                  </Disclosure>
+                </div>
+
+                <div>
+                  <h4 className="st-group-label mb-2 tabular-nums">Steps ({selected.steps.length})</h4>
+                  <div className="space-y-2">
+                    {selected.steps.map((step, index) => (
+                      <div key={String(step.step_id || index)} className="st-card">
+                        <Disclosure
+                          summary={<span className="st-label min-w-0">{String(step.description || step.tool || `Step ${index + 1}`)}</span>}
+                          summaryClassName="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                        >
+                          <pre className="st-code overflow-x-auto whitespace-pre">{JSON.stringify(step, null, 2)}</pre>
+                        </Disclosure>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="st-desc flex h-full min-h-48 items-center justify-center">
+                Select a playbook to inspect its steps and details.
+              </div>
+            )}
           </div>
         </div>
-      </section>
-    </div>
+      </DialogShell>
+
+      {confirmDelete && selected && (
+        <MessageDialog
+          title="Delete playbook?"
+          message={`Delete “${selected.name}”? This cannot be undone.`}
+          cancelLabel="Cancel"
+          confirmLabel="Delete"
+          destructive
+          onClose={(confirmed) => {
+            setConfirmDelete(false)
+            if (confirmed) void performDelete()
+          }}
+        />
+      )}
+    </>
   )
 }

@@ -6,12 +6,8 @@ import {
   Copy,
   ExternalLink,
   Loader2,
-  Plug,
-  Search,
   X,
 } from 'lucide-react'
-import { createPortal } from 'react-dom'
-import { useModalFocus } from '../hooks/useModalFocus'
 import { ApiError } from '../lib/api/client'
 import {
   connectorRequest,
@@ -19,7 +15,8 @@ import {
   type ConnectorLogin,
   type ConnectorProvider,
 } from '../lib/api/connectors'
-import { Badge, Note, SettingsCard, SwitchRow } from './ui/Panel'
+import { DialogShell } from './ui/DialogShell'
+import { Badge, Note, SearchInput, SettingsCard, SwitchRow } from './ui/Panel'
 import { ComposioAccountPanel } from './ComposioAccountPanel'
 import { ComposioSetup } from './ComposioSetup'
 import { ConnectorIcon as ProviderIcon } from './ConnectorIcon'
@@ -503,6 +500,9 @@ export function ConnectorPanel() {
                     )}
 
                     <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button type="button" className="st-btn st-btn-ghost" onClick={cancel}>
+                        Cancel
+                      </button>
                       <a
                         ref={continueLink}
                         className="st-btn st-btn-primary"
@@ -513,9 +513,6 @@ export function ConnectorPanel() {
                         <ExternalLink size={13} aria-hidden="true" />
                         Continue on GitHub
                       </a>
-                      <button type="button" className="st-btn st-btn-ghost" onClick={cancel}>
-                        Cancel
-                      </button>
                     </div>
 
                     <p role="status" className="st-desc flex items-center gap-1.5">
@@ -612,17 +609,13 @@ export function ConnectorPanel() {
             />
           )}
           <div className="st-connector-filters">
-            <label className="st-connector-search">
-              <Search size={13} aria-hidden="true" />
-              <input
-                type="search"
-                className="st-input st-search"
-                aria-label="Search connectors"
-                placeholder="Search connectors"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            </label>
+            <SearchInput
+              className="min-w-0 flex-[1_1_12rem]"
+              ariaLabel="Search connectors"
+              placeholder="Search connectors"
+              value={search}
+              onChange={setSearch}
+            />
             <Dropdown
               className="st-connector-category-filter"
               ariaLabel="Connector category"
@@ -735,38 +728,26 @@ export function ConnectorPanel() {
 
 /** Present connector management directly from the chat command. */
 export function ConnectorDialog({ onClose }: { onClose: () => void }) {
-  const dialog = useRef<HTMLDivElement>(null)
-  useModalFocus(dialog, { onEscape: onClose })
-  const host = document.querySelector('.theme-dark, .theme-light') || document.body
-  return createPortal(
-    <div
-      className="st-overlay fixed inset-0 below-app-bar z-50 flex items-center justify-center p-4"
-      onClick={(event) => event.target === event.currentTarget && onClose()}
+  return (
+    <DialogShell
+      ariaLabel="Connectors"
+      onClose={onClose}
+      className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden"
     >
-      <div
-        ref={dialog}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Connectors"
-        tabIndex={-1}
-        className="settings-shell flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl"
-      >
-        <header className="st-divider-b flex items-center justify-between gap-3 px-5 py-3.5">
-          <h2 className="st-page-title">Connectors</h2>
-          <button
-            type="button"
-            className="st-btn st-btn-ghost st-btn-icon"
-            aria-label="Close connectors"
-            onClick={onClose}
-          >
-            <X size={15} />
-          </button>
-        </header>
-        <div className="st-scroll min-h-0 flex-1 overflow-y-auto p-5">
-          <ConnectorPanel />
-        </div>
+      <header className="st-divider-b flex items-center justify-between gap-3 px-5 py-3.5">
+        <h2 className="st-page-title">Connectors</h2>
+        <button
+          type="button"
+          className="st-btn st-btn-ghost st-btn-icon"
+          aria-label="Close connectors"
+          onClick={onClose}
+        >
+          <X size={15} />
+        </button>
+      </header>
+      <div className="st-scroll min-h-0 flex-1 overflow-y-auto p-5">
+        <ConnectorPanel />
       </div>
-    </div>,
-    host,
+    </DialogShell>
   )
 }

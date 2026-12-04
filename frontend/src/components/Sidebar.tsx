@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon
 import type { Conversation, ScheduledTask } from '../lib/api/types'
 import { ScheduledTasksList } from './scheduling/ScheduledTasksList'
 import { InlineConfirm } from './ui/InlineConfirm'
+import { ItemFeedback } from './ui/ItemFeedback'
 import type { ItemActionFeedback } from '../hooks/useItemActions'
 
 type ThemeMode = 'dark' | 'light'
@@ -214,14 +215,14 @@ export function Sidebar({
         key={c.id}
         className={`group relative rounded-lg px-2 py-1.5 transition-colors ${
           active
-            ? 'border border-accent/20 bg-accent/10 text-neutral-100'
-            : 'border border-transparent text-neutral-500 hover:border-white/[0.06] hover:bg-white/[0.03] hover:text-neutral-200'
+            ? 'border border-accent-border bg-accent-soft text-st-text'
+            : 'border border-transparent text-st-text-faint hover:border-st-border hover:bg-st-hover hover:text-st-text'
         }`}
       >
         <div className="flex items-center gap-2">
           {isEditing ? (
             <>
-              <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-neutral-700'}`} />
+              <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-st-text-faint'}`} />
               <input
                 ref={editInputRef}
                 value={editValue}
@@ -230,10 +231,20 @@ export function Sidebar({
                 onChange={(e) => setEditValue(e.target.value)}
                 onBlur={() => commitEdit(c.id)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') { e.preventDefault(); focusAfterRender(c.id, 'row'); void commitEdit(c.id) }
-                  if (e.key === 'Escape') { e.preventDefault(); focusAfterRender(c.id, 'row'); cancelEdit() }
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    focusAfterRender(c.id, 'row')
+                    void commitEdit(c.id)
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    focusAfterRender(c.id, 'row')
+                    cancelEdit()
+                  }
                 }}
-                className="min-w-0 flex-1 rounded bg-white/[0.08] px-1 py-0 text-[11px] leading-snug text-neutral-100 outline-none ring-1 ring-accent/50"
+                className="min-w-0 flex-1 rounded bg-st-hover px-1 py-0 text-[11px] leading-snug text-st-text outline-none ring-1 ring-st-focus"
               />
             </>
           ) : (
@@ -248,14 +259,14 @@ export function Sidebar({
               onKeyDown={(e) => {
                 if (e.key === 'F2' && onRename) { e.preventDefault(); startEdit(c) }
               }}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
             >
               {c.running
                 ? <Loader2 size={12} aria-label="Running" className="shrink-0 animate-spin text-accent-light" />
-                : <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-neutral-700'}`} />}
+                : <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-st-text-faint'}`} />}
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[11px] leading-snug text-[var(--st-text)]">{c.title}</span>
-                <span className="block max-h-0 overflow-hidden text-[10px] leading-none text-neutral-700 transition-[max-height] duration-150 group-hover:max-h-4 group-focus-within:max-h-4">
+                <span className="block truncate text-[11px] leading-snug text-st-text">{c.title}</span>
+                <span className="block max-h-0 overflow-hidden text-[10px] leading-none text-st-text-faint transition-[max-height] duration-150 group-hover:max-h-4 group-focus-within:max-h-4">
                   {formatTimestamp(c.created_at)}
                 </span>
               </span>
@@ -273,7 +284,7 @@ export function Sidebar({
                 <button
                   type="button"
                   onClick={() => onRefreshConversation(c.id)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-600 transition-all hover:bg-accent/10 hover:text-accent-light focus:outline-none focus:ring-2 focus:ring-accent/20"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint transition-all hover:bg-accent-soft hover:text-accent-light focus:outline-none focus:ring-2 focus:ring-st-focus"
                   aria-label={`Refresh ${c.title}`}
                   title="Refresh chat"
                 >
@@ -284,7 +295,7 @@ export function Sidebar({
                 ref={(element) => setDeleteButton(c.id, element)}
                 type="button"
                 onClick={() => setConfirmingDeleteId(c.id)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-700 opacity-0 transition-all hover:bg-red-500/10 hover:text-red-400 group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/30"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-st-danger-soft hover:text-st-danger group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border"
                 aria-label={`Delete ${c.title}`}
                 disabled={Boolean(feedback?.pending)}
               >
@@ -293,14 +304,7 @@ export function Sidebar({
             </div>
           ))}
         </div>
-        {feedback?.pending && <span role="status" className="block pl-5 text-[10px]">{feedback.pending}…</span>}
-        {feedback?.error && (
-          <div role="alert" className="mt-1 pl-5 text-[10px] text-red-300">
-            {feedback.error}
-            {feedback.retry && <button type="button" onClick={() => feedback.retry?.()} className="ml-1 underline">Retry</button>}
-          </div>
-        )}
-        {feedback?.success && <span role="status" className="block pl-5 text-[10px] text-neutral-500">{feedback.success}</span>}
+        <ItemFeedback feedback={feedback} className="pl-5" />
       </div>
     )
   }
@@ -326,7 +330,7 @@ export function Sidebar({
 
   return (
     <aside
-      className={`sidebar-surface relative flex h-full shrink-0 flex-col overflow-hidden border-r border-white/[0.07] bg-[#121110] transition-[width] duration-[220ms] ease-in-out ${
+      className={`sidebar-surface relative flex h-full shrink-0 flex-col overflow-hidden border-r border-st-border bg-st-nav transition-[width] duration-[220ms] ease-in-out ${
         collapsed ? 'w-14' : 'w-64'
       }`}
     >
@@ -369,8 +373,8 @@ export function Sidebar({
                 onClick={() => onSelect(c.id)}
                 className={`flex h-8 w-9 items-center justify-center rounded-lg border transition-colors ${
                   active
-                    ? 'border-accent/20 bg-accent/10 text-accent-light'
-                    : 'border-white/[0.06] bg-white/[0.02] text-neutral-600 hover:border-white/[0.1] hover:text-neutral-300'
+                    ? 'border-accent-border bg-accent-soft text-accent-light'
+                    : 'border-st-border bg-st-sunken text-st-text-faint hover:border-st-border-strong hover:text-st-text-muted'
                 }`}
                 aria-label={c.running ? `${c.title} (running)` : c.title}
                 title={c.running ? `${c.title} · running` : c.title}
@@ -428,7 +432,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onNewChat()}
-            className="flex w-full items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[13px] font-medium text-neutral-200 transition-colors hover:border-accent/30 hover:bg-accent/10"
+            className="flex w-full items-center gap-2 rounded-lg border border-st-border bg-st-sunken px-3 py-1.5 text-[13px] font-medium text-st-text transition-colors hover:border-accent-border hover:bg-accent-soft"
             aria-label="New chat"
             tabIndex={collapsed ? -1 : 0}
           >
@@ -443,7 +447,7 @@ export function Sidebar({
         <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
 
           {conversations.length === 0 ? (
-            <p className="px-2 py-3 text-[11px] text-neutral-600">
+            <p className="px-2 py-3 text-[11px] text-st-text-faint">
               Conversations will appear here after the first response.
             </p>
           ) : workspaceGroups.length > 1 ? (
@@ -463,17 +467,17 @@ export function Sidebar({
                       onClick={() => toggleFolded(group.dir)}
                       aria-expanded={!folded}
                       title={group.dir || 'The default workspace folder'}
-                      className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-neutral-600 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+                      className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-st-text-faint hover:text-st-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
                     >
                       {folded ? <ChevronRight size={11} className="shrink-0" /> : <ChevronDown size={11} className="shrink-0" />}
                       {group.chats.some((c) => c.running) ? <Loader2 size={11} className="shrink-0 animate-spin text-accent-light" /> : <Folder size={11} className="shrink-0" />}
                       <span className="truncate">{group.label}</span>
-                      <span className="shrink-0 font-normal text-neutral-700">{group.chats.length}</span>
+                      <span className="shrink-0 font-normal text-st-text-faint">{group.chats.length}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onNewChat(group.dir)}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-600 opacity-0 transition-all hover:bg-accent/10 hover:text-accent-light group-hover/ws:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-accent-soft hover:text-accent-light group-hover/ws:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
                       aria-label={`New chat in ${group.label}`}
                       title={`New chat in ${group.label}`}
                     >
@@ -487,7 +491,7 @@ export function Sidebar({
                         <button
                           type="button"
                           onClick={() => toggleExpanded(group.dir)}
-                          className="w-full rounded-md px-2 py-1 text-left text-[10px] text-neutral-600 hover:text-neutral-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+                          className="w-full rounded-md px-2 py-1 text-left text-[10px] text-st-text-faint hover:text-st-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
                         >
                           {showAll ? 'Show fewer' : `Show ${hidden} more`}
                         </button>
@@ -501,7 +505,7 @@ export function Sidebar({
             Object.entries(groups).map(([group, convs]) =>
               convs.length === 0 ? null : (
                 <div key={group} className="mb-3">
-                  <p className="px-2 pb-1 pt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-neutral-700">
+                  <p className="px-2 pb-1 pt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-st-text-faint">
                     {group}
                   </p>
                   <div className="space-y-px">
@@ -514,7 +518,7 @@ export function Sidebar({
         </div>
 
         {/* Footer */}
-        <div className="border-t border-white/[0.05] p-2">
+        <div className="border-t border-st-border p-2">
           <div className="flex items-center gap-1">
             <button
               type="button"

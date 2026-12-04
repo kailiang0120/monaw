@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { actionErrorMessage } from '../../hooks/useItemActions'
 import { useDiscardPrompt } from '../../hooks/useDiscardPrompt'
-import { useModalFocus } from '../../hooks/useModalFocus'
-import { AlertCircle, Clock, FolderOpen, Play, X } from 'lucide-react'
+import { AlertCircle, Clock, Play, X } from 'lucide-react'
+import { DialogShell, DiscardConfirmBar } from '../ui/DialogShell'
 import {
   createScheduledTask,
   fetchTelegramChats,
@@ -18,6 +18,7 @@ import type {
 } from '../../lib/api/types'
 import {
   ChoiceCard,
+  FolderInput,
   Note,
   SettingsCard,
   StackedRow,
@@ -74,8 +75,6 @@ export function ScheduledTaskDialog({
 }: Props) {
   const [workspaceDir, setWorkspaceDir] = useState(task?.workspaceDir ?? defaultWorkspace)
   const [choosingWorkspace, setChoosingWorkspace] = useState(false)
-  const [workspaceError, setWorkspaceError] = useState('')
-  const workspaceInputRef = useRef<HTMLInputElement>(null)
   const [followDefaultModel, setFollowDefaultModel] = useState(task ? !task.modelProvider : !defaultModel)
   const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
   const [pinnedModel, setPinnedModel] = useState<ModelSelection>(() => task?.modelProvider ? {
@@ -87,7 +86,7 @@ export function ScheduledTaskDialog({
   const [scheduleKind, setScheduleKind] = useState<ScheduleKind>(task?.scheduleKind ?? 'interval')
   const [cronExpr, setCronExpr] = useState(task?.cronExpr ?? '0 8 * * 1-5')
   const [intervalSeconds, setIntervalSecs] = useState(task?.intervalSeconds ?? 3600)
-  const [runAt, setRunAt] = useState(toLocalDateTimeInput(task?.runAt))
+  const [runAt, setRunAt] = useState(() => toZonedDateTimeInput(task?.runAt, task?.timezone))
   const [timezone, setTimezone] = useState(
     task?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'UTC',
   )
@@ -103,58 +102,16 @@ export function ScheduledTaskDialog({
   const [error, setError] = useState('')
   const [checkingRun, setCheckingRun] = useState(false)
   const { confirming: confirmDiscard, ask: askDiscard, keepEditing, keepEditingRef } = useDiscardPrompt()
-  const dialogRef = useRef<HTMLDivElement>(null)
   const mounted = useRef(true)
+  const titleTouched = useRef(Boolean(task?.title))
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
-  // Auto-fill the title from the first line of the prompt, until it is edited.
+  // Auto-fill the title from the first line of the prompt until the user edits Title.
   useEffect(() => {
-    if (!title.trim() && prompt.trim()) {
+    if (!titleTouched.current) {
       setTitle(prompt.trim().replace(/\s+/g, ' ').slice(0, 60))
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prompt])
-
-  useEffect(() => {
-    if (!notifyTelegram) return
-    let cancelled = false
-    fetchTelegramChats()
-      .then((chats) => {
-        if (cancelled) return
-        setTelegramChats(chats)
-        if (chats[0]) setTelegramChatId((current) => current.trim() ? current : chats[0].id)
-      })
-      .catch(() => {
-        if (!cancelled) setTelegramChats([])
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [notifyTelegram])
-
-  const canSave = useMemo(
-    () => Boolean(title.trim() && prompt.trim() && !saving && !choosingWorkspace),
-    [title, prompt, saving, choosingWorkspace],
-  )
-
-  /** Choose a local folder without changing the draft when the picker is cancelled. */
-  const chooseWorkspace = async () => {
-    setWorkspaceError('')
-    if (!window.electronAPI?.selectDirectory) {
-      workspaceInputRef.current?.focus()
-      setWorkspaceError('Enter the folder path here. Folder browsing is available in the desktop app.')
-      return
-    }
-    setChoosingWorkspace(true)
-    try {
-      const selected = await window.electronAPI.selectDirectory(workspaceDir || undefined)
-      if (mounted.current && selected) setWorkspaceDir(selected)
-    } catch (cause) {
-      if (mounted.current) setWorkspaceError(cause instanceof Error ? cause.message : 'Could not open the folder picker')
-    } finally {
-      if (mounted.current) setChoosingWorkspace(false)
-    }
-  }
 
   const buildInput = (): ScheduledTaskInput => ({
     title: title.trim(),
@@ -176,10 +133,49 @@ export function ScheduledTaskDialog({
   })
 
   // Closing never silently throws away edits; at the discard prompt Escape keeps editing.
-  const initialInput = useRef<string | null>(null)
+  const [initialInput, setInitialInput] = useState(() => JSON.stringify(buildInput()))
   const currentInput = JSON.stringify(buildInput())
-  if (initialInput.current === null) initialInput.current = currentInput
-  const isDirty = currentInput !== initialInput.current
+  const isDirty = currentInput !== initialInput
+  const isDirtyRef = useRef(isDirty)
+  isDirtyRef.current = isDirty
+
+  useEffect(() => {
+    if (!notifyTelegram) return
+    let cancelled = false
+    fetchTelegramChats()
+      .then((chats) => {
+        if (cancelled) return
+        setTelegramChats(chats)
+        if (chats[0]) {
+          setTelegramChatId((current) => {
+            if (current.trim()) return current
+            if (task && !isDirtyRef.current) {
+              setInitialInput(JSON.stringify({ ...buildInput(), telegramChatId: chats[0].id }))
+            }
+            return chats[0].id
+          })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setTelegramChats([])
+      })
+    return () => {
+      cancelled = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notifyTelegram])
+
+  const canSave = useMemo(
+    () => Boolean(
+      title.trim()
+      && prompt.trim()
+      && (scheduleKind !== 'once' || runAt.trim())
+      && (scheduleKind !== 'cron' || cronExpr.trim())
+      && !saving
+      && !choosingWorkspace,
+    ),
+    [title, prompt, scheduleKind, runAt, cronExpr, saving, choosingWorkspace],
+  )
 
   const requestClose = () => {
     if (isDirty && !saving) {
@@ -189,10 +185,6 @@ export function ScheduledTaskDialog({
     onClose()
   }
 
-  useModalFocus(dialogRef, {
-    onEscape: () => (confirmDiscard ? keepEditing() : requestClose()),
-  })
-
   const save = async () => {
     if (!canSave) return
     setSaving(true)
@@ -200,12 +192,13 @@ export function ScheduledTaskDialog({
     try {
       if (task) await updateScheduledTask(task.id, buildInput())
       else await createScheduledTask(buildInput())
+      if (!mounted.current) return
       onSaved()
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save scheduled task')
+      if (mounted.current) setError(err instanceof Error ? err.message : 'Failed to save scheduled task')
     } finally {
-      setSaving(false)
+      if (mounted.current) setSaving(false)
     }
   }
 
@@ -240,52 +233,49 @@ export function ScheduledTaskDialog({
   }
 
   return (
-    <div className="st-overlay fixed inset-0 below-app-bar z-50 flex items-center justify-center p-4">
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={task ? 'Edit scheduled task' : 'New scheduled task'}
-        tabIndex={-1}
-        className="settings-shell flex min-h-0 max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl"
-      >
-        <header className="st-divider-b flex shrink-0 items-center justify-between gap-3 px-5 py-4">
-          <div className="flex items-center gap-3">
-            <div
-              className="flex h-9 w-9 items-center justify-center rounded-lg"
-              style={{ background: 'var(--st-accent-soft)', color: 'var(--st-accent-text)' }}
-            >
-              <Clock size={16} />
-            </div>
-            <div>
-              <h2 className="st-title">{task ? 'Edit scheduled task' : 'New scheduled task'}</h2>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={requestClose}
-            className="st-btn st-btn-ghost st-btn-icon shrink-0"
-            aria-label="Close"
+    <DialogShell
+      ariaLabel={task ? 'Edit scheduled task' : 'New scheduled task'}
+      onClose={requestClose}
+      onEscape={() => (confirmDiscard ? keepEditing() : requestClose())}
+      className="flex min-h-0 max-h-full w-full max-w-2xl flex-col overflow-hidden"
+    >
+      <header className="st-divider-b flex shrink-0 items-center justify-between gap-3 px-5 py-4">
+        <div className="flex items-center gap-3">
+          <div
+            className="flex h-9 w-9 items-center justify-center rounded-lg"
+            style={{ background: 'var(--st-accent-soft)', color: 'var(--st-accent-text)' }}
           >
-            <X size={15} />
-          </button>
-        </header>
+            <Clock size={16} />
+          </div>
+          <div>
+            <h2 className="st-title">{task ? 'Edit scheduled task' : 'New scheduled task'}</h2>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={requestClose}
+          className="st-btn st-btn-ghost st-btn-icon shrink-0"
+          aria-label="Close"
+        >
+          <X size={15} />
+        </button>
+      </header>
 
-        <div className="st-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
-          <SettingsCard>
-            <StackedRow label="Workspace">
-              <div className="flex min-w-0 items-center gap-2">
-                <input ref={workspaceInputRef} value={workspaceDir} disabled={saving || choosingWorkspace}
-                  onChange={(event) => setWorkspaceDir(event.target.value)} aria-label="Workspace"
-                  placeholder="Default workspace" className="st-input min-w-0 flex-1" />
-                <button type="button" onClick={() => void chooseWorkspace()} disabled={saving || choosingWorkspace}
-                  aria-label="Choose scheduled task folder" className="st-btn st-btn-secondary shrink-0">
-                  <FolderOpen size={15} aria-hidden />
-                  {choosingWorkspace ? 'Choosing…' : 'Browse'}
-                </button>
-              </div>
-              {workspaceError && <p role="alert" className="st-desc mt-2">{workspaceError}</p>}
-            </StackedRow>
+      <div className="st-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+        <SettingsCard>
+          <StackedRow label="Workspace">
+            <FolderInput
+              ariaLabel="Workspace"
+              value={workspaceDir}
+              placeholder="Default workspace"
+              disabled={saving}
+              mono={false}
+              showBrowseWithoutElectron
+              browseAriaLabel="Choose scheduled task folder"
+              onChoosingChange={setChoosingWorkspace}
+              onChange={setWorkspaceDir}
+            />
+          </StackedRow>
             <div className="st-row-stacked">
               <ModelPicker label="Scheduled task model" value={pinnedModel} catalog={modelOptions}
                 loading={modelCatalogStatus === 'loading'} onRetry={() => { void refreshModelCatalog(true) }}
@@ -296,7 +286,10 @@ export function ScheduledTaskDialog({
               <input
                 value={title}
                 aria-label="Title"
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  titleTouched.current = true
+                  setTitle(e.target.value)
+                }}
                 className="st-input"
                 placeholder="Morning briefing"
               />
@@ -399,52 +392,74 @@ export function ScheduledTaskDialog({
             </StackedRow>
           </SettingsCard>
 
-          {error && <Note tone="danger" icon={AlertCircle}>{error}</Note>}
+          {error && (
+            <div role="alert">
+              <Note tone="danger" icon={AlertCircle}>{error}</Note>
+            </div>
+          )}
         </div>
 
-        <footer className="st-divider-t flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3.5">
-          {confirmDiscard ? (
-            <>
-              <p className="st-desc">Close and lose your changes to this task?</p>
-              <div className="flex items-center gap-2">
-                <button ref={keepEditingRef} type="button" onClick={keepEditing} className="st-btn st-btn-ghost">
-                  Keep editing
+      <footer className="st-divider-t flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+        {confirmDiscard ? (
+          <DiscardConfirmBar
+            message="Close and lose your changes to this task?"
+            keepEditingRef={keepEditingRef}
+            onKeepEditing={keepEditing}
+            onDiscard={onClose}
+          />
+        ) : (
+          <>
+            <div>
+              {task && (
+                <button type="button" onClick={runNow} disabled={saving} className="st-btn st-btn-secondary">
+                  <Play size={13} />
+                  {checkingRun ? 'Check run' : 'Run now'}
                 </button>
-                <button type="button" onClick={onClose} className="st-btn st-btn-danger">
-                  Discard changes
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                {task && (
-                  <button type="button" onClick={runNow} disabled={saving} className="st-btn st-btn-secondary">
-                    <Play size={13} />
-                    {checkingRun ? 'Check run' : 'Run now'}
-                  </button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button type="button" onClick={requestClose} className="st-btn st-btn-ghost">
-                  Cancel
-                </button>
-                <button type="button" onClick={save} disabled={!canSave} className="st-btn st-btn-primary">
-                  {saving ? 'Saving…' : task ? 'Update task' : 'Create task'}
-                </button>
-              </div>
-            </>
-          )}
-        </footer>
-      </div>
-    </div>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button type="button" onClick={requestClose} className="st-btn st-btn-ghost">
+                Cancel
+              </button>
+              <button type="button" onClick={save} disabled={!canSave} className="st-btn st-btn-primary">
+                {saving ? 'Saving…' : task ? 'Update task' : 'Create task'}
+              </button>
+            </div>
+          </>
+        )}
+      </footer>
+    </DialogShell>
   )
 }
 
-function toLocalDateTimeInput(value?: string): string {
+function toZonedDateTimeInput(value?: string, timeZone?: string): string {
   if (!value) return ''
   const date = new Date(value)
   if (Number.isNaN(date.getTime())) return value
+  if (timeZone) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).formatToParts(date)
+      const partValue = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value
+      const year = partValue('year')
+      const month = partValue('month')
+      const day = partValue('day')
+      const hour = partValue('hour')
+      const minute = partValue('minute')
+      if (year && month && day && hour && minute) {
+        return `${year}-${month}-${day}T${hour}:${minute}`
+      }
+    } catch {
+      // Invalid IANA timezone falls back to browser-local offset.
+    }
+  }
   const offset = date.getTimezoneOffset() * 60_000
   return new Date(date.getTime() - offset).toISOString().slice(0, 16)
 }

@@ -11,7 +11,7 @@ export function UnifiedDiff({ text, label, className = '', compact = true }: Uni
   let after = 0
   const lines = text.split('\n')
   return (
-    <pre aria-label={label} className={`overflow-auto whitespace-pre-wrap break-words rounded-md border border-white/[0.05] bg-black/25 py-2 font-mono ${compact ? 'text-[10px]' : 'text-xs'} leading-relaxed text-neutral-300 ${className}`}>
+    <pre aria-label={label} className={`overflow-auto whitespace-pre-wrap break-words rounded-md border border-st-border bg-st-sunken py-2 font-mono ${compact ? 'text-[10px]' : 'text-xs'} leading-relaxed text-st-text-muted ${className}`}>
       {lines.map((line, index) => {
         const hunk = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line)
         let kind = 'context'
@@ -31,8 +31,8 @@ export function UnifiedDiff({ text, label, className = '', compact = true }: Uni
             after = Math.max(0, after - 1)
           }
         }
-        const color = kind === 'added' ? 'bg-emerald-400/10 text-emerald-300'
-          : kind === 'removed' ? 'bg-red-400/10 text-red-200' : ''
+        const color = kind === 'added' ? 'bg-st-ok-soft text-st-ok'
+          : kind === 'removed' ? 'bg-st-danger-soft text-st-danger' : ''
         return <span key={index} className={`block px-2.5 ${color}`}>{line}{index < lines.length - 1 ? '\n' : ''}</span>
       })}
     </pre>

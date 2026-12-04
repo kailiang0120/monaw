@@ -47,10 +47,8 @@ interface Props {
   isLoadingOlderHistory?: boolean
   hasMoreHistory?: boolean
   conversationId?: string | null
-  isStreaming?: boolean
   agentName?: string
   onLoadOlderMessages?: () => void
-  onPromptSelect?: (prompt: string) => void // kept for API compat
   /** Shown in an empty chat in place of the idle line, e.g. the first-run guide. */
   emptyState?: ReactNode
   afterMessages?: ReactNode
@@ -155,8 +153,8 @@ export function ChatWindow({
       <div className="chat-title-fade pointer-events-none absolute inset-x-0 top-0 z-20 h-8" aria-hidden="true" />
 
       {isLoadingHistory && messages.length === 0 ? (
-        <div className="flex flex-1 select-none flex-col items-center justify-center gap-3 text-neutral-500">
-          <Loader2 size={24} className="animate-spin text-neutral-500" />
+        <div className="flex flex-1 select-none flex-col items-center justify-center gap-3 text-st-text-faint">
+          <Loader2 size={24} className="animate-spin text-st-text-faint" />
           <p className="text-sm font-medium">Loading conversation</p>
         </div>
       ) : messages.length === 0 ? (
@@ -173,8 +171,8 @@ export function ChatWindow({
               />
             </picture>
             <div className="text-center">
-              <p className="text-base font-medium tracking-tight text-neutral-400">{assistantLabel}</p>
-              {!emptyState && <p className="mt-0.5 text-[13px] text-neutral-600">Ready.</p>}
+              <p className="text-base font-medium tracking-tight text-st-text-muted">{assistantLabel}</p>
+              {!emptyState && <p className="mt-0.5 text-[13px] text-st-text-faint">Ready.</p>}
             </div>
             {emptyState}
           </div>
@@ -199,7 +197,7 @@ export function ChatWindow({
                   type="button"
                   onClick={onLoadOlderMessages}
                   disabled={isLoadingOlderHistory}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.035] px-3 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-full border border-st-border bg-st-sunken px-3 py-1.5 text-xs font-medium text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isLoadingOlderHistory && <Loader2 size={13} className="animate-spin" />}
                   {isLoadingOlderHistory ? 'Loading earlier' : 'Load earlier messages'}

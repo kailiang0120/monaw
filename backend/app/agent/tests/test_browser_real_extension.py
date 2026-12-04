@@ -9,6 +9,7 @@ import secrets
 import shutil
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -32,11 +33,48 @@ class FixturePage(BaseHTTPRequestHandler):
         pass
 
 
+def _read_browser_log(log_path: Path, limit: int = 2000) -> str:
+    try:
+        return log_path.read_text(encoding="utf-8", errors="replace")[-limit:]
+    except OSError:
+        return ""
+
+
+async def _wait_for_extension_connection(bridge, process, log_path: Path, log_handle, timeout: float = 30.0) -> None:
+    """Wait for the extension bridge, failing fast on branded-Chrome flag rejection or early exit."""
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if await bridge.wait_connected(min(0.5, remaining)):
+            return
+        if log_handle is not None:
+            log_handle.flush()
+        stderr = _read_browser_log(log_path, limit=4000)
+        if "is not allowed in Google Chrome" in stderr:
+            warnings = "\n".join(line for line in stderr.splitlines() if "is not allowed in Google Chrome" in line)
+            pytest.fail(
+                "Branded Google Chrome 137+ disables --load-extension and --disable-extensions-except "
+                "(and Chrome 142+ removed the temporary flag override). Point MONAW_TEST_EXTENSION_CHROMIUM "
+                "at a Chrome for Testing or unbranded Chromium binary.\n"
+                f"{warnings}"
+            )
+        if process.poll() is not None:
+            pytest.fail(
+                f"The isolated browser exited early with code {process.returncode} before the extension connected.\n"
+                f"{stderr[-2000:]}"
+            )
+    if log_handle is not None:
+        log_handle.flush()
+    pytest.fail(f"The isolated extension did not connect to its local bridge.\n{_read_browser_log(log_path)}")
+
+
 @pytest.mark.skipif(os.environ.get("MONAW_TEST_REAL_EXTENSION") != "1", reason="Opt in to the isolated extension acceptance test")
 def test_real_extension_phantom_actions_use_an_isolated_profile(tmp_path):
     executable = Path(os.environ.get("MONAW_TEST_EXTENSION_CHROMIUM", ""))
     if not executable.is_file():
-        pytest.fail("MONAW_TEST_EXTENSION_CHROMIUM must point to a Chromium test executable that supports --load-extension")
+        pytest.fail("MONAW_TEST_EXTENSION_CHROMIUM must point to a Chrome for Testing or unbranded Chromium executable that supports --load-extension (branded Google Chrome 137+ ignores it)")
     source = Path(__file__).resolve().parents[4] / "browser-extension"
     extension = tmp_path / "extension"
     shutil.copytree(source, extension, ignore=shutil.ignore_patterns("pairing.json", "*.test.*"))
@@ -53,13 +91,13 @@ def test_real_extension_phantom_actions_use_an_isolated_profile(tmp_path):
         (extension / "pairing.json").write_text(json.dumps({"port": port, "token": token}), encoding="utf-8")
         with log_path.open("wb") as log:
             process = subprocess.Popen([
-                str(executable), "--headless=new", "--no-first-run", "--no-default-browser-check",
+                str(executable), "--headless=new", "--enable-logging=stderr", "--no-first-run", "--no-default-browser-check",
                 "--disable-background-networking", f"--user-data-dir={tmp_path / 'profile'}",
                 f"--disable-extensions-except={extension}", f"--load-extension={extension}", "about:blank",
             ], stdout=subprocess.DEVNULL, stderr=log)
             typing_task = None
             try:
-                assert await bridge.wait_connected(30), "The isolated extension did not connect to its local bridge"
+                await _wait_for_extension_connection(bridge, process, log_path, log, timeout=30.0)
                 tools = BrowserTools(bridge)
                 before = await bridge.request("tabs.list")
                 focused_before = [tab["windowId"] for tab in before if tab["focusedWindow"]]
@@ -147,3 +185,25 @@ def test_real_extension_phantom_actions_use_an_isolated_profile(tmp_path):
         page_server.shutdown()
         page_server.server_close()
         thread.join(timeout=3)
+
+
+def test_extension_connection_helper_reports_branded_chrome_rejection(tmp_path):
+    class FakeBridge:
+        async def wait_connected(self, _timeout: float) -> bool:
+            return False
+
+    class FakeProcess:
+        returncode = None
+
+        def poll(self):
+            return None
+
+    log_path = tmp_path / "browser.log"
+    warning = "[1:2:1201/142515.989:WARNING:chrome\\browser\\extensions\\extension_service.cc:443] --disable-extensions-except is not allowed in Google Chrome, ignoring."
+    log_path.write_text(warning + "\n", encoding="utf-8")
+    with log_path.open("r", encoding="utf-8") as handle:
+        with pytest.raises(pytest.fail.Exception) as exc_info:
+            asyncio.run(_wait_for_extension_connection(FakeBridge(), FakeProcess(), log_path, handle, timeout=1.0))
+    message = str(exc_info.value)
+    assert "Chrome for Testing" in message
+    assert "--disable-extensions-except is not allowed in Google Chrome, ignoring." in message

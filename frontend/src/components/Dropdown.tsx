@@ -1,6 +1,7 @@
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronDown } from 'lucide-react'
+import { getThemePortalContainer } from '../lib/portal'
 
 export interface DropdownOption<T extends string> {
   value: T
@@ -28,6 +29,7 @@ interface Props<T extends string> {
   ariaDescribedBy?: string
   searchable?: boolean
   searchLabel?: string
+  buttonRef?: RefObject<HTMLButtonElement | null>
 }
 
 const MENU_MARGIN = 4
@@ -49,29 +51,30 @@ export function Dropdown<T extends string>({
   ariaDescribedBy,
   searchable = false,
   searchLabel = 'Search options',
+  buttonRef,
 }: Props<T>) {
   const menuId = useId()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [menuStyle, setMenuStyle] = useState<{ top: number; left: number; minWidth: number; maxHeight: number } | null>(null)
-  const triggerRef = useRef<HTMLButtonElement>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const assignTriggerRef = (node: HTMLButtonElement | null) => {
+    triggerRef.current = node
+    if (buttonRef && 'current' in buttonRef) {
+      (buttonRef as { current: HTMLButtonElement | null }).current = node
+    }
+  }
   const menuRef = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
   const typeaheadRef = useRef({ text: '', time: 0 })
   const active = options.find((option) => option.value === value)
-  const visibleOptions = options.filter((option) => option.value === value || option.alwaysVisible
-    || option.label.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const normalizedQuery = query.trim().toLocaleLowerCase()
+  const visibleOptions = normalizedQuery
+    ? options.filter((option) => option.value === value || option.alwaysVisible || option.label.toLocaleLowerCase().includes(normalizedQuery))
+    : options
+  const hasSearchMatches = !normalizedQuery
+    || options.some((option) => !option.alwaysVisible && option.label.toLocaleLowerCase().includes(normalizedQuery))
   const groups = [...new Set(visibleOptions.map((option) => option.group ?? ''))]
-
-  /**
-   * Portal into the theme root rather than <body>, so the menu still inherits
-   * the theme's CSS variables. Neither element establishes a containing block,
-   * so `position: fixed` resolves against the viewport either way.
-   */
-  const portalContainer = (): HTMLElement => {
-    const themeRoot = triggerRef.current?.closest('.theme-dark, .theme-light')
-    return (themeRoot as HTMLElement | null) ?? document.body
-  }
 
   /**
    * The menu renders in a portal with fixed positioning. Anchoring it to the
@@ -126,6 +129,7 @@ export function Dropdown<T extends string>({
     }
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (event.isComposing || event.keyCode === 229) return
         // Close only the menu, not a dialog that contains the trigger.
         event.stopPropagation()
         event.preventDefault()
@@ -260,34 +264,39 @@ export function Dropdown<T extends string>({
         </search>
       )}
       <div id={menuId} role="listbox" aria-label={ariaLabel}>
-        {groups.map((group) => (
-          <div key={group} role={group ? 'group' : undefined} aria-label={group || undefined}>
-            {group && <div className="st-menu-group" aria-hidden="true">{group}</div>}
-            {visibleOptions.filter((option) => (option.group ?? '') === group).map((option) => {
-              const selected = option.value === value
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  disabled={option.disabled}
-                  data-value={option.value}
-                  tabIndex={-1}
-                  onClick={() => {
-                    if (option.disabled) return
-                    onChange(option.value)
-                    close({ restoreFocus: true })
-                  }}
-                  className="st-menu-item"
-                >
-                  <span className="truncate">{option.label}</span>
-                  {selected && <Check size={12} className="shrink-0" />}
-                </button>
-              )
-            })}
-          </div>
-        ))}
+        {!hasSearchMatches && (
+          <p className="st-hint px-2 py-2 text-center" role="status">No matches found.</p>
+        )}
+        {visibleOptions.length > 0 && (
+          groups.map((group) => (
+            <div key={group} role={group ? 'group' : undefined} aria-label={group || undefined}>
+              {group && <div className="st-menu-group" aria-hidden="true">{group}</div>}
+              {visibleOptions.filter((option) => (option.group ?? '') === group).map((option) => {
+                const selected = option.value === value
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    disabled={option.disabled}
+                    data-value={option.value}
+                    tabIndex={-1}
+                    onClick={() => {
+                      if (option.disabled) return
+                      onChange(option.value)
+                      close({ restoreFocus: true })
+                    }}
+                    className="st-menu-item"
+                  >
+                    <span className="truncate">{option.label}</span>
+                    {selected && <Check size={12} className="shrink-0" aria-hidden="true" />}
+                  </button>
+                )
+              })}
+            </div>
+          ))
+        )}
       </div>
     </div>
   )
@@ -295,7 +304,7 @@ export function Dropdown<T extends string>({
   return (
     <div className={`relative ${className}`}>
       <button
-        ref={triggerRef}
+        ref={assignTriggerRef}
         id={id}
         type="button"
         disabled={disabled}
@@ -317,9 +326,9 @@ export function Dropdown<T extends string>({
           {icon}
           <span className="st-select-value truncate">{active?.shortLabel ?? active?.label ?? placeholder ?? 'Select'}</span>
         </span>
-        <ChevronDown size={12} className={`st-select-chevron shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown size={12} className={`st-select-chevron shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
-      {menu ? createPortal(menu, portalContainer()) : null}
+      {menu ? createPortal(menu, getThemePortalContainer(triggerRef.current)) : null}
     </div>
   )
 }

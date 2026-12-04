@@ -32,6 +32,7 @@ dependencies = [
     "pywinauto>=0.6.8; sys_platform == 'win32'",
     "pyyaml>=6.0.0",
     "referencing>=0.30.0",
+    "regex>=2024.11.6",
     "scrapling>=0.4.8,<0.5.0",
     "sse-starlette>=2.1.0",
     "tavily-python>=0.5.0",

@@ -532,6 +532,13 @@ class TurnLoop:
                 try:
                     effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
                     replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                except asyncio.CancelledError:
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', finished_at=?, error=? WHERE id=?",
+                                     (datetime.now(timezone.utc).isoformat(), "Stopped before completion.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "healed_steps": []}})
+                    raise
                 except Exception:
                     logger.exception("playbook replay raised after dispatch")
                     replay = {"status": "needs_review", "failed_step": 0}
@@ -540,7 +547,17 @@ class TurnLoop:
                         "playbook_id": book["id"], "step": healed.get("step"),
                         "version": healed.get("version"),
                     }})
-                if replay["status"] == "error" and steering is not None and steering.pending and not lifecycle.review_requested:
+                if replay["status"] == "error" and lifecycle.pause_requested and not lifecycle.review_requested:
+                    stop_requested = True
+                    incomplete_reason_code = "user_pause"
+                    final_text = "Paused at a safe point. Continue to resume from the saved conversation."
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', current_step=?, finished_at=?, error=? WHERE id=?",
+                                     (int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), "Paused at a safe point.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "failed_step": replay.get("failed_step"),
+                                                                     "healed_steps": replay.get("healed_steps", [])}})
+                elif replay["status"] == "error" and steering is not None and steering.pending and not lifecycle.review_requested:
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbook_runs SET status='cancelled', current_step=?, finished_at=?, error=? WHERE id=?",
                                      (int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), "Stopped for a new user instruction.", replay_id))
@@ -557,7 +574,7 @@ class TurnLoop:
                                      (len(book.get("steps", [])), datetime.now(timezone.utc).isoformat(), replay_id))
                     _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "ok",
                                                                       "healed_steps": replay.get("healed_steps", [])}})
-                    if _apply_steering():
+                    if not lifecycle.pause_requested and _apply_steering():
                         completed_normally = False
                 else:
                     terminal_error = True

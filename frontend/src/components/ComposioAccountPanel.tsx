@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ExternalLink, Loader2 } from 'lucide-react'
 import { connectorRequest, type ConnectorAccount } from '../lib/api/connectors'
+import { MessageDialog } from './ui/MessageDialog'
 import { Badge, InfoTip, Note, SettingsCard } from './ui/Panel'
 
 interface Login {
@@ -53,6 +54,7 @@ export function ComposioAccountPanel({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [pendingRemoveAccount, setPendingRemoveAccount] = useState<ConnectorAccount | null>(null)
   const current = useRef(0)
   const pending = useRef<string | null>(null)
   const continueLink = useRef<HTMLAnchorElement>(null)
@@ -278,6 +280,17 @@ export function ComposioAccountPanel({
                   </div>
                 </div>
                 <div className="st-row-control-auto flex items-center gap-1.5">
+                  {account.state !== 'ready' && (
+                    <button
+                      type="button"
+                      className="st-btn st-btn-danger"
+                      disabled={busy || !!login}
+                      aria-label={`Remove ${account.label}`}
+                      onClick={() => setPendingRemoveAccount(account)}
+                    >
+                      Remove
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`st-btn ${account.state === 'ready' ? 'st-btn-secondary' : 'st-btn-primary'}`}
@@ -293,22 +306,26 @@ export function ComposioAccountPanel({
                   >
                     {account.state === 'ready' ? 'Disconnect' : 'Reconnect'}
                   </button>
-                  {account.state !== 'ready' && (
-                    <button
-                      type="button"
-                      className="st-btn st-btn-ghost"
-                      disabled={busy || !!login}
-                      aria-label={`Remove ${account.label}`}
-                      onClick={() => void disconnect(account, true)}
-                    >
-                      Remove
-                    </button>
-                  )}
                 </div>
               </li>
             )
           })}
         </ul>
+      )}
+
+      {pendingRemoveAccount && (
+        <MessageDialog
+          title={`Remove ${pendingRemoveAccount.label}?`}
+          message="This removes the disconnected account from Monaw. You can sign in again later."
+          cancelLabel="Cancel"
+          confirmLabel="Remove"
+          destructive
+          onClose={(confirmed) => {
+            const target = pendingRemoveAccount
+            setPendingRemoveAccount(null)
+            if (confirmed) void disconnect(target, true)
+          }}
+        />
       )}
     </SettingsCard>
   )

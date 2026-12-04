@@ -39,6 +39,7 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
     if (!cronExpr.trim()) {
       setPreview([])
       setError('')
+      setLoading(false)
       return
     }
     setLoading(true)
@@ -95,7 +96,9 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
           {loading && <span className="st-dot animate-pulse" />}
         </div>
         {error ? (
-          <p style={{ color: 'var(--st-danger)' }}>{error}</p>
+          <p role="alert" style={{ color: 'var(--st-danger)' }}>{error}</p>
+        ) : loading && preview.length === 0 ? (
+          <p>Calculating next runs…</p>
         ) : preview.length === 0 ? (
           <p>Pick a schedule above to see when this will run.</p>
         ) : (
@@ -110,13 +113,7 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
                   className="tabular-nums"
                   style={{ color: index === 0 ? 'var(--st-text)' : undefined }}
                 >
-                  {new Date(value).toLocaleString([], {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
+                  {formatPreviewDate(value, timezone)}
                 </p>
               ))}
             </div>
@@ -125,4 +122,21 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
       </div>
     </div>
   )
+}
+
+function formatPreviewDate(value: string, timezone: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const options: Intl.DateTimeFormatOptions = {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }
+  try {
+    return date.toLocaleString([], timezone ? { ...options, timeZone: timezone } : options)
+  } catch {
+    return date.toLocaleString([], options)
+  }
 }

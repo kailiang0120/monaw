@@ -128,7 +128,6 @@ export default function App() {
     provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
   })
   const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
-  const [hasGoogleKey, setHasGoogleKey] = useState(false)
   const [savingModelSelection, setSavingModelSelection] = useState(false)
   const [modelSelectionError, setModelSelectionError] = useState('')
   const [composerFocusRequestKey, setComposerFocusRequestKey] = useState(0)
@@ -300,7 +299,6 @@ export default function App() {
         model_name: settings.llm.model_name,
         reasoning_effort: settings.llm.reasoning_effort,
       })
-      setHasGoogleKey(settings.api_keys.has_google_key)
       setAgentName(resolveAgentName(settings.identity?.agent_name))
       setSettingsLoaded(true)
       return true
@@ -688,7 +686,7 @@ export default function App() {
         status={!isBackendReady ? 'starting' : isStreaming ? 'working' : 'ready'}
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
-        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag inline-flex items-center gap-1.5 rounded-md border border-white/10 px-2 py-1.5 text-xs text-neutral-300 hover:bg-white/[0.06]" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
+        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-secondary st-btn-sm mr-2" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
           legacyUndo={(() => {
                 const run = runController.snapshot
                 const lastMessage = messages[messages.length - 1]
@@ -698,9 +696,9 @@ export default function App() {
                 if (!run || run.status !== 'completed' || isStreaming || lastMessage?.role !== 'assistant'
                     || (lastMessage.runId !== run.run_id && String(run.assistant_message_id ?? '') !== lastMessage.id) || !hasUndo) return null
                 return (
-                  <details className="mb-4 text-xs text-neutral-400">
-                    <summary className="inline-flex cursor-pointer rounded-md border border-white/[0.08] px-2 py-1 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">Review individual file changes</summary>
-                    <p className="mt-2 text-[11px] text-neutral-500">These controls undo individual supported file operations. They do not restore the entire Run.</p>
+                  <details className="mb-4 text-xs text-st-text-muted">
+                    <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
+                    <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
                     <div className="mt-2"><RecoveryPanel snapshot={run} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
                   </details>
                 )
@@ -744,10 +742,8 @@ export default function App() {
               isLoadingOlderHistory={isLoadingOlderHistory}
               hasMoreHistory={hasMoreHistory}
               conversationId={activeConvId}
-              isStreaming={isStreaming}
               agentName={agentName}
               onLoadOlderMessages={loadOlderMessages}
-              onPromptSelect={handleSend}
               emptyState={showGuide ? (
                 <FirstRunGuide
                   required={readiness.required}
@@ -781,8 +777,8 @@ export default function App() {
             />
             {executionDetail !== 'developer' && runController.snapshot
               && ['interrupted', 'needs_review'].includes(runController.snapshot.status) && (
-              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-amber-200">
-                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">Review interrupted action</summary>
+              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
+                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
                 <div className="max-h-48 overflow-y-auto pt-2">
                   <RecoveryPanel snapshot={runController.snapshot} operations={runController.operations} recovery={runController.recovery}
                     onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
@@ -825,7 +821,6 @@ export default function App() {
               modelOptions={modelOptions}
               modelCatalogLoading={!isBackendReady || modelCatalogStatus === 'loading'}
               onRetryModelCatalog={() => { void refreshModelCatalog(true) }}
-              hasGoogleKey={hasGoogleKey}
               modelSelectionDisabled={savingModelSelection}
               modelSelectionError={modelSelectionError}
               onModelSelectionChange={handleModelSelectionChange}

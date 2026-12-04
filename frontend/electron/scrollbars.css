@@ -49,7 +49,6 @@
 
 .st-scroll-hidden {
   scrollbar-width: none;
-  -ms-overflow-style: none;
 }
 
 .st-scroll-hidden::-webkit-scrollbar {

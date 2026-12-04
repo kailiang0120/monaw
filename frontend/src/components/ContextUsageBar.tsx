@@ -43,16 +43,29 @@ function getStatusLabel(percentage: number): string {
 export function ContextUsageBar({ usage }: Props) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
-    const handler = (e: MouseEvent) => {
+    const handleMouseDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false)
       }
     }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+        e.stopPropagation()
+        e.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('mousedown', handleMouseDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      window.removeEventListener('keydown', handleKeyDown, true)
+    }
   }, [open])
 
   if (!usage) {
@@ -89,6 +102,7 @@ export function ContextUsageBar({ usage }: Props) {
     <div ref={containerRef} className="relative flex items-center">
       {/* Keep a 28px hit area while the visible ring stays slightly smaller. */}
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={`context-usage-ring ${pulseClass}`}
@@ -106,28 +120,28 @@ export function ContextUsageBar({ usage }: Props) {
 
       {/* Upward popover */}
       {open && (
-        <div className="absolute bottom-full right-0 z-40 mb-2.5 w-56 overflow-hidden rounded-xl border border-white/[0.1] bg-[#171615] shadow-2xl shadow-black/50">
+        <div className="panel absolute bottom-full right-0 z-40 mb-2.5 w-56 overflow-hidden rounded-xl border-st-border-strong">
           {/* Header strip */}
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2">
-            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-neutral-500">
+          <div className="flex items-center justify-between border-b border-st-border px-3 py-2">
+            <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-st-text-faint">
               Context
             </span>
-            <span className="text-[10px] font-semibold tabular-nums text-[var(--st-text)]">
+            <span className="text-[10px] font-semibold tabular-nums text-st-text">
               {Math.round(percentage)}% · {formatTokens(usage.used)} / {formatTokens(usage.limit)}
             </span>
           </div>
 
           {/* Progress bar */}
           <div className="px-3 pt-2.5">
-            <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-1 w-full overflow-hidden rounded-full bg-st-sunken">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{ width: `${percentage}%`, background: color }}
               />
             </div>
             <div className="mt-1 flex items-center justify-between">
-              <span className="text-[9px] text-neutral-600">{getStatusLabel(percentage)}</span>
-              <span className="text-[9px] text-neutral-700">summarizes at {formatTokens(usage.compaction_at)}</span>
+              <span className="text-[9px] text-st-text-faint">{getStatusLabel(percentage)}</span>
+              <span className="text-[9px] text-st-text-faint">summarizes at {formatTokens(usage.compaction_at)}</span>
             </div>
           </div>
 
@@ -135,14 +149,14 @@ export function ContextUsageBar({ usage }: Props) {
           <div className="grid grid-cols-4 gap-x-2 px-3 pb-3 pt-2.5">
             {summaryRows.map((row) => (
               <div key={row.label}>
-                <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-neutral-700">
+                <p className="text-[8px] font-semibold uppercase tracking-[0.12em] text-st-text-faint">
                   {row.label}
                 </p>
-                <p className="mt-0.5 text-[11px] font-medium tabular-nums text-neutral-300">
+                <p className="mt-0.5 text-[11px] font-medium tabular-nums text-st-text-muted">
                   {formatTokens(row.value)}
                 </p>
                 {'toolCalls' in row && (row.toolCalls ?? 0) > 0 && (
-                  <p className="mt-0.5 text-[9px] font-medium tabular-nums text-neutral-600">
+                  <p className="mt-0.5 text-[9px] font-medium tabular-nums text-st-text-faint">
                     {row.toolCalls} calls
                   </p>
                 )}
@@ -152,7 +166,7 @@ export function ContextUsageBar({ usage }: Props) {
 
           {usage.estimator && (
             <p
-              className="border-t border-white/[0.05] px-3 py-1.5 text-[9px] text-neutral-700"
+              className="border-t border-st-border px-3 py-1.5 text-[9px] text-st-text-faint"
               title="Approximate tokens used by your messages, instructions, and tools. Actual model usage may vary."
             >
               Estimated token usage

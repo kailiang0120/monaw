@@ -1058,4 +1058,39 @@ describe('SettingsModal', () => {
     expect(name).toHaveFocus()
     expect(name).toHaveValue('Kai')
   })
+
+  it('lets users type commas in Navigation target domains without stripping them mid-edit', async () => {
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click((await screen.findAllByRole('button', { name: /Browser/i }))[0])
+    const input = await screen.findByRole('textbox', { name: 'Navigation target domains' })
+    fireEvent.change(input, { target: { value: 'example.com, ' } })
+    expect(input).toHaveValue('example.com, ')
+    fireEvent.change(input, { target: { value: 'example.com, docs.example.com' } })
+    expect(input).toHaveValue('example.com, docs.example.com')
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+      browser: expect.objectContaining({ allowed_domains: ['example.com', 'docs.example.com'] }),
+    })))
+  })
+
+  it('asks before closing when custom instructions have unsaved edits', async () => {
+    const onClose = vi.fn()
+    render(<SettingsModal onClose={onClose} />)
+    fireEvent.click((await screen.findAllByRole('button', { name: /Identity/i }))[0])
+    const field = await screen.findByLabelText('Custom instructions')
+    fireEvent.change(field, { target: { value: '# AGENTS.md\n\n- Unsaved edit.\n' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close settings' }))
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByText('Close settings and lose your unsaved changes?')).toBeInTheDocument()
+  })
+
+  it('shows Close and Retry buttons when settings fail to load', async () => {
+    mocks.fetchSettings.mockRejectedValueOnce(new Error('Backend offline'))
+    const onClose = vi.fn()
+    render(<SettingsModal onClose={onClose} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Backend offline')
+    expect(screen.getByRole('button', { name: 'Close settings' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Model' })).toBeInTheDocument()
+  })
 })

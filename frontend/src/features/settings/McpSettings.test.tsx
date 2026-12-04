@@ -78,4 +78,19 @@ describe('McpSettings', () => {
     expect(mocks.reconnectMCPServer).toHaveBeenCalledWith('notes')
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeEnabled()
   })
+
+  it('surfaces reconnect errors and preserves expanded advanced state when removing an earlier server', async () => {
+    mocks.reconnectMCPServer.mockRejectedValueOnce(new Error('Process exited with code 1'))
+    render(<Harness initial={{ enabled: true, servers: [namedServer('first'), namedServer('second')] }} />)
+
+    const advancedButtons = screen.getAllByRole('button', { name: 'Advanced' })
+    fireEvent.click(advancedButtons[1])
+    expect(screen.getByLabelText('Startup timeout for server 2')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove MCP server 1' }))
+    expect(screen.getByLabelText('Startup timeout for server 1')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Process exited with code 1')
+  })
 })
