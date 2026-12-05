@@ -202,10 +202,11 @@ test('file diff, approval, safe pause, real app/backend restart, Continue and Un
   await expect(undoPreview).toContainText('file-resume.txt')
   await expect(undoPreview.locator('pre')).toContainText('-approved update')
   await expect(undoPreview.locator('pre')).toContainText('+before approval')
-  // Focus Cancel, then Shift+Tab selects the destructive
-  // action explicitly, then Enter exercises the keyboard path through Undo.
+  // Focus Cancel, then Tab selects the following destructive action explicitly.
+  // Verify focus before Enter exercises the keyboard path through Undo.
   await undoPreview.getByRole('button', { name: 'Cancel', exact: true }).focus()
-  await desktop.page.keyboard.press('Shift+Tab')
+  await desktop.page.keyboard.press('Tab')
+  await expect(undoPreview.getByRole('button', { name: 'Undo', exact: true })).toBeFocused()
   await desktop.page.keyboard.press('Enter')
   await expect.poll(() => readFile(target, 'utf8')).toBe('before approval\n')
   await expect(desktop.page.getByText('Undone', { exact: true })).toBeVisible()
