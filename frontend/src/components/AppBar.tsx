@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Copy, Minus, PanelLeftClose, PanelLeftOpen, ShieldAlert, ShieldCheck, ShieldHalf, Square, X } from 'lucide-react'
+import { useInlineRename } from '../hooks/useInlineRename'
 import type { AgentSettings } from '../lib/api/types'
 import { resolveAgentName } from '../lib/identity'
 import appLogo from '../assets/Logo.png'
@@ -90,13 +91,20 @@ export function AppBar({
   onOpenPermissions,
   actions,
 }: Props) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
   const titleButtonRef = useRef<HTMLButtonElement>(null)
-  const renaming = useRef(false)
-  const editGeneration = useRef(0)
-  useEffect(() => { editGeneration.current += 1; setEditing(false) }, [conversationId])
+  const {
+    editingKey,
+    draft,
+    setDraft,
+    inputRef,
+    start,
+    commit,
+    cancel,
+  } = useInlineRename<'active'>({
+    onCommit: onRenameConversation ? (_key, trimmed) => onRenameConversation(trimmed) : undefined,
+  })
+  const editing = editingKey === 'active'
+  useEffect(() => { cancel() }, [conversationId, cancel])
   const canRename = Boolean(conversationTitle && onRenameConversation)
   const mode = MODE_META[approvalMode] ?? MODE_META.default
   const ModeIcon = mode.Icon
@@ -105,25 +113,10 @@ export function AppBar({
 
   const startEdit = () => {
     if (!canRename) return
-    editGeneration.current += 1
-    setDraft(conversationTitle || '')
-    setEditing(true)
-    setTimeout(() => inputRef.current?.select(), 0)
+    start('active', conversationTitle || '')
   }
 
-  const commitEdit = async () => {
-    if (renaming.current) return
-    const trimmed = draft.trim()
-    if (!trimmed || trimmed === conversationTitle) { setEditing(false); return }
-    renaming.current = true
-    const generation = editGeneration.current
-    try {
-      const saved = await onRenameConversation?.(trimmed)
-      if (saved !== false && generation === editGeneration.current) setEditing(false)
-    } finally {
-      renaming.current = false
-    }
-  }
+  const commitEdit = () => commit('active', conversationTitle)
 
   if (startup) {
     return (
@@ -197,8 +190,7 @@ export function AppBar({
                 if (event.key === 'Escape') {
                   event.preventDefault()
                   event.stopPropagation()
-                  editGeneration.current += 1
-                  setEditing(false)
+                  cancel()
                   setTimeout(() => titleButtonRef.current?.focus(), 0)
                 }
               }}

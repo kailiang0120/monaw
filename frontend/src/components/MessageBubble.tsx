@@ -1,25 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { isValidElement, memo, useCallback, useMemo, useState, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ActionApprovalCard } from './ActionApprovalCard'
-import { ApprovalActions, useApprovalDecision } from './ApprovalActions'
-import { BrowserVerificationStatus } from './BrowserVerificationStatus'
-import { browserActionOutcome } from '../lib/browserAction'
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  FileText,
-  Image,
-  Loader2,
-  Play,
-  SquareTerminal,
-  Wrench,
-  XCircle,
-} from 'lucide-react'
 import mascotAlert from '../assets/mascots/alert.gif'
 import mascotCurious from '../assets/mascots/curious.gif'
 import mascotSuccess from '../assets/mascots/success.gif'
@@ -27,29 +8,23 @@ import mascotThinking from '../assets/mascots/thinking.gif'
 import mascotAlertStill from '../assets/mascots/curious.png'
 import mascotSuccessStill from '../assets/mascots/good.png'
 import mascotThinkingStill from '../assets/mascots/thinking.png'
-import { ImagePreviewDialog } from './ImagePreviewDialog'
-import { FileChangePreview, type FileChangePreviewData } from './FileChangePreview'
-import { TurnChanges } from './TurnChanges'
-import { FoldableMessage } from './FoldableMessage'
+import type { ActivityItem, Message } from '../hooks/useChat'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
-import { fetchMessageToolCalls } from '../lib/api/conversations'
-import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
+import { downloadAttachment } from '../lib/api/files'
+import type { UploadedAttachment } from '../lib/api/types'
 import { chatMarkdownUrlTransform, resolveChatLink } from '../lib/chatLinks'
 import { formatAgentResponse } from '../lib/formatAgentResponse'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../lib/identity'
-import { isBrowserTool, toolDisplayName } from '../lib/toolNames'
-import type { UploadedAttachment } from '../lib/api/types'
-import type { ActivityItem, ApprovalNotice, Message, ToolCall } from '../hooks/useChat'
-import { ExecutionEnvironment, runsOnHost } from './ExecutionEnvironment'
-import type { ExecutionEnvironment as Environment } from '../lib/api/types'
+import { FoldableMessage } from './FoldableMessage'
+import { ImagePreviewDialog } from './ImagePreviewDialog'
+import { TurnChanges } from './TurnChanges'
+import { ApprovalCard } from './chat/MessageApprovalCard'
+import { AttachmentStrip } from './chat/MessageAttachments'
+import { CopyButton } from './chat/CopyButton'
+import { groupDisplayActivities, ToolActivityGroup } from './chat/MessageToolActivity'
 
-const MIN_IMAGE_PREVIEW_DIMENSION_PX = 16
 const FORMATTED_RESPONSE_CACHE_LIMIT = 300
 const formattedResponseCache = new Map<string, string>()
-
-type DisplayActivity =
-  | { id: string; type: 'progress'; content: string }
-  | { id: string; type: 'tools'; toolCalls: ToolCall[] }
 
 function cachedFormatAgentResponse(message: Message): string {
   const revision = message.contentRevision ?? message.content.length
@@ -76,69 +51,13 @@ function formatResponseDuration(durationMs: number): string {
   return `${minutes}m ${seconds}s`
 }
 
-function recordValue(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null
-}
-
-function normalizeFileChangePreview(value: unknown): FileChangePreviewData | null {
-  const payload = recordValue(value)
-  if (!payload) return null
-
-  // Agent file tools return their planner preview under `preview`; the
-  // file-mutation HTTP endpoint returns the same fields at the top level.
-  const nestedPreview = recordValue(payload.preview)
-  const candidate = nestedPreview && Array.isArray(nestedPreview.files)
-    ? nestedPreview
-    : payload
-  const diff = recordValue(candidate.preview)
-  if (!Array.isArray(candidate.files) || candidate.files.length === 0 || candidate.files.length > 20
-    || !diff || (diff.kind !== 'unified_diff' && diff.kind !== 'summary')) return null
-  if (!payload.mutation_id && candidate.version !== 1) return null
-  if (diff.reason !== undefined && !['binary_or_undecodable', 'input_limit', 'line_limit', 'output_limit'].includes(String(diff.reason))) return null
-  if (diff.truncated !== undefined && typeof diff.truncated !== 'boolean') return null
-
-  const files = candidate.files.flatMap((item) => {
-    const file = recordValue(item)
-    if (!file || typeof file.path !== 'string' || file.path.length === 0 || file.path.length > 4096 || /[\u0000-\u001f\u007f]/.test(file.path)) return []
-    const before = recordValue(file.before)
-    const after = recordValue(file.after)
-    const stateIsSafe = (state: Record<string, unknown> | null) => state !== null
-      && typeof state.exists === 'boolean'
-      && typeof state.kind === 'string'
-      && (state.size === null || (typeof state.size === 'number' && Number.isInteger(state.size) && state.size >= 0 && state.size <= 1_000_000_000_000))
-    if (!stateIsSafe(before) || !stateIsSafe(after)) return []
-    return [{
-      path: file.path,
-      role: typeof file.role === 'string' && file.role.length <= 40 && !/[\u0000-\u001f\u007f]/.test(file.role) ? file.role : undefined,
-      before: before ?? undefined,
-      after: after ?? undefined,
-    }]
-  })
-  if (files.length === 0 || files.length !== candidate.files.length || (typeof diff.text === 'string' && diff.text.length > 48 * 1024)
-    || (diff.kind === 'unified_diff' && typeof diff.text !== 'string')) return null
-
-  return {
-    mutation_id: typeof payload.mutation_id === 'string' && payload.mutation_id.length <= 128 ? payload.mutation_id : undefined,
-    revision: typeof payload.revision === 'number' ? payload.revision : undefined,
-    operation: typeof candidate.operation === 'string' && candidate.operation.length <= 40 ? candidate.operation : undefined,
-    files,
-    preview: diff,
-    undo_capability: candidate.undo_capability === 'available' || candidate.undo_capability === 'unavailable' ? candidate.undo_capability : undefined,
-    apply_available: typeof payload.apply_available === 'boolean' ? payload.apply_available : undefined,
-    reason_code: typeof payload.reason_code === 'string' && payload.reason_code.length <= 128 ? payload.reason_code : null,
-    expires_in_seconds: typeof payload.expires_in_seconds === 'number' ? payload.expires_in_seconds : undefined,
+function extractTextContent(node: ReactNode): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(extractTextContent).join('')
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return extractTextContent(node.props.children)
   }
-}
-
-function readFileChangePreview(output?: string): FileChangePreviewData | null {
-  if (!output || output.length > 100_000) return null
-  try {
-    return normalizeFileChangePreview(JSON.parse(output))
-  } catch {
-    return null
-  }
+  return ''
 }
 
 export const MessageBubble = memo(function MessageBubble({
@@ -182,6 +101,7 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
     )
   }
+
   const runStatus = message.streaming ? 'streaming' : message.runStatus ?? 'complete'
   const mascotSrc = runStatus === 'streaming' ? mascotThinking
     : runStatus === 'complete' ? mascotSuccess
@@ -198,7 +118,7 @@ export const MessageBubble = memo(function MessageBubble({
   return (
     <article className="mb-5 space-y-2.5" aria-label={`${assistantLabel} response`}>
       <div className="flex items-center gap-2 border-b border-st-border pb-1.5">
-        <picture className="h-7 w-7 shrink-0" >
+        <picture className="h-7 w-7 shrink-0">
           <source media="(prefers-reduced-motion: reduce)" srcSet={mascotStillSrc} />
           <img src={mascotSrc} alt={`${assistantLabel} mascot`} className="h-full w-full object-contain" draggable={false} />
         </picture>
@@ -210,6 +130,9 @@ export const MessageBubble = memo(function MessageBubble({
             durationMs={message.responseDurationMs}
           />
         ) : <span className="text-xs text-st-text-faint">{assistantLabel}</span>}
+        {!message.streaming && hasBody && (
+          <CopyButton text={visibleContent} label="Copy response" className="ml-auto" />
+        )}
       </div>
 
       {displayActivities.map((item) => item.type === 'progress'
@@ -256,10 +179,20 @@ export const MessageBubble = memo(function MessageBubble({
               urlTransform={chatMarkdownUrlTransform}
               components={{
                 pre({ children }) {
+                  const codeText = extractTextContent(children).replace(/\n$/, '')
                   return (
-                    <pre className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken p-4">
-                      {children}
-                    </pre>
+                    <div className="group/code relative my-4">
+                      <pre className="overflow-x-auto rounded-xl border border-st-border bg-st-sunken p-4 pr-14">
+                        {children}
+                      </pre>
+                      {codeText && (
+                        <CopyButton
+                          text={codeText}
+                          label="Copy code"
+                          className="absolute right-2.5 top-2.5 border border-st-border bg-st-surface opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 focus-visible:opacity-100"
+                        />
+                      )}
+                    </div>
                   )
                 },
                 code({ className, children, ...props }) {
@@ -350,26 +283,6 @@ export const MessageBubble = memo(function MessageBubble({
   )
 })
 
-function groupDisplayActivities(activityItems: ActivityItem[], answer: string): DisplayActivity[] {
-  const groups: DisplayActivity[] = []
-  for (const item of activityItems) {
-    if (item.type === 'progress') {
-      const content = item.content.trim()
-      if (content && !answer.trim().startsWith(content)) {
-        groups.push({ id: item.id, type: 'progress', content })
-      }
-      continue
-    }
-    const previous = groups[groups.length - 1]
-    if (previous?.type === 'tools') {
-      previous.toolCalls.push(item.toolCall)
-    } else {
-      groups.push({ id: item.id, type: 'tools', toolCalls: [item.toolCall] })
-    }
-  }
-  return groups
-}
-
 function WorkDuration({
   streaming,
   receivingText,
@@ -392,528 +305,6 @@ function WorkDuration({
   return (
     <div className="text-xs tabular-nums text-st-text-faint" role="status" aria-live="off">
       {label}
-    </div>
-  )
-}
-
-function AttachmentStrip({
-  attachments,
-  compact = false,
-  onPreview,
-}: {
-  attachments?: UploadedAttachment[]
-  compact?: boolean
-  onPreview: (attachment: UploadedAttachment) => void
-}) {
-  if (!attachments?.length) return null
-  const images = attachments.filter(
-    (attachment) => attachment.mime_type.startsWith('image/') && !hasTinyImageDimensions(attachment),
-  )
-  const files = attachments.filter((attachment) => !attachment.mime_type.startsWith('image/'))
-
-  return (
-    <div className={compact ? 'mt-2 space-y-2' : 'space-y-2'}>
-      {images.length > 0 && (
-        <div className="image-strip-scroll flex gap-2 overflow-x-auto pb-1">
-          {images.map((attachment) => (
-            <ImageAttachmentCard
-              key={attachment.id}
-              attachment={attachment}
-              compact={compact}
-              onPreview={onPreview}
-            />
-          ))}
-        </div>
-      )}
-      {files.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {files.map((attachment) => (
-            <button
-              type="button"
-              key={attachment.id}
-              onClick={() => void downloadAttachment(attachment)}
-              className={`inline-flex max-w-[240px] items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)] ${
-                compact
-                  ? 'user-bubble-chip'
-                  : 'border border-st-border bg-st-sunken text-st-text-muted hover:border-st-border-strong hover:text-st-text'
-              }`}
-              title={attachment.path}
-            >
-              <FileText size={12} className="shrink-0" />
-              <span className="truncate">{attachment.name}</span>
-              {!compact && <Download size={11} className="shrink-0 text-st-text-faint" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
-}
-
-function hasTinyImageDimensions(attachment: UploadedAttachment): boolean {
-  const width = attachment.width ?? 0
-  const height = attachment.height ?? 0
-  if (!width || !height) return false
-  return width < MIN_IMAGE_PREVIEW_DIMENSION_PX || height < MIN_IMAGE_PREVIEW_DIMENSION_PX
-}
-
-function ImageAttachmentCard({
-  attachment,
-  compact,
-  onPreview,
-}: {
-  attachment: UploadedAttachment
-  compact: boolean
-  onPreview: (attachment: UploadedAttachment) => void
-}) {
-  const [previewFailed, setPreviewFailed] = useState(false)
-  const [tooSmall, setTooSmall] = useState(false)
-  const [previewHref, setPreviewHref] = useState('')
-
-  useEffect(() => {
-    let active = true
-    let objectUrl = ''
-    void fetchAttachmentObjectUrl(attachment, true)
-      .then((value) => {
-        objectUrl = value
-        if (active) setPreviewHref(value)
-        else URL.revokeObjectURL(value)
-      })
-      .catch(() => {
-        if (active) setPreviewFailed(true)
-      })
-    return () => {
-      active = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [attachment])
-
-  if (tooSmall) return null
-
-  return (
-    <button
-      type="button"
-      onClick={() => onPreview(attachment)}
-      className={`group block shrink-0 overflow-hidden rounded-xl border transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)] ${
-        compact
-          ? 'user-bubble-media w-36'
-          : 'w-44 border-st-border bg-st-sunken hover:border-st-border-strong hover:bg-st-hover'
-      }`}
-      title="Open image preview"
-      aria-label={`Open image ${attachment.name}`}
-    >
-      <span
-        className={`relative flex w-full items-center justify-center overflow-hidden ${
-          compact ? 'user-bubble-media-frame h-24' : 'h-32 bg-st-sunken'
-        }`}
-      >
-        {!previewFailed && previewHref ? (
-          <img
-            src={previewHref}
-            alt={attachment.name}
-            className="h-full w-full object-contain p-1"
-            loading="lazy"
-            onLoad={(event) => {
-              const image = event.currentTarget
-              if (
-                image.naturalWidth > 0
-                && image.naturalHeight > 0
-                && (image.naturalWidth < MIN_IMAGE_PREVIEW_DIMENSION_PX
-                  || image.naturalHeight < MIN_IMAGE_PREVIEW_DIMENSION_PX)
-              ) {
-                setTooSmall(true)
-              }
-            }}
-            onError={() => setPreviewFailed(true)}
-          />
-        ) : previewFailed ? (
-          <span className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
-            <Image size={24} className={compact ? 'opacity-80' : 'text-st-text-faint'} aria-hidden />
-            <span className={compact ? 'text-[11px]' : 'text-[11px] text-st-text-muted'}>
-              Preview unavailable
-            </span>
-          </span>
-        ) : (
-          <Loader2 size={20} className="animate-spin text-st-text-faint" aria-label="Loading preview" />
-        )}
-      </span>
-    </button>
-  )
-}
-
-function ToolActivityGroup({
-  messageId,
-  toolCalls,
-}: {
-  messageId: string
-  toolCalls: ToolCall[]
-}) {
-  const [expanded, setExpanded] = useState(false)
-  const pendingTool = toolCalls.find((call) => call.pending)
-  const allCommands = toolCalls.every((call) => /^exec(?:_|$)/.test(call.tool))
-  const allBrowser = toolCalls.every((call) => isBrowserTool(call.tool))
-  // Repeat the host badge here: the rows below are hidden until the group opens.
-  const onHost = toolCalls.some(callRanOnHost)
-  const label = pendingTool
-    ? toolCallActivityLabel(pendingTool)
-    : allCommands ? `Ran ${toolCalls.length === 1 ? 'command' : 'commands'}`
-      : allBrowser ? 'Used browser'
-        : `Used ${toolCalls.length === 1 ? 'tool' : 'tools'}`
-
-  return (
-    <div className="text-xs">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((value) => !value)}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
-      >
-        {allCommands ? <SquareTerminal size={14} className="shrink-0" aria-hidden />
-          : <Wrench size={14} className="shrink-0" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
-        {onHost && <HostBadge />}
-        {expanded ? <ChevronDown size={13} className="shrink-0" aria-hidden />
-          : <ChevronRight size={13} className="shrink-0" aria-hidden />}
-      </button>
-      {expanded && (
-        <div className="mt-1">
-          <ToolCallScroller messageId={messageId} toolCalls={toolCalls} />
-        </div>
-      )}
-    </div>
-  )
-}
-
-function callRanOnHost(toolCall: ToolCall): boolean {
-  return Boolean(toolCall.onHost)
-    || (toolCall.output !== undefined && runsOnHost(toolEnvironment(toolCall.output)))
-}
-
-function HostBadge() {
-  return (
-    <span className="status-pill shrink-0 border-st-warn-border bg-st-warn-soft text-st-warn">
-      On your PC
-    </span>
-  )
-}
-
-function toolCallKey(toolCall: ToolCall, index: number): string {
-  return toolCall.id || `${toolCall.tool}-${index}`
-}
-
-function toolCallStatus(toolCall: ToolCall): 'running' | 'error' | 'finished' | 'waiting' {
-  if (toolCall.pending === true) return 'running'
-  const normalizedStatus = String(toolCall.status || '').toLowerCase()
-  if (normalizedStatus === 'error') return 'error'
-  if (normalizedStatus && normalizedStatus !== 'pending') return 'finished'
-  const done = toolCall.output !== undefined
-  if (done && (toolCall.output?.startsWith('Error:') || toolCall.output?.startsWith('error:'))) {
-    return 'error'
-  }
-  return done ? 'finished' : 'waiting'
-}
-
-function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatus> }) {
-  if (status === 'running') {
-    return <Loader2 className="shrink-0 animate-spin text-accent-light" size={13} aria-hidden />
-  }
-  if (status === 'error') {
-    return <XCircle className="shrink-0 text-st-danger" size={13} aria-hidden />
-  }
-  if (status === 'finished') {
-    return <Check className="shrink-0 text-st-ok" size={13} aria-hidden />
-  }
-  return <Wrench className="shrink-0 text-st-text-faint" size={13} aria-hidden />
-}
-
-function toolInputSummary(toolCall: ToolCall): string {
-  const raw = toolCall.input || ''
-  try {
-    const parsed = JSON.parse(raw)
-    if (typeof parsed === 'object' && parsed !== null) {
-      if (toolCall.tool.startsWith('mcp__chrome-devtools__')) {
-        // Keep typed values, script bodies and URL credentials out of row titles.
-        return [typeof parsed.pageId === 'number' ? `Tab ${parsed.pageId}` : '',
-          typeof parsed.uid === 'string' ? `Element ${parsed.uid}` : ''].filter(Boolean).join(' · ')
-      }
-      const preview = parsed.command || parsed.cmd || parsed.code || parsed.url || parsed.path || parsed.query || parsed.content || parsed.selector || parsed.text || parsed.action || ''
-      if (typeof preview === 'string' && preview.length > 0) {
-        return preview.replace(/\s+/g, ' ').trim()
-      }
-    }
-  } catch { /* not JSON */ }
-  return raw.length > 180 ? `${raw.slice(0, 177)}...` : raw
-}
-
-function toolCallActivityLabel(toolCall: ToolCall): string {
-  const summary = toolInputSummary(toolCall)
-  const status = toolCallStatus(toolCall)
-  if (/^exec(?:_|$)/.test(toolCall.tool) && summary && summary !== '{}') {
-    const verb = status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'
-    return `${verb} ${summary}`
-  }
-  const verb = status === 'running' ? 'Using' : status === 'error' ? 'Failed' : 'Used'
-  return `${verb} ${toolDisplayName(toolCall.tool)}${summary && summary !== '{}' ? ` · ${summary}` : ''}`
-}
-
-function ToolCallScroller({
-  messageId,
-  toolCalls,
-}: {
-  messageId?: string
-  toolCalls: ToolCall[]
-}) {
-  const [resolvedCalls, setResolvedCalls] = useState(toolCalls)
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [loadingDetails, setLoadingDetails] = useState(false)
-  const [detailsError, setDetailsError] = useState('')
-  const detailsRequestedRef = useRef(false)
-  const expandedToolCall = resolvedCalls.find((toolCall, index) => toolCallKey(toolCall, index) === expandedId)
-
-  useEffect(() => {
-    setResolvedCalls((previous) => {
-      const loadedDetails = new Map(previous.flatMap((call, index) =>
-        call.previewOnly === false ? [[toolCallKey(call, index), call] as const] : [],
-      ))
-      return toolCalls.map((call, index) =>
-        call.previewOnly ? loadedDetails.get(toolCallKey(call, index)) ?? call : call,
-      )
-    })
-    setDetailsError('')
-    setLoadingDetails(false)
-    detailsRequestedRef.current = false
-  }, [toolCalls])
-
-  useEffect(() => {
-    if (
-      messageId === undefined
-      || expandedToolCall?.previewOnly !== true
-      || detailsRequestedRef.current
-    ) {
-      return
-    }
-    const numericMessageId = Number(messageId)
-    if (!Number.isFinite(numericMessageId)) {
-      return
-    }
-
-    const abortController = new AbortController()
-    let cancelled = false
-    detailsRequestedRef.current = true
-    setLoadingDetails(true)
-    setDetailsError('')
-    void fetchMessageToolCalls(numericMessageId, abortController.signal)
-      .then((toolCallRows) => {
-        if (cancelled) return
-        setResolvedCalls(
-          toolCallRows.map((toolCall) => ({
-            id: String(toolCall.id),
-            tool: toolCall.tool_name,
-            input: toolCall.input,
-            output: toolCall.output,
-            pending: false,
-            status: toolCall.status,
-            previewOnly: false,
-            onHost: toolCall.on_host ?? false,
-          })),
-        )
-      })
-      .catch((error: unknown) => {
-        if (cancelled) return
-        if (error instanceof DOMException && error.name === 'AbortError') return
-        detailsRequestedRef.current = false
-        setDetailsError(error instanceof Error ? error.message : 'Failed to load tool details')
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDetails(false)
-      })
-    return () => {
-      cancelled = true
-      abortController.abort()
-    }
-  }, [expandedToolCall?.previewOnly, messageId])
-
-  return (
-    <ol className="space-y-1" aria-label="Tool calls">
-      {resolvedCalls.map((toolCall, index) => {
-        const key = toolCallKey(toolCall, index)
-        const status = toolCallStatus(toolCall)
-        const isExpanded = expandedId === key
-        const label = toolCallActivityLabel(toolCall)
-        const environment = toolCall.output !== undefined ? toolEnvironment(toolCall.output) : undefined
-        const filePreview = isExpanded ? readFileChangePreview(toolCall.output) : null
-        const outcome = browserActionOutcome(toolCall.tool, toolCall.output)
-
-        return (
-            <li
-              key={key}
-              className={`min-w-0 overflow-hidden rounded-lg border ${isExpanded ? 'mb-2 border-st-border bg-st-sunken' : 'border-transparent'}`}
-            >
-              <button
-                type="button"
-                aria-expanded={isExpanded}
-                onClick={() => setExpandedId(isExpanded ? null : key)}
-                className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
-                title={label}
-              >
-                {/^(?:exec|exec_)/.test(toolCall.tool)
-                  ? <SquareTerminal size={13} className="shrink-0 text-st-text-faint" aria-hidden />
-                  : <Wrench size={13} className="shrink-0 text-st-text-faint" aria-hidden />}
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-st-text-muted">{label}</span>
-                {callRanOnHost(toolCall) && <HostBadge />}
-                {outcome && !toolCall.pending ? <BrowserVerificationStatus outcome={outcome} /> : <ToolTabStatusIcon status={status} />}
-                <span className="shrink-0 text-st-text-faint" aria-hidden>
-                  {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                </span>
-              </button>
-              {isExpanded && (
-                <div className="space-y-3 border-t border-st-border px-2.5 py-2.5">
-                  {toolCall.previewOnly && loadingDetails && (
-                    <p className="text-[11px] italic text-st-text-faint">Loading full tool details...</p>
-                  )}
-                  {detailsError && (
-                    <p className="text-[11px] text-st-warn">{detailsError}</p>
-                  )}
-                  {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
-                  {toolCall.output !== undefined ? (
-                    <>
-                      <ExecutionEnvironment environment={environment} />
-                      <BrowserVerificationStatus outcome={outcome} detail />
-                      {filePreview && <FileChangePreview preview={filePreview} />}
-                      <ToolPayloadInline label="Result" value={toolCall.output} />
-                    </>
-                  ) : toolCall.pending ? (
-                    <p className="text-[11px] italic text-st-text-faint">Running...</p>
-                  ) : null}
-                </div>
-              )}
-            </li>
-        )
-      })}
-    </ol>
-  )
-}
-
-function ToolPayloadInline({ label, value }: { label: string; value: string }) {
-  const [showFull, setShowFull] = useState(false)
-  const formattedValue = useMemo(() => formatToolPayload(value), [value])
-  const truncated = !showFull && formattedValue.length > 800
-  const displayValue = truncated ? `${formattedValue.slice(0, 800)}…` : formattedValue
-  return (
-    <div>
-      <p className="section-label">{label}</p>
-      <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-st-border bg-st-sunken p-3 font-mono text-xs leading-5 text-st-text-muted">
-        {displayValue}
-      </pre>
-      {truncated && (
-        <button
-          type="button"
-          onClick={() => setShowFull(true)}
-          className="mt-1 text-xs text-accent-light hover:underline"
-        >
-          {label === 'Input' ? 'Show full input' : 'Show full result'}
-        </button>
-      )}
-    </div>
-  )
-}
-
-function formatToolPayload(value: string): string {
-  const trimmed = value.trim()
-  if (trimmed.length > 50_000 || (!trimmed.startsWith('{') && !trimmed.startsWith('['))) {
-    return value
-  }
-  try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2)
-  } catch {
-    return value
-  }
-}
-
-function toolEnvironment(value: string): Environment | undefined {
-  try {
-    const environment = JSON.parse(value)?.sandbox?.execution_environment
-    if (!environment || typeof environment !== 'object') return undefined
-    const textFields = ['backend', 'summary', 'workspace', 'execution_workspace', 'shell',
-      'filesystem', 'network', 'writes', 'reason', 'scope']
-    if (!textFields.every((key) => typeof environment[key] === 'string')
-      || typeof environment.approval_required !== 'boolean'
-      || (environment.image !== undefined && typeof environment.image !== 'string')) return undefined
-    return environment as Environment
-  } catch {
-    return undefined
-  }
-}
-
-function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
-  const [resolvedDecision, setResolvedDecision] = useState<'approved' | 'rejected' | null>(null)
-  const [previewReadyId, setPreviewReadyId] = useState('')
-  useEffect(() => {
-    setResolvedDecision(null)
-  }, [notice.ticket_id])
-  const { status, error, approve, reject } = useApprovalDecision(notice.ticket_id, {
-    onApproved: () => setResolvedDecision('approved'),
-    onRejected: () => setResolvedDecision('rejected'),
-  })
-  const onPreviewReady = useCallback((ready: boolean) => {
-    setPreviewReadyId(ready ? notice.ticket_id : '')
-  }, [notice.ticket_id])
-  const filePreview = useMemo(() => normalizeFileChangePreview(notice.file_preview), [notice.file_preview])
-
-  if (notice.type !== 'required' || resolvedDecision !== null) {
-    const denied = notice.decision === 'deny' || resolvedDecision === 'rejected'
-    const resolved = !denied && (resolvedDecision === 'approved' || notice.type === 'resolved')
-    const resumed = notice.type === 'resumed'
-    const automatic = notice.resolved_by?.startsWith('auto_review')
-    const Icon = denied ? XCircle : resolved ? CheckCircle2 : resumed ? Play : XCircle
-    const label = denied ? (automatic ? 'Denied by Auto Review' : 'Rejected')
-      : resolved ? (automatic ? 'Approved by Auto Review' : 'Approved') : resumed ? 'Executing' : 'Rejected'
-    const tone = !denied && (resolved || resumed)
-      ? 'border-st-ok-border bg-st-ok-soft text-st-ok'
-      : 'border-st-danger-border bg-st-danger-soft text-st-danger'
-
-    return (
-      <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${tone}`}>
-        <Icon size={14} className="shrink-0" />
-        <div className="min-w-0">
-          <span className="font-medium">{label}</span>
-          <p className="mt-1 text-st-text-muted">{notice.action}</p>
-          <ExecutionEnvironment environment={notice.execution_environment} />
-          <ActionApprovalCard action={notice.action_descriptor} />
-          {(denied || automatic) && notice.reason && <p className="mt-1 text-st-text-muted">{notice.reason}</p>}
-        </div>
-      </div>
-    )
-  }
-
-  return (
-    <div className="rounded-xl border border-st-warn-border bg-st-warn-soft p-3">
-      <div className="mb-3 flex items-start gap-3">
-        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-st-warn" />
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-st-warn">Approval required</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-st-text">{notice.action}</p>
-          <ExecutionEnvironment environment={notice.execution_environment} />
-          <ActionApprovalCard action={notice.action_descriptor} ticketId={notice.ticket_id} onPreviewReady={onPreviewReady} />
-          {notice.reason && (
-            <p className="mt-1 text-[10px] text-st-text-faint">{notice.reason}</p>
-          )}
-        </div>
-      </div>
-      {filePreview && (
-        <div className="mb-3 pl-7">
-          <FileChangePreview preview={filePreview} />
-        </div>
-      )}
-      <ApprovalActions
-        className="pl-7"
-        status={status}
-        approveLabel={notice.action_descriptor ? 'Approve once' : 'Approve'}
-        approveDisabled={Boolean(notice.action_descriptor?.preview_required && previewReadyId !== notice.ticket_id)}
-        onApprove={() => void approve()}
-        onReject={() => void reject()}
-        error={error}
-      />
     </div>
   )
 }

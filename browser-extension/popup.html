@@ -2,25 +2,179 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
     <title>Monaw</title>
     <style>
-      body { font: 13px/1.4 system-ui, sans-serif; margin: 0; padding: 14px; width: 260px; color: #111827; }
-      h1 { font-size: 14px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
-      h1 img { width: 20px; height: 20px; }
-      .state { display: flex; align-items: center; gap: 6px; font-weight: 600; }
-      .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
-      .dot.connected { background: #16a34a; }
-      .dot.unpaired { background: #dc2626; }
-      .detail { color: #4b5563; margin: 6px 0 10px; }
-      button { font: inherit; padding: 5px 10px; border: 1px solid #d1d5db; border-radius: 6px; background: #fff; cursor: pointer; }
-      button:hover { background: #f3f4f6; }
-      .version { color: #9ca3af; font-size: 11px; margin-top: 10px; }
+      :root {
+        color-scheme: light dark;
+
+        --bg-light: #faf9f5;
+        --bg-dark: #262624;
+        --surface-light: #ffffff;
+        --surface-dark: #2f2e2b;
+        --surface-hover-light: #f4f2ea;
+        --surface-hover-dark: #37352f;
+        --border-light: rgba(30, 28, 24, 0.16);
+        --border-dark: rgba(255, 255, 255, 0.16);
+        --text-light: #1f1e1b;
+        --text-dark: #f2f0ea;
+        --text-muted-light: #5f5d56;
+        --text-muted-dark: #b2afa5;
+        --text-faint-light: #85827a;
+        --text-faint-dark: #86837b;
+        --focus-light: rgba(79, 122, 43, 0.32);
+        --focus-dark: rgba(140, 200, 90, 0.4);
+        --accent-border-light: rgba(79, 122, 43, 0.35);
+        --accent-border-dark: rgba(140, 200, 90, 0.4);
+        --ok-light: #2f6b1d;
+        --ok-dark: #83cc6d;
+        --warn-light: #8a5a12;
+        --warn-dark: #e6b665;
+        --danger-light: #a83b28;
+        --danger-dark: #f0907e;
+
+        --bg: var(--bg-light);
+        --surface: var(--surface-light);
+        --surface-hover: var(--surface-hover-light);
+        --border: var(--border-light);
+        --text: var(--text-light);
+        --text-muted: var(--text-muted-light);
+        --text-faint: var(--text-faint-light);
+        --focus: var(--focus-light);
+        --accent-border: var(--accent-border-light);
+        --ok: var(--ok-light);
+        --warn: var(--warn-light);
+        --danger: var(--danger-light);
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: var(--bg-dark);
+          --surface: var(--surface-dark);
+          --surface-hover: var(--surface-hover-dark);
+          --border: var(--border-dark);
+          --text: var(--text-dark);
+          --text-muted: var(--text-muted-dark);
+          --text-faint: var(--text-faint-dark);
+          --focus: var(--focus-dark);
+          --accent-border: var(--accent-border-dark);
+          --ok: var(--ok-dark);
+          --warn: var(--warn-dark);
+          --danger: var(--danger-dark);
+        }
+      }
+
+      @supports (color: light-dark(white, black)) {
+        :root {
+          --bg: light-dark(var(--bg-light), var(--bg-dark));
+          --surface: light-dark(var(--surface-light), var(--surface-dark));
+          --surface-hover: light-dark(var(--surface-hover-light), var(--surface-hover-dark));
+          --border: light-dark(var(--border-light), var(--border-dark));
+          --text: light-dark(var(--text-light), var(--text-dark));
+          --text-muted: light-dark(var(--text-muted-light), var(--text-muted-dark));
+          --text-faint: light-dark(var(--text-faint-light), var(--text-faint-dark));
+          --focus: light-dark(var(--focus-light), var(--focus-dark));
+          --accent-border: light-dark(var(--accent-border-light), var(--accent-border-dark));
+          --ok: light-dark(var(--ok-light), var(--ok-dark));
+          --warn: light-dark(var(--warn-light), var(--warn-dark));
+          --danger: light-dark(var(--danger-light), var(--danger-dark));
+        }
+      }
+
+      body {
+        font: 13px/1.4 'Inter', system-ui, sans-serif;
+        margin: 0;
+        padding: 14px;
+        width: 268px;
+        background: var(--bg);
+        color: var(--text);
+      }
+
+      h1 {
+        font-size: 14px;
+        font-weight: 600;
+        margin: 0 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        letter-spacing: -0.01em;
+      }
+
+      h1 img {
+        width: 20px;
+        height: 20px;
+      }
+
+      .state {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-weight: 600;
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        background: var(--text-faint);
+      }
+
+      .dot.connected { background: var(--ok); }
+      .dot.connecting,
+      .dot.waiting { background: var(--warn); }
+      .dot.unpaired { background: var(--danger); }
+
+      .detail {
+        color: var(--text-muted);
+        font-size: 12px;
+        margin: 6px 0 12px;
+        min-height: 16px;
+        word-break: break-word;
+      }
+
+      button {
+        font: inherit;
+        font-size: 12px;
+        font-weight: 500;
+        padding: 6px 12px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        color: var(--text);
+        cursor: pointer;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+
+      button:hover:not(:disabled) {
+        background: var(--surface-hover);
+      }
+
+      button:focus-visible {
+        outline: none;
+        border-color: var(--accent-border);
+        box-shadow: 0 0 0 3px var(--focus);
+      }
+
+      button:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+      }
+
+      .version {
+        color: var(--text-faint);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+        margin-top: 10px;
+      }
     </style>
   </head>
   <body>
     <h1><img src="icons/icon32.png" alt="" />Monaw</h1>
-    <div class="state"><span id="dot" class="dot"></span><span id="state">Checking…</span></div>
-    <div id="detail" class="detail"></div>
+    <div role="status" aria-live="polite">
+      <div class="state"><span id="dot" class="dot" aria-hidden="true"></span><span id="state">Checking…</span></div>
+      <div id="detail" class="detail"></div>
+    </div>
     <button id="reconnect" type="button">Reconnect</button>
     <div id="version" class="version"></div>
     <script src="popup.js" type="module"></script>

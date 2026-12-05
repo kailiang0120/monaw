@@ -8,6 +8,10 @@ export interface DropdownOption<T extends string> {
   label: string
   /** Shown on the closed control instead of `label` when space is tight; the menu keeps `label`. */
   shortLabel?: string
+  /** Secondary metadata rendered right-aligned (for example a UTC offset). */
+  meta?: string
+  /** Optional expanded text matched during search in addition to `label`. */
+  searchText?: string
   group?: string
   disabled?: boolean
   alwaysVisible?: boolean
@@ -69,11 +73,13 @@ export function Dropdown<T extends string>({
   const typeaheadRef = useRef({ text: '', time: 0 })
   const active = options.find((option) => option.value === value)
   const normalizedQuery = query.trim().toLocaleLowerCase()
+  const matchesQuery = (option: DropdownOption<T>, rawQuery: string) =>
+    (option.searchText ?? option.label).toLocaleLowerCase().includes(rawQuery)
   const visibleOptions = normalizedQuery
-    ? options.filter((option) => option.value === value || option.alwaysVisible || option.label.toLocaleLowerCase().includes(normalizedQuery))
+    ? options.filter((option) => option.value === value || option.alwaysVisible || matchesQuery(option, normalizedQuery))
     : options
   const hasSearchMatches = !normalizedQuery
-    || options.some((option) => !option.alwaysVisible && option.label.toLocaleLowerCase().includes(normalizedQuery))
+    || options.some((option) => !option.alwaysVisible && matchesQuery(option, normalizedQuery))
   const groups = [...new Set(visibleOptions.map((option) => option.group ?? ''))]
 
   /**
@@ -197,7 +203,7 @@ export function Dropdown<T extends string>({
     if (inSearch && event.key === 'Enter') {
       event.preventDefault()
       const match = visibleOptions.find((option) => !option.disabled
-        && option.label.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+        && matchesQuery(option, query.trim().toLocaleLowerCase()))
       if (match) {
         onChange(match.value)
         close({ restoreFocus: true })
@@ -290,6 +296,11 @@ export function Dropdown<T extends string>({
                     className="st-menu-item"
                   >
                     <span className="truncate">{option.label}</span>
+                    {option.meta && (
+                      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums opacity-75">
+                        {option.meta}
+                      </span>
+                    )}
                     {selected && <Check size={12} className="shrink-0" aria-hidden="true" />}
                   </button>
                 )
@@ -322,10 +333,13 @@ export function Dropdown<T extends string>({
         title={title ?? (active?.shortLabel ? active.label : undefined)}
         className={`st-select ${size === 'sm' ? 'st-select-sm' : ''}`}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
           {icon}
           <span className="st-select-value truncate">{active?.shortLabel ?? active?.label ?? placeholder ?? 'Select'}</span>
         </span>
+        {active?.meta && (
+          <span className="st-hint shrink-0 font-mono text-[11px] tabular-nums">{active.meta}</span>
+        )}
         <ChevronDown size={12} className={`st-select-chevron shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {menu ? createPortal(menu, getThemePortalContainer(triggerRef.current)) : null}

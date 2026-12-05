@@ -7,14 +7,20 @@ import { Badge, Disclosure, Note, SettingsCard } from './ui/Panel'
 const DASHBOARD = 'https://dashboard.composio.dev/'
 
 /** Configure a user-owned Platform key once, then let Monaw provision connector sign-in. */
-export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) => void }) {
+export function ComposioSetup({
+  onChanged,
+  initialConfigured,
+}: {
+  onChanged: (configured: boolean) => void
+  initialConfigured?: boolean
+}) {
   const keyInputId = useId()
-  const [loaded, setLoaded] = useState(false)
-  const [configured, setConfigured] = useState(false)
+  const [loaded, setLoaded] = useState(initialConfigured !== undefined)
+  const [configured, setConfigured] = useState(Boolean(initialConfigured))
   const [editing, setEditing] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(true)
+  const [busy, setBusy] = useState(initialConfigured === undefined)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const mounted = useRef(false)
@@ -23,6 +29,14 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
 
   useEffect(() => {
     mounted.current = true
+    if (initialConfigured !== undefined) {
+      setConfigured(initialConfigured)
+      setLoaded(true)
+      setBusy(false)
+      return () => {
+        mounted.current = false
+      }
+    }
     void connectorRequest<{ configured: boolean }>('/composio/configuration')
       .then((result) => {
         if (!mounted.current) return
@@ -42,7 +56,7 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
     return () => {
       mounted.current = false
     }
-  }, [])
+  }, [initialConfigured])
 
   /** Hand off a transient input through Electron; never read saved credentials into the renderer. */
   async function update(action: 'save' | 'remove') {

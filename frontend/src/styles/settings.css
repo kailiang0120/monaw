@@ -864,6 +864,66 @@ input.st-input {
   scrollbar-gutter: stable;
 }
 
+.st-page-container {
+  container-name: settings-page;
+  container-type: inline-size;
+}
+
+.st-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st-grid-2-span {
+  grid-column: span 1;
+}
+
+@media (min-width: 640px) {
+  .st-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .st-grid-2-span {
+    grid-column: span 2;
+  }
+}
+
+@supports (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .st-grid-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .st-grid-2-span {
+      grid-column: span 1;
+    }
+  }
+
+  @container settings-page (min-width: 480px) {
+    .st-grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .st-grid-2-span {
+      grid-column: span 2;
+    }
+  }
+
+  @container settings-page (max-width: 460px) {
+    .st-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+
+    .st-row-control {
+      width: 100%;
+      min-width: 0;
+      max-width: none;
+    }
+  }
+}
+
 /* -------------------------------------------------------- activity log --- */
 
 .st-obs-stat-grid {
@@ -899,6 +959,44 @@ input.st-input {
 
   .st-obs-stat + .st-obs-stat {
     border-left: 1px solid var(--st-border);
+  }
+}
+
+@supports (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .st-obs-stat-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .st-obs-stat {
+      border-top: 1px solid var(--st-border);
+    }
+
+    .st-obs-stat:nth-child(-n + 2) {
+      border-top: 0;
+    }
+
+    .st-obs-stat + .st-obs-stat {
+      border-left: 0;
+    }
+
+    .st-obs-stat:nth-child(even) {
+      border-left: 1px solid var(--st-border);
+    }
+  }
+
+  @container settings-page (min-width: 540px) {
+    .st-obs-stat-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .st-obs-stat {
+      border-top: 0;
+    }
+
+    .st-obs-stat + .st-obs-stat {
+      border-left: 1px solid var(--st-border);
+    }
   }
 }
 
@@ -1017,7 +1115,9 @@ input.st-input {
 
 @media (prefers-reduced-motion: reduce) {
   .st-disclosure-chevron,
-  .st-obs-disclosure-chevron {
+  .st-obs-disclosure-chevron,
+  .st-select-chevron,
+  .st-switch::after {
     transition: none;
   }
 }

@@ -343,9 +343,11 @@ export function Note({
 /** A small status chip. */
 export function Badge({
   tone = 'neutral',
+  className = '',
   children,
 }: {
   tone?: 'neutral' | 'ok' | 'warn' | 'danger' | 'accent'
+  className?: string
   children: ReactNode
 }) {
   const toneClass = {
@@ -356,7 +358,7 @@ export function Badge({
     accent: 'st-badge st-badge-accent',
   }[tone]
 
-  return <span className={toneClass}>{children}</span>
+  return <span className={className ? `${toneClass} ${className}` : toneClass}>{children}</span>
 }
 
 /** A selectable card used where the choice needs explaining, not just naming. */

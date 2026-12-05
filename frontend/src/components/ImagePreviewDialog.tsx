@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef } from 'react'
 import { Download, Image, Loader2, X } from 'lucide-react'
 import { DialogShell } from './ui/DialogShell'
-import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
+import { useAttachmentObjectUrl } from '../hooks/useAttachmentObjectUrl'
+import { downloadAttachment } from '../lib/api/files'
 import type { UploadedAttachment } from '../lib/api/types'
 
 /** In-app lightbox for image attachments, so chat never opens a second window. */
@@ -12,29 +13,8 @@ export function ImagePreviewDialog({
   attachment: UploadedAttachment
   onClose: () => void
 }) {
-  const [src, setSrc] = useState('')
-  const [failed, setFailed] = useState(false)
+  const { url: src, failed, markFailed } = useAttachmentObjectUrl(attachment)
   const closeRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    let active = true
-    let objectUrl = ''
-    setSrc('')
-    setFailed(false)
-    void fetchAttachmentObjectUrl(attachment)
-      .then((value) => {
-        objectUrl = value
-        if (active) setSrc(value)
-        else URL.revokeObjectURL(value)
-      })
-      .catch(() => {
-        if (active) setFailed(true)
-      })
-    return () => {
-      active = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
-    }
-  }, [attachment])
 
   // Portal out of the message list: animated (transformed) ancestors would
   // otherwise trap the fixed overlay inside the bubble.
@@ -75,7 +55,7 @@ export function ImagePreviewDialog({
             src={src}
             alt={attachment.name}
             className="max-h-[calc(100vh-10rem)] max-w-[calc(100vw-5rem)] object-contain"
-            onError={() => setFailed(true)}
+            onError={markFailed}
           />
         ) : failed ? (
           <span className="flex flex-col items-center gap-2 text-xs text-st-text-muted">

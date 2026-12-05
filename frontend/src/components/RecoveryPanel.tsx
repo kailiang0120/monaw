@@ -5,6 +5,7 @@ import { fetchUndoCapability, previewUndoFileMutation } from '../lib/api/fileMut
 import type { FileMutationUndoResult, UndoCapability, UndoPreview } from '../lib/api/fileMutations'
 import type { OperationResolution, RecoveryReport, RunOperation, RunSnapshot } from '../lib/api/runs'
 import { UnifiedDiff } from './UnifiedDiff'
+import { humanize } from '../lib/format'
 
 type CapabilityStatus = UndoCapability['status']
 
@@ -19,10 +20,6 @@ const CAPABILITY_COPY: Record<CapabilityStatus, string> = {
   undone: 'This change has already been undone',
   needs_review: 'This operation needs review before Undo',
   conflict: 'The file changed after this operation. Undo is unavailable.',
-}
-
-function humanize(value: string): string {
-  return value.replace(/_/g, ' ').replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
 function undoFileState(state: Record<string, unknown>): string {

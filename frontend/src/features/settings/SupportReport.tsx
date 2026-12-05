@@ -3,6 +3,7 @@ import { Download, FileText, Loader2 } from 'lucide-react'
 
 import { Note, SettingsCard } from '../../components/ui/Panel'
 import { fetchSupportReport } from '../../lib/api/diagnostics'
+import { downloadText } from '../../lib/format'
 import { formatBytes } from '../../lib/formatBytes'
 
 const FILE_NAME = 'monaw-support-report.json'
@@ -35,12 +36,7 @@ export function SupportReport() {
   }
 
   const save = () => {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = FILE_NAME
-    link.click()
-    URL.revokeObjectURL(url)
+    downloadText(text, FILE_NAME, 'application/json')
   }
 
   const size = new TextEncoder().encode(text).length

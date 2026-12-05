@@ -4,6 +4,7 @@ import { Dropdown } from '../../components/Dropdown'
 import { DialogShell } from '../../components/ui/DialogShell'
 import { MessageDialog } from '../../components/ui/MessageDialog'
 import { Disclosure, Note } from '../../components/ui/Panel'
+import { downloadJson as triggerJsonDownload } from '../../lib/format'
 import {
   deletePlaybook,
   exportPlaybook,
@@ -96,12 +97,7 @@ function collectParameters(playbook: Playbook, values: Record<string, string | b
 }
 
 function downloadJson(name: string, value: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = `${name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() || 'playbook'}.playbook.json`
-  link.click()
-  URL.revokeObjectURL(url)
+  triggerJsonDownload(value, `${name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() || 'playbook'}.playbook.json`)
 }
 
 export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => void; onRunPlaybook: (playbook: Playbook, parameters: Record<string, unknown>) => void }) {

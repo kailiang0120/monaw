@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConversationHistoryDialog } from './ConversationHistoryDialog'
 import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon, Plus, RefreshCw, Search, Settings, SquarePen, Sun, Trash2 } from 'lucide-react'
 import type { Conversation, ScheduledTask } from '../lib/api/types'
+import { useInlineRename } from '../hooks/useInlineRename'
 import { ScheduledTasksList } from './scheduling/ScheduledTasksList'
 import { InlineConfirm } from './ui/InlineConfirm'
 import { ItemFeedback } from './ui/ItemFeedback'
@@ -154,34 +155,21 @@ export function Sidebar({
     if (restoreFocus) visible?.querySelector<HTMLButtonElement>('button')?.focus()
   }, [collapsed])
 
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [editValue, setEditValue] = useState('')
-  const editInputRef = useRef<HTMLInputElement>(null)
-  const renaming = useRef(new Set<string>())
-  const editGeneration = useRef(0)
+  const {
+    editingKey: editingId,
+    draft: editValue,
+    setDraft: setEditValue,
+    inputRef: editInputRef,
+    start: startInlineEdit,
+    commit: commitEdit,
+    cancel: cancelEdit,
+  } = useInlineRename<string>({
+    onCommit: onRename,
+  })
 
   const startEdit = (c: Conversation) => {
-    editGeneration.current += 1
-    setEditingId(c.id)
-    setEditValue(c.title)
-    setTimeout(() => editInputRef.current?.select(), 0)
+    startInlineEdit(c.id, c.title)
   }
-
-  const commitEdit = async (id: string) => {
-    const trimmed = editValue.trim()
-    if (renaming.current.has(id)) return
-    if (!trimmed || !onRename) { setEditingId(null); return }
-    renaming.current.add(id)
-    const generation = editGeneration.current
-    try {
-      const saved = await onRename(id, trimmed)
-      if (saved !== false && generation === editGeneration.current) setEditingId((current) => current === id ? null : current)
-    } finally {
-      renaming.current.delete(id)
-    }
-  }
-
-  const cancelEdit = () => { editGeneration.current += 1; setEditingId(null) }
 
   // Delete asks first; keyboard focus follows the row through rename and the delete prompt.
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null)
@@ -266,7 +254,7 @@ export function Sidebar({
                 : <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-st-text-faint'}`} />}
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] leading-snug text-st-text">{c.title}</span>
-                <span className="block max-h-0 overflow-hidden text-[10px] leading-none text-st-text-faint transition-[max-height] duration-150 group-hover:max-h-4 group-focus-within:max-h-4">
+                <span className="block text-[10px] leading-tight tabular-nums text-st-text-faint opacity-75 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
                   {formatTimestamp(c.created_at)}
                 </span>
               </span>
@@ -472,7 +460,7 @@ export function Sidebar({
                       {folded ? <ChevronRight size={11} className="shrink-0" /> : <ChevronDown size={11} className="shrink-0" />}
                       {group.chats.some((c) => c.running) ? <Loader2 size={11} className="shrink-0 animate-spin text-accent-light" /> : <Folder size={11} className="shrink-0" />}
                       <span className="truncate">{group.label}</span>
-                      <span className="shrink-0 font-normal text-st-text-faint">{group.chats.length}</span>
+                      <span className="shrink-0 font-normal tabular-nums text-st-text-faint">{group.chats.length}</span>
                     </button>
                     <button
                       type="button"

@@ -173,6 +173,9 @@ it('shows Composio setup on the connector grid when mail providers exist and kee
   render(<ConnectorPanel />)
   expect(await screen.findByText('Composio')).toBeInTheDocument()
   expect(screen.getByText('Configured')).toBeInTheDocument()
+  expect(
+    vi.mocked(connectorRequest).mock.calls.filter(([path]) => path === '/composio/configuration'),
+  ).toHaveLength(1)
 
   fireEvent.click(screen.getByRole('button', { name: /Outlook/i }))
   expect(await screen.findByRole('button', { name: 'All connectors' })).toBeInTheDocument()

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ExternalLink, Loader2 } from 'lucide-react'
+import { usePollingLoop } from '../hooks/usePollingLoop'
 import { connectorRequest, type ConnectorAccount } from '../lib/api/connectors'
 import { MessageDialog } from './ui/MessageDialog'
 import { Badge, InfoTip, Note, SettingsCard } from './ui/Panel'
@@ -58,6 +59,7 @@ export function ComposioAccountPanel({
   const current = useRef(0)
   const pending = useRef<string | null>(null)
   const continueLink = useRef<HTMLAnchorElement>(null)
+  const { start: startPolling, stop: stopPolling } = usePollingLoop()
   const name =
     providerName ??
     (providerId === 'gmail' ? 'Gmail' : providerId === 'outlook' ? 'Outlook' : providerId)
@@ -65,6 +67,7 @@ export function ComposioAccountPanel({
   /** Invalidate pending callbacks before removing the server-owned linking attempt. */
   function cancel() {
     current.current += 1
+    stopPolling()
     const id = pending.current
     pending.current = null
     setLogin(null)
@@ -75,55 +78,55 @@ export function ComposioAccountPanel({
   useEffect(
     () => () => {
       current.current += 1
+      stopPolling()
       if (pending.current)
         void connectorRequest(`/composio/login/${pending.current}`, 'DELETE').catch(() => undefined)
       pending.current = null
     },
-    [],
+    [stopPolling],
   )
 
   useEffect(() => {
-    if (!login) return
+    if (!login) {
+      stopPolling()
+      return
+    }
     continueLink.current?.focus()
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout>
     const generation = current.current
     const deadline = Date.now() + login.expires_in * 1000
+    const loginId = login.login_id
     /** Honor server pacing and discard responses after cancellation or panel dismissal. */
-    async function poll() {
-      if (stopped || current.current !== generation) return
+    startPolling(async () => {
+      if (current.current !== generation) return { done: true }
       if (Date.now() >= deadline) {
         cancel()
         setError('Sign-in expired. Please try again.')
-        return
+        return { done: true }
       }
       try {
         const result = await connectorRequest<{ status: string; interval?: number }>(
-          `/composio/login/${login!.login_id}/poll`,
+          `/composio/login/${loginId}/poll`,
           'POST',
         )
-        if (stopped || current.current !== generation) return
+        if (current.current !== generation) return { done: true }
         if (result.status === 'connected') {
           pending.current = null
           setLogin(null)
           setNotice(`${name} connected.`)
           onChanged()
-        } else {
-          timer = setTimeout(() => void poll(), Math.max(2, result.interval || 2) * 1000)
+          return { done: true }
         }
+        return { done: false, nextDelayMs: Math.max(2, result.interval || 2) * 1000 }
       } catch {
-        if (!stopped && current.current === generation) {
+        if (current.current === generation) {
           cancel()
           setError('Sign-in could not be completed. Please try again.')
         }
+        return { done: true }
       }
-    }
-    timer = setTimeout(() => void poll(), Math.max(2, login.interval) * 1000)
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [login])
+    }, Math.max(2, login.interval) * 1000)
+    return stopPolling
+  }, [login, startPolling, stopPolling])
 
   /** Start sign-in in the system browser; retain a normal link if popups are blocked. */
   async function connect(account?: ConnectorAccount) {

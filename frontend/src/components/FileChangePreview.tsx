@@ -1,5 +1,6 @@
 import { FileText, Loader2, ShieldCheck } from 'lucide-react'
 import { UnifiedDiff } from './UnifiedDiff'
+import { humanize } from '../lib/format'
 
 export interface FileChangePreviewFile {
   path: string
@@ -27,10 +28,6 @@ export interface FileChangePreviewProps {
   applied?: boolean
   applyError?: string
   onApply?: () => void | Promise<void>
-}
-
-function humanize(value: string): string {
-  return value.replace(/_/g, ' ').replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
 function fileStateText(state?: Record<string, unknown>): string {

@@ -8,6 +8,7 @@ import { Dropdown } from './Dropdown'
 import { RecoveryPanel } from './RecoveryPanel'
 import { BrowserVerificationStatus } from './BrowserVerificationStatus'
 import { browserOperationOutcome } from '../lib/browserAction'
+import { humanize } from '../lib/format'
 
 export type RunAction = Extract<ApiRunAction, 'pause' | 'resume' | 'stop'>
 
@@ -61,10 +62,6 @@ const REASON_LABELS: Record<string, string> = {
   undo_conflict: 'The file changed after the action, so Undo was not applied.',
   verified: 'The file change was verified.',
   verification_failed: 'The action could not be verified.',
-}
-
-function humanize(value: string): string {
-  return value.replace(/_/g, ' ').replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
 function reasonText(reasonCode?: string | null): string | undefined {

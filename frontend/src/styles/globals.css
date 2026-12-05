@@ -777,10 +777,16 @@ button.context-usage-ring:focus-visible {
 
   @media (prefers-reduced-motion: reduce) {
     .app-bar,
+    .sidebar-surface,
     .app-bar[data-status='working'] .app-bar-status-dot::after,
     .app-bar[data-status='starting'] .app-bar-status-dot {
       animation: none;
       transition: none;
+    }
+
+    .animate-slide-up,
+    .animate-slide-in-panel {
+      animation: none;
     }
   }
 
