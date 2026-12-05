@@ -29,7 +29,7 @@ export const PAGE_COPY = {
   apiKeys: {
     label: 'Connections',
     blurb: 'Connect a ChatGPT account or save API keys and tokens for outside services.',
-    keywords: 'api key token secret credential openai google tavily telegram search',
+    keywords: 'api key token secret credential openai google tavily keenable telegram search',
   },
   identity: {
     label: 'Identity',

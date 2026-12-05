@@ -4,7 +4,6 @@ import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon
 import type { Conversation, ScheduledTask } from '../lib/api/types'
 import { useInlineRename } from '../hooks/useInlineRename'
 import { ScheduledTasksList } from './scheduling/ScheduledTasksList'
-import { InlineConfirm } from './ui/InlineConfirm'
 import { ItemFeedback } from './ui/ItemFeedback'
 import type { ItemActionFeedback } from '../hooks/useItemActions'
 
@@ -171,24 +170,18 @@ export function Sidebar({
     startInlineEdit(c.id, c.title)
   }
 
-  // Delete asks first; keyboard focus follows the row through rename and the delete prompt.
-  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(null)
+  // Keyboard focus follows the row when rename finishes.
   const rowButtons = useRef(new Map<string, HTMLButtonElement>())
-  const deleteButtons = useRef(new Map<string, HTMLButtonElement>())
-  const pendingFocus = useRef<{ id: string; target: 'row' | 'delete' } | null>(null)
+  const pendingFocus = useRef<string | null>(null)
   const setRowButton = (id: string, element: HTMLButtonElement | null) => {
     if (element) rowButtons.current.set(id, element)
     else rowButtons.current.delete(id)
   }
-  const setDeleteButton = (id: string, element: HTMLButtonElement | null) => {
-    if (element) deleteButtons.current.set(id, element)
-    else deleteButtons.current.delete(id)
-  }
-  const focusAfterRender = (id: string, target: 'row' | 'delete') => { pendingFocus.current = { id, target } }
+  const focusAfterRender = (id: string) => { pendingFocus.current = id }
   useEffect(() => {
     const pending = pendingFocus.current
     if (!pending) return
-    const element = (pending.target === 'row' ? rowButtons : deleteButtons).current.get(pending.id)
+    const element = rowButtons.current.get(pending)
     if (!element) return
     pendingFocus.current = null
     element.focus()
@@ -222,13 +215,13 @@ export function Sidebar({
                   if (e.key === 'Enter') {
                     e.preventDefault()
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    focusAfterRender(c.id, 'row')
+                    focusAfterRender(c.id)
                     void commitEdit(c.id)
                   }
                   if (e.key === 'Escape') {
                     e.preventDefault()
                     e.stopPropagation()
-                    focusAfterRender(c.id, 'row')
+                    focusAfterRender(c.id)
                     cancelEdit()
                   }
                 }}
@@ -260,13 +253,7 @@ export function Sidebar({
               </span>
             </button>
           )}
-          {!isEditing && (confirmingDeleteId === c.id ? (
-            <InlineConfirm
-              label={`Delete "${c.title}"?`}
-              onConfirm={() => { setConfirmingDeleteId(null); onDelete(c.id) }}
-              onCancel={() => { focusAfterRender(c.id, 'delete'); setConfirmingDeleteId(null) }}
-            />
-          ) : (
+          {!isEditing && (
             <div className="flex shrink-0 items-center gap-0.5">
               {active && onRefreshConversation && (
                 <button
@@ -280,9 +267,8 @@ export function Sidebar({
                 </button>
               )}
               <button
-                ref={(element) => setDeleteButton(c.id, element)}
                 type="button"
-                onClick={() => setConfirmingDeleteId(c.id)}
+                onClick={() => onDelete(c.id)}
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-st-danger-soft hover:text-st-danger group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border"
                 aria-label={`Delete ${c.title}`}
                 disabled={Boolean(feedback?.pending)}
@@ -290,7 +276,7 @@ export function Sidebar({
                 <Trash2 size={11} />
               </button>
             </div>
-          ))}
+          )}
         </div>
         <ItemFeedback feedback={feedback} className="pl-5" />
       </div>

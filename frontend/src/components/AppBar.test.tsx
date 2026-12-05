@@ -76,4 +76,15 @@ describe('AppBar window buttons', () => {
     fireEvent.keyDown(input, { key: 'Enter', isComposing: false })
     expect(onRenameConversation).toHaveBeenCalledWith('New title')
   })
+
+  it('applies distinct color mode classes for each permission level', () => {
+    const { rerender } = render(<AppBar {...props} approvalMode="full_access" />)
+    expect(screen.getByRole('button', { name: 'Permission mode: Full access' })).toHaveClass('app-bar-mode--full_access')
+
+    rerender(<AppBar {...props} approvalMode="auto_review" />)
+    expect(screen.getByRole('button', { name: 'Permission mode: Auto Review' })).toHaveClass('app-bar-mode--auto_review')
+
+    rerender(<AppBar {...props} approvalMode="custom" />)
+    expect(screen.getByRole('button', { name: 'Permission mode: Custom' })).toHaveClass('app-bar-mode--custom')
+  })
 })

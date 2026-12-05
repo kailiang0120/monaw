@@ -17,7 +17,9 @@ From the repository root on Windows, with the development prerequisites installe
 Before building Electron, the script runs `backend/packaging/smoke_backend.py`
 through the frozen executable. It loads the browser skill from disk, parses a
 small HTML fixture, and registers `browser_fetch`; missing frozen dependencies
-such as `html.parser` stop the build. This also runs with `-SkipBackend`.
+such as `html.parser` stop the build. This also runs with `-SkipBackend`. The
+launcher encodes the smoke script before passing it to the frozen interpreter
+so Windows PowerShell 5.1 preserves embedded quotes and multiline Python source.
 
 | Step | Tool | Output |
 | --- | --- | --- |

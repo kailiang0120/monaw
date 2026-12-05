@@ -766,8 +766,37 @@ input.st-input {
 }
 
 .st-dot-ok { background: var(--st-ok); }
+.st-dot-info { background: var(--st-info); }
 .st-dot-warn { background: var(--st-warn); }
 .st-dot-danger { background: var(--st-danger); }
+
+.permission-mode--default .st-select,
+.permission-mode--default .st-select:hover:not(:disabled) {
+  border-color: var(--st-ok-border);
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+}
+
+.permission-mode--auto_review .st-select,
+.permission-mode--auto_review .st-select:hover:not(:disabled) {
+  border-color: var(--st-info-border);
+  background: var(--st-info-soft);
+  color: var(--st-info);
+}
+
+.permission-mode--custom .st-select,
+.permission-mode--custom .st-select:hover:not(:disabled) {
+  border-color: var(--st-warn-border);
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+}
+
+.permission-mode--full_access .st-select,
+.permission-mode--full_access .st-select:hover:not(:disabled) {
+  border-color: var(--st-danger-border);
+  background: var(--st-danger-soft);
+  color: var(--st-danger);
+}
 
 /* --------------------------------------------------------------- notes --- */
 

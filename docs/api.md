@@ -160,6 +160,8 @@ Recovery verifies persisted state before offering Continue. It does not replay a
 
 Run events are stored in `agent.db` and currently have no automatic age-based retention. The `410 events_expired` response means the requested sequence has a gap in the rows that remain; it is not evidence of a configured retention period. Deleting a conversation cascades its Run, operation, and event rows, while old unreferenced snapshot files are reclaimed separately by snapshot cleanup.
 
+`DELETE /api/conversations/{conv_id}?discard_stopped_runs=true` also discards stopped recovery history. The desktop Delete action sends this flag immediately, without a confirmation or a separate recovery-error step. Active tasks, unexpired execution leases, and executing operations still block deletion. A plain API delete without the flag retains the recovery-history guard. A `409 conversation_has_unresolved_runs` response includes `details.can_discard_stopped_runs`; discarding history never retries or reverses earlier actions.
+
 ## File-mutation routes
 
 Preview and Apply currently cover one ordinary file write in an active desktop Run. Preview records and their idempotency results are in memory, bound to the current control session, and expire after 15 minutes; they cannot be replayed after a backend restart. Apply checks current permissions and the preview's file identity and fingerprint before writing.

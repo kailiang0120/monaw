@@ -311,6 +311,10 @@ def test_discovery_classification_and_cancellation_use_shared_runtime(foundation
     account = connect(service)
     _, registry = load_tools(AgentSettings())
     assert registry.get_tool("connector__example__search") is not None
+    assert not registry.get_tool("connector__example__search")["visible_to_model"]
+    discovered = json.loads(registry.get_tool("tool_search")["callable"]("Example search"))
+    assert "connector__example__search" in discovered["activated"]
+    assert registry.get_tool("connector__example__search")["visible_to_model"]
     assert classify_tool("connector__example__search", trusted_builtin=True).effect_class == "read_only"
     assert classify_tool("connector__example__send", trusted_builtin=True).effect_class == "opaque_effect"
     assert classify_tool("connector__example__search").effect_class == "opaque_effect"

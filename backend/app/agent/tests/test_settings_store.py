@@ -592,15 +592,18 @@ def test_load_settings_normalizes_preset_mode_risk_gates():
 
 def test_api_payload_exposes_key_status_without_secret_values():
     base = _base_settings()
+    base.keenable_api_key = "secret-keenable-key"
     base.telegram_allowed_user_ids = "123456789"
     payload = api_settings_payload(base, AgentSettings())
 
     assert payload["api_keys"]["has_google_key"] is True
     assert "has_deepseek_key" not in payload["api_keys"]
     assert payload["api_keys"]["has_tavily_key"] is True
+    assert payload["api_keys"]["has_keenable_key"] is True
     assert payload["api_keys"]["has_telegram_allowlist"] is True
     assert payload["telegram_allowed_user_ids"] == "123456789"
     assert "secret-google-key" not in json.dumps(payload)
+    assert "secret-keenable-key" not in json.dumps(payload)
     assert payload["settings_version"] == settings_version(AgentSettings())
 
 

@@ -295,6 +295,7 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
       has_openai_key: true,
       has_google_key: true,
       has_tavily_key: true,
+      has_keenable_key: false,
       has_telegram_bot_token: true,
       has_telegram_allowlist: false,
     },
@@ -595,6 +596,7 @@ describe('SettingsModal', () => {
         has_openai_key: false,
         has_google_key: false,
         has_tavily_key: false,
+        has_keenable_key: false,
         has_telegram_bot_token: false,
       },
     }) as any)
@@ -610,6 +612,7 @@ describe('SettingsModal', () => {
         has_openai_key: false,
         has_google_key: false,
         has_tavily_key: false,
+        has_keenable_key: false,
         has_telegram_bot_token: false,
       },
     }) as any)
@@ -619,6 +622,7 @@ describe('SettingsModal', () => {
         openai: true,
         google: true,
         tavily: true,
+        keenable: false,
         telegramBot: true,
       }),
       credentialStatus: vi.fn(),
@@ -637,6 +641,28 @@ describe('SettingsModal', () => {
     expect(updateSettings).not.toHaveBeenCalledWith(expect.objectContaining({
       openai_api_key: expect.anything(),
     }))
+  })
+
+  it('saves a masked Keenable key from Web search through the encrypted Electron vault', async () => {
+    const setCredential = vi.fn()
+    ;(window as any).electronAPI = {
+      isElectron: true,
+      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: false, google: false, tavily: false, keenable: true, telegramBot: false }),
+      setCredential, deleteCredential: vi.fn(), credentialStatus: vi.fn(),
+    }
+    render(<SettingsModal onClose={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Connections/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Portal' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Web search' }))
+    const key = screen.getByLabelText('Keenable API Key')
+    expect(key).toHaveAttribute('type', 'password')
+    expect(await screen.findByText('Keenable key saved: yes')).toBeInTheDocument()
+    expect(screen.getByText(/Tavily takes priority/)).toBeInTheDocument()
+    fireEvent.change(key, { target: { value: 'kn-fixture' } })
+    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
+    await waitFor(() => expect(setCredential).toHaveBeenCalledWith('keenable', 'kn-fixture'))
+    expect(updateSettings).not.toHaveBeenCalledWith(expect.objectContaining({ keenable_api_key: expect.anything() }))
+    await waitFor(() => expect(key).toHaveValue(''))
   })
 
   it('offers ChatGPT account sign-in alongside the API key connection', async () => {
@@ -728,6 +754,7 @@ describe('SettingsModal', () => {
         openai: false,
         google: false,
         tavily: false,
+        keenable: false,
         telegramBot: false,
       }),
       credentialStatus: vi.fn(),
@@ -762,6 +789,7 @@ describe('SettingsModal', () => {
         has_openai_key: true,
         has_google_key: true,
         has_tavily_key: true,
+        has_keenable_key: false,
         has_telegram_bot_token: true,
       },
     }) as any)
@@ -772,6 +800,7 @@ describe('SettingsModal', () => {
         openai: true,
         google: true,
         tavily: true,
+        keenable: false,
         telegramBot: true,
       }),
       credentialStatus: vi.fn(),
@@ -798,6 +827,7 @@ describe('SettingsModal', () => {
       openai: false,
       google: false,
       tavily: false,
+      keenable: false,
       telegramBot: false,
     })
     ;(window as any).electronAPI = {
@@ -806,6 +836,7 @@ describe('SettingsModal', () => {
         openai: false,
         google: false,
         tavily: false,
+        keenable: false,
         telegramBot: true,
       }),
       credentialStatus: vi.fn(),

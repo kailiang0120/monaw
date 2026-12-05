@@ -390,12 +390,22 @@ async def rename_conversation(conv_id: str, body: ConversationRename):
 
 
 @router.delete("/conversations/{conv_id}", response_model=OkResponse)
-async def delete_conversation(conv_id: str):
+async def delete_conversation(conv_id: str, discard_stopped_runs: bool = False):
     memory_manager = peek_memory_manager()
     try:
-        found = memory_manager.delete(conv_id) if memory_manager is not None else delete_conversation_file(conv_id)
+        if discard_stopped_runs:
+            from app.agent.durable.turn_run import get_active_lifecycle
+
+            runs = get_db().fetchall("SELECT run_id FROM agent_runs WHERE conversation_id = ?", (conv_id,))
+            if any(get_active_lifecycle(str(run["run_id"])) is not None for run in runs):
+                raise ConversationHasUnresolvedRunError("Stop the running task before deleting this conversation.")
+        options = {"discard_stopped_runs": True} if discard_stopped_runs else {}
+        found = memory_manager.delete(conv_id, **options) if memory_manager is not None else delete_conversation_file(conv_id, **options)
     except ConversationHasUnresolvedRunError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail={
+            "code": "conversation_has_unresolved_runs", "message": str(exc),
+            "details": {"can_discard_stopped_runs": exc.can_discard},
+        }) from exc
     if not found:
         raise HTTPException(status_code=404, detail="Conversation not found")
     publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "deleted"})

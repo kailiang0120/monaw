@@ -39,6 +39,10 @@ class ScheduledTaskCapacityError(RuntimeError):
 class ConversationHasUnresolvedRunError(RuntimeError):
     """A conversation still owns active, recoverable, or unresolved Run evidence."""
 
+    def __init__(self, message: str, *, can_discard: bool = False):
+        super().__init__(message)
+        self.can_discard = can_discard
+
 
 class Database:
     """Thread-safe synchronous SQLite connection manager (singleton)."""
@@ -165,7 +169,7 @@ class Database:
             self.conn.execute(f"UPDATE conversations SET {sets} WHERE id = ?", vals)
             self.conn.commit()
 
-    def delete_conversation(self, conv_id: str) -> bool:
+    def delete_conversation(self, conv_id: str, *, discard_stopped_runs: bool = False) -> bool:
         now = datetime.now(timezone.utc).isoformat()
         reclaim_refs: set[str] = set()
         with self.transaction() as conn:
@@ -174,6 +178,21 @@ class Database:
             ).fetchone()
             if conversation is None:
                 return False
+
+            # Even explicit discard cannot race an executing worker or a live
+            # lease in another process. The same transaction fences new runs.
+            active = conn.execute(
+                """SELECT 1 FROM agent_runs AS r WHERE r.conversation_id = ? AND (
+                     r.status IN ('running', 'waiting_approval', 'pausing')
+                     OR (r.lease_expires_at IS NOT NULL AND julianday(r.lease_expires_at) > julianday(?))
+                     OR EXISTS (SELECT 1 FROM run_operations AS o
+                                WHERE o.run_id = r.run_id AND o.status = 'executing')
+                   ) LIMIT 1""", (conv_id, now),
+            ).fetchone()
+            if active is not None:
+                raise ConversationHasUnresolvedRunError(
+                    "Stop the running task before deleting this conversation."
+                )
 
             unresolved = conn.execute(
                 """SELECT 1
@@ -196,9 +215,10 @@ class Database:
                    LIMIT 1""",
                 (conv_id,),
             ).fetchone()
-            if unresolved is not None:
+            if unresolved is not None and not discard_stopped_runs:
                 raise ConversationHasUnresolvedRunError(
-                    "Resolve or stop active and recoverable Runs before deleting this conversation."
+                    "This chat has stopped runs with unresolved recovery history. You can discard that history and delete the chat.",
+                    can_discard=True,
                 )
 
             candidate_refs = {

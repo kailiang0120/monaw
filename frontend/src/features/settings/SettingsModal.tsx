@@ -605,6 +605,7 @@ export function SettingsModal({
     openai: draft.api_keys.has_openai_key,
     google: draft.api_keys.has_google_key,
     tavily: draft.api_keys.has_tavily_key,
+    keenable: Boolean(draft.api_keys.has_keenable_key),
     telegramBot: Boolean(draft.api_keys.has_telegram_bot_token),
   }
 

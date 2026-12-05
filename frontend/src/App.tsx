@@ -735,7 +735,7 @@ export default function App() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col">
             <ChatWindow
               messages={messages}
               isLoadingHistory={isLoadingHistory}

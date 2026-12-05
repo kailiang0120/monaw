@@ -12,6 +12,8 @@ export interface DropdownOption<T extends string> {
   meta?: string
   /** Optional expanded text matched during search in addition to `label`. */
   searchText?: string
+  /** Optional status dot class rendered beside the option label in the menu. */
+  dotClassName?: string
   group?: string
   disabled?: boolean
   alwaysVisible?: boolean
@@ -295,7 +297,10 @@ export function Dropdown<T extends string>({
                     }}
                     className="st-menu-item"
                   >
-                    <span className="truncate">{option.label}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {option.dotClassName && <span className={option.dotClassName} aria-hidden="true" />}
+                      <span className="truncate">{option.label}</span>
+                    </span>
                     {option.meta && (
                       <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums opacity-75">
                         {option.meta}

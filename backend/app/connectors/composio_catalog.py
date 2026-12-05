@@ -45,8 +45,6 @@ MANIFESTS = (
     ProviderManifest(
         id="gmail",
         name="Gmail",
-        # Composio support confirmed this scope is not approved on 2026-11-27.
-        setup_notice="Gmail sign-in is unavailable: Composio's managed app is not approved for read-only Gmail access. A custom Google OAuth app is required; Monaw does not yet support that setup.",
         connection_method="composio",
         category="email",
         description="Find and read Gmail messages.",

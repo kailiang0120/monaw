@@ -407,3 +407,7 @@ def test_read_only_classification_requires_bundled_tool_provenance():
     assert classify_tool("fs_read", trusted_builtin=False).effect_class == "opaque_effect"
     assert classify_tool("user_defined_reader", trusted_builtin=True).effect_class == "opaque_effect"
     assert classify_tool("fs_read", trusted_builtin=True).operation_kind == "other"
+    for name in ("tool_search", "mcp_status", "mcp_list_tools"):
+        assert classify_tool(name, trusted_builtin=True).effect_class == "read_only"
+        assert classify_tool(name, trusted_builtin=False).effect_class == "opaque_effect"
+    assert classify_tool("mcp_refresh_tools", trusted_builtin=True).effect_class == "opaque_effect"

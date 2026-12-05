@@ -411,6 +411,7 @@ class ApiKeyStatusPayload(BaseModel):
     has_openai_key: bool
     has_google_key: bool
     has_tavily_key: bool = False
+    has_keenable_key: bool = False
     has_telegram_bot_token: bool = False
     has_telegram_allowlist: bool = False
 
@@ -489,6 +490,7 @@ class SettingsUpdate(BaseModel):
     openai_api_key: Optional[str] = None
     google_api_key: Optional[str] = None
     tavily_api_key: Optional[str] = None
+    keenable_api_key: Optional[str] = None
     telegram_bot_token: Optional[str] = None
     telegram_allowed_user_ids: Optional[str] = None
     telegram_allowed_chat_ids: Optional[str] = None

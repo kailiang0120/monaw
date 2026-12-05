@@ -83,9 +83,9 @@ def create_conversation_file(conversation_id: str, title: str, workspace_dir: st
     return result
 
 
-def delete_conversation_file(conversation_id: str) -> bool:
+def delete_conversation_file(conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
     """Delete a conversation. Returns True if it existed."""
-    return get_db().delete_conversation(conversation_id)
+    return get_db().delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
 
 
 # ── MemoryManager ─────────────────────────────────────────────────────────────
@@ -666,10 +666,10 @@ class MemoryManager:
         state.active_task = task
         state.updated_at = datetime.now(timezone.utc)
 
-    def delete(self, conversation_id: str) -> bool:
+    def delete(self, conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
         """Delete conversation from memory and database."""
         found_memory = conversation_id in self._active_states
-        found_db = self._db.delete_conversation(conversation_id)
+        found_db = self._db.delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
         if found_memory:
             del self._active_states[conversation_id]
         return found_memory or found_db

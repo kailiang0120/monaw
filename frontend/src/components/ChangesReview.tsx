@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { ArrowLeft, FileDiff, RefreshCw, Undo2 } from 'lucide-react'
 import type { RunSnapshot } from '../lib/api/runs'
 import { applyGitUndo, fetchGitChanges, previewGitUndo, type GitChange, type GitChanges } from '../lib/api/gitChanges'
 import { useModalFocus } from '../hooks/useModalFocus'
+import { getThemePortalContainer } from '../lib/portal'
 import { UnifiedDiff } from './UnifiedDiff'
 import { Dropdown } from './Dropdown'
 
@@ -34,6 +36,7 @@ export function ChangesReview({ conversationId, runs, snapshot, legacyUndo }: {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [refresh, setRefresh] = useState(0)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
   useModalFocus(dialogRef, { remountKey: open, onEscape: () => {
@@ -65,13 +68,13 @@ export function ChangesReview({ conversationId, runs, snapshot, legacyUndo }: {
   const refreshChanges = () => { setError(''); setRefresh(value => value + 1) }
 
   return <>
-    <button type="button" aria-label="Changes" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+    <button ref={triggerRef} type="button" aria-label="Changes" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
       className="no-drag st-btn st-btn-secondary st-btn-sm mr-2">
       <FileDiff size={14} aria-hidden="true" /> Changes
       {totals && !data?.unavailable && <span className="hidden sm:inline"><Counts {...totals} /></span>}
     </button>
-    {open && <section ref={dialogRef} role="dialog" aria-modal="true" aria-label="Workspace changes" tabIndex={-1}
-      className="below-app-bar no-drag fixed inset-0 z-40 flex select-text flex-col bg-st-nav text-sm font-normal text-st-text-muted">
+    {open && createPortal(<section ref={dialogRef} role="dialog" aria-modal="true" aria-label="Workspace changes" tabIndex={-1}
+      className="below-app-bar no-drag chat-surface fixed inset-0 z-40 flex select-text flex-col bg-st-nav text-sm font-normal text-st-text-muted">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-st-border px-5 py-3">
         <button type="button" disabled={busy} onClick={() => { setOpen(false); setPreview(null) }} className="flex min-h-9 items-center gap-2 rounded-lg px-2 hover:bg-st-hover hover:text-st-text"><ArrowLeft size={17} /> Back to chat</button>
         <div className="flex min-w-0 items-center gap-3">
@@ -141,6 +144,6 @@ export function ChangesReview({ conversationId, runs, snapshot, legacyUndo }: {
           </section>}
         </main>
       </div>
-    </section>}
+    </section>, getThemePortalContainer(triggerRef.current))}
   </>
 }

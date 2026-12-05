@@ -667,6 +667,7 @@ export interface AgentSettings {
     has_openai_key: boolean
     has_google_key: boolean
     has_tavily_key: boolean
+    has_keenable_key: boolean
     has_telegram_bot_token: boolean
     has_telegram_allowlist: boolean
   }
@@ -752,6 +753,7 @@ export interface SettingsUpdatePayload {
   openai_api_key?: string
   google_api_key?: string
   tavily_api_key?: string
+  keenable_api_key?: string
   telegram_bot_token?: string
   telegram_allowed_user_ids?: string
   telegram_allowed_chat_ids?: string

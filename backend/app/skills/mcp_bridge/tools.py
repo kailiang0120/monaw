@@ -144,6 +144,14 @@ def _mcp_status(settings) -> str:
 
 
 def register_tools(registry, settings) -> None:
+    def missing_server(server_name: str) -> str:
+        from app.agent.durable.operation_execution import current_operation_execution
+
+        operation = current_operation_execution()
+        if operation is not None:
+            operation.mcp_control_no_effect()
+        return _json({"ok": False, "status": "error", "error": f"MCP server '{server_name}' not found"})
+
     def _control_configs():
         # Reload the backend settings at both approval and dispatch, rather
         # than launching from the runtime's potentially stale tool closure.
@@ -160,6 +168,8 @@ def register_tools(registry, settings) -> None:
         target_name = str(args.get("server_name") or "")
         if target_name:
             configs = [cfg for cfg in configs if cfg.name == target_name]
+            if not configs:
+                return missing_server(target_name)
         # Dispatch the same private snapshot that is hashed for authorization;
         # a second settings read could select a different launch command.
         configs = [cfg.model_copy(deep=True) for cfg in configs]
@@ -205,7 +215,7 @@ def register_tools(registry, settings) -> None:
         if server_name:
             configs = [cfg for cfg in configs if cfg.name == server_name]
             if not configs:
-                return _json({"ok": False, "status": "error", "error": f"MCP server '{server_name}' not found"})
+                return missing_server(server_name)
         if not configs:
             return _json({"ok": True, "servers": []})
         return _control_approval(
@@ -224,7 +234,7 @@ def register_tools(registry, settings) -> None:
 
     def mcp_reconnect_server(server_name: str) -> str:
         if not any(cfg.name == server_name for cfg in _control_configs()):
-            return _json({"ok": False, "status": "error", "error": f"MCP server '{server_name}' not found"})
+            return missing_server(server_name)
         return _control_approval(
             "mcp_reconnect_server",
             f"Reconnect MCP server {server_name}",

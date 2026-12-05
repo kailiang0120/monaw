@@ -20,7 +20,7 @@ function buildSettings(overrides: Partial<AgentSettings> = {}): AgentSettings {
     browser: { screenshots_dir: '', allowed_domains: [] },
     tools: { skills: {} },
     identity: { agent_name: 'Monaw' },
-    api_keys: { has_openai_key: false, has_google_key: false, has_tavily_key: false, has_telegram_bot_token: false },
+    api_keys: { has_openai_key: false, has_google_key: false, has_tavily_key: false, has_keenable_key: false, has_telegram_bot_token: false },
     telegram_allowed_user_ids: '',
     telegram_allowed_chat_ids: '',
     settings_version: 'v1',
@@ -142,9 +142,21 @@ describe('useSettingsDraft', () => {
     expect(result.current.isDirty).toBe(false)
   })
 
+  it('saves and clears Keenable through the settings API outside Electron', async () => {
+    const { result } = loaded()
+    mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v2' }))
+    act(() => result.current.setSecret('keenable', 'kn-fixture'))
+    await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+    expect(mocks.updateSettings.mock.calls[0][0]).toHaveProperty('keenable_api_key', 'kn-fixture')
+    expect(result.current.secrets.keenable).toBe('')
+    act(() => result.current.clearSecret('keenable'))
+    await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+    expect(mocks.updateSettings.mock.calls[1][0]).toHaveProperty('keenable_api_key', '')
+  })
+
   it('preserves a key edited before background credential hydration finishes', async () => {
     const setCredential = vi.fn().mockResolvedValue(undefined)
-    const status = { openai: true, google: false, tavily: false, telegramBot: false }
+    const status = { openai: true, google: false, tavily: false, keenable: false, telegramBot: false }
     window.electronAPI = {
       setCredential, deleteCredential: vi.fn(),
       applyStoredCredentials: vi.fn().mockResolvedValue(status),
@@ -202,7 +214,7 @@ describe('useSettingsDraft', () => {
     // The retry carries the new version, so it is not rejected as stale.
     setCredential.mockResolvedValue({})
     vi.mocked(window.electronAPI!.applyStoredCredentials).mockResolvedValue({
-      openai: true, google: false, tavily: false, telegramBot: false,
+      openai: true, google: false, tavily: false, keenable: false, telegramBot: false,
     })
     mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v3', telegram_allowed_chat_ids: '-100' }))
     await act(async () => { outcome = await result.current.save(FALLBACK_MODEL_OPTIONS) })
@@ -242,10 +254,10 @@ describe('useSettingsDraft', () => {
     window.electronAPI = {
       setCredential,
       deleteCredential,
-      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: true, google: false, tavily: false, telegramBot: false }),
+      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: true, google: false, tavily: false, keenable: false, telegramBot: false }),
     } as unknown as NonNullable<typeof window.electronAPI>
 
-    const { result } = loaded(buildSettings({ api_keys: { has_openai_key: true, has_google_key: false, has_tavily_key: false, has_telegram_bot_token: false, has_telegram_allowlist: false } }))
+    const { result } = loaded(buildSettings({ api_keys: { has_openai_key: true, has_google_key: false, has_tavily_key: false, has_keenable_key: false, has_telegram_bot_token: false, has_telegram_allowlist: false } }))
     mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v2' }))
 
     act(() => result.current.setSecret('openai', 'sk-temp'))

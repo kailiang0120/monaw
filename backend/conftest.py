@@ -19,6 +19,7 @@ TEST_GROUPS = {
         "test_mcp_runtime_routes.py",
         "test_mcp_settings_integration.py",
         "test_execution_detail_settings.py",
+        "test_keenable_settings.py",
         "test_mcp_credentials.py",
         "test_response_attachments.py",
         "test_file_mutations_api.py",

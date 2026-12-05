@@ -111,7 +111,7 @@ def _settings_with_servers(servers: list[dict]) -> SimpleNamespace:
     return SimpleNamespace(mcp=SimpleNamespace(servers=servers))
 
 
-def _prepare_mcp_durable_operation(monkeypatch, tool_name: str):
+def _prepare_mcp_durable_operation(monkeypatch, tool_name: str, *, trusted_builtin=False):
     from app.agent.durable import recovery
     from app.agent.durable.operation_execution import prepare_tool_operation
 
@@ -151,10 +151,33 @@ def _prepare_mcp_durable_operation(monkeypatch, tool_name: str):
             lease_lost=False,
         ),
         tool_name=tool_name,
-        trusted_builtin=False,
+        trusted_builtin=trusted_builtin,
         lifecycle=lifecycle,
     )
     return operation, journal, lifecycle
+
+
+@pytest.mark.parametrize("tool_name", ["mcp_refresh_tools", "mcp_reconnect_server"])
+def test_missing_mcp_control_target_fails_without_blocking_full_access(monkeypatch, _runtime_settings, tool_name):
+    from app.agent.harness.tool_executor import ToolExecutor
+    from app.agent.iteration_budget import IterationBudget
+
+    _runtime_settings.permissions.mode = "full_access"
+    registry = ToolRegistry()
+    register_tools(registry, _settings_with_servers([]))
+    operation, journal, lifecycle = _prepare_mcp_durable_operation(monkeypatch, tool_name, trusted_builtin=True)
+    executor = ToolExecutor()
+    try:
+        result = asyncio.run(executor.execute(
+            tool_dict=registry.get_tool(tool_name), arguments={"server_name": "github"},
+            budget=IterationBudget(), call_id="missing-server", operation_execution=operation,
+        ))
+        operation.settle(result.output)
+    finally:
+        executor.shutdown()
+    assert json.loads(result.output)["error"] == "MCP server 'github' not found"
+    assert journal.transitions == ["authorized", "executing", "failed"]
+    assert not lifecycle.review_requested
 
 
 @pytest.mark.parametrize("reason", ["browser_runtime_context_unavailable", "locator_not_found"])

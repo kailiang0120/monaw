@@ -9,13 +9,14 @@ import { FOOTER_COPY } from './settingsCopy'
 
 export type SaveOutcome = 'saved' | 'keys_failed' | 'failed'
 
-const EMPTY_SECRETS: ConnectionSecretValues = { openai: '', google: '', tavily: '', telegramBot: '' }
+const EMPTY_SECRETS: ConnectionSecretValues = { openai: '', google: '', tavily: '', keenable: '', telegramBot: '' }
 
 /** Outside Electron, edited keys travel with the settings request instead of the OS store. */
 const BROWSER_SECRET_FIELDS = {
   openai: 'openai_api_key',
   google: 'google_api_key',
   tavily: 'tavily_api_key',
+  keenable: 'keenable_api_key',
   telegramBot: 'telegram_bot_token',
 } as const satisfies Record<ConnectionSecretId, string>
 
@@ -50,6 +51,7 @@ function withCredentialStatus(
       has_openai_key: (merge && keys.has_openai_key) || status.openai,
       has_google_key: (merge && keys.has_google_key) || status.google,
       has_tavily_key: (merge && keys.has_tavily_key) || status.tavily,
+      has_keenable_key: (merge && keys.has_keenable_key) || status.keenable,
       has_telegram_bot_token: (merge && Boolean(keys.has_telegram_bot_token)) || status.telegramBot,
     },
   }

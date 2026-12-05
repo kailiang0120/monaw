@@ -31,7 +31,10 @@ if (-not (Test-Path $frozenBackend)) {
 
 # Exercise the actual frozen interpreter and dynamic browser skill loader.
 $smokeCode = Get-Content -LiteralPath (Join-Path $repoRoot "backend/packaging/smoke_backend.py") -Raw
-& $frozenBackend -c $smokeCode
+# Windows PowerShell 5.1 strips embedded quotes from native command arguments.
+# Encode the script so its docstring and fixture strings survive that boundary.
+$smokeEncoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($smokeCode))
+& $frozenBackend -c "import base64;exec(base64.b64decode('$smokeEncoded'))"
 if ($LASTEXITCODE -ne 0) {
     throw "Frozen backend browser skill smoke check failed."
 }

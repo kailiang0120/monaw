@@ -76,6 +76,7 @@ def register_connector_tools(registry, service) -> None:
                 "affinity_group": f"connector:{manifest.id}", "visible_to_model": False,
                 # Conservative durable semantics: do not auto-replay remote writes after a crash.
                 "metadata": {"skill": "connectors", "durable_builtin": True,
+                    "dynamic_load": True,
                     "parallel_safe": False, "mutates_state": capability.action != "read",
                     "search_tags": [manifest.name, manifest.id, capability.id]},
             })

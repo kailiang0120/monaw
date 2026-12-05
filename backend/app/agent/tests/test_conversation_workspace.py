@@ -52,6 +52,37 @@ def test_saved_folder_survives_reopen_and_can_be_reset(db, tmp_path):
     assert reset.json()["workspace_is_default"] is True
 
 
+@pytest.mark.parametrize("status,lease,operation_status,can_discard", [
+    ("needs_review", None, "uncertain", True),
+    ("paused", None, "failed", True),
+    ("running", None, "uncertain", False),
+    ("needs_review", "2999-01-01T00:00:00+00:00", "uncertain", False),
+    ("needs_review", None, "executing", False),
+])
+def test_delete_requires_explicit_discard_and_never_deletes_active_work(db, status, lease, operation_status, can_discard):
+    db.create_conversation("review-chat", "Review chat")
+    now = "2026-01-01T00:00:00+00:00"
+    with db.transaction() as conn:
+        conn.execute("""INSERT INTO agent_runs (run_id, conversation_id, execution_source,
+            attempt, revision, last_seq, status, owner_instance_id, lease_expires_at, created_at, updated_at)
+            VALUES ('review-run', 'review-chat', 'desktop', 1, 0, 0, ?, ?, ?, ?, ?)""",
+            (status, 'other-worker' if lease else None, lease, now, now))
+        conn.execute("INSERT INTO run_attempts (run_id, attempt, turn_id, created_at) VALUES ('review-run', 1, 'turn', ?)", (now,))
+        conn.execute("""INSERT INTO run_operations (operation_id, run_id, attempt, sequence_no,
+            tool_name, operation_kind, effect_class, status, created_at, updated_at)
+            VALUES ('review-op', 'review-run', 1, 1, 'tool_call', 'tool_call', 'opaque_effect', ?, ?, ?)""",
+            (operation_status, now, now))
+    client = TestClient(app)
+    initial = client.delete('/api/conversations/review-chat')
+    assert initial.status_code == 409
+    assert initial.json()['details']['can_discard_stopped_runs'] is can_discard
+    assert db.get_conversation('review-chat') is not None
+    explicit = client.delete('/api/conversations/review-chat?discard_stopped_runs=true')
+    assert explicit.status_code == (200 if can_discard else 409)
+    assert (db.get_conversation('review-chat') is None) is can_discard
+    assert (db.fetchone("SELECT 1 FROM run_operations WHERE operation_id='review-op'") is None) is can_discard
+
+
 def test_history_search_reaches_old_chats_and_cursor_handles_equal_timestamps(db):
     """History remains reachable beyond the sidebar's first hundred chats."""
     timestamp = "2026-01-01T00:00:00+00:00"

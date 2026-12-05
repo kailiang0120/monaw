@@ -172,6 +172,9 @@ async def update_settings(body: SettingsUpdate):
     if assign_if_changed("tavily_api_key", body.tavily_api_key):
         changed = True
         runtime_changed = True
+    if assign_if_changed("keenable_api_key", body.keenable_api_key):
+        changed = True
+        runtime_changed = True
     if assign_if_changed("telegram_bot_token", body.telegram_bot_token):
         changed = True
         runtime_changed = True

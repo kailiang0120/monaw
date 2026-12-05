@@ -1,12 +1,14 @@
 import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ListPlus, Loader2, Mic, Paperclip, Pause, Play, Send, Shield, Square, Terminal } from 'lucide-react'
+import { ListPlus, Loader2, Mic, Paperclip, Pause, Play, Send, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
 import type { QueuedMessage } from '../hooks/useChat'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
+import { useConnectedConnectorCommands, type ConnectorCommand } from '../hooks/useConnectedConnectorCommands'
 import { fetchContextUsage } from '../lib/api/conversations'
 import { uploadAttachment } from '../lib/api/uploads'
 import type { AgentSettings, ContextUsage, ModelOptions, UploadedAttachment } from '../lib/api/types'
 import { ComposerAttachment, QueuedMessages } from './ComposerQueue'
-import { ConnectorDialog } from './ConnectorPanel'
+import { ComposerInput, type ComposerConnector } from './ComposerInput'
+import { ConnectorIcon } from './ConnectorIcon'
 import { ContextUsageBar } from './ContextUsageBar'
 import { Dropdown } from './Dropdown'
 import { ModelPicker } from './ModelPicker'
@@ -15,23 +17,18 @@ import { WorkspacePicker } from './WorkspacePicker'
 type ApprovalMode = AgentSettings['permissions']['mode']
 type ModelSelection = Pick<AgentSettings['llm'], 'provider' | 'model_name' | 'reasoning_effort'>
 
-const APPROVAL_OPTIONS: Array<{ value: ApprovalMode; label: string }> = [
-  { value: 'default', label: 'Default' },
-  { value: 'full_access', label: 'Full Access' },
-  { value: 'auto_review', label: 'Auto Review' },
-  { value: 'custom', label: 'Custom' },
+const APPROVAL_OPTIONS: Array<{ value: ApprovalMode; label: string; dotClassName: string }> = [
+  { value: 'default', label: 'Default', dotClassName: 'st-dot st-dot-ok' },
+  { value: 'full_access', label: 'Full Access', dotClassName: 'st-dot st-dot-danger' },
+  { value: 'auto_review', label: 'Auto Review', dotClassName: 'st-dot st-dot-info' },
+  { value: 'custom', label: 'Custom', dotClassName: 'st-dot st-dot-warn' },
 ]
 const WAVEFORM_RATIOS = [0.35, 0.65, 0.9, 1, 0.85, 0.55, 0.75, 0.45, 0.95, 0.6]
-const SLASH_COMMANDS = [
+const SLASH_COMMANDS: Array<{ command: string; label: string; description: string; providerId?: string }> = [
   {
     command: '/compact',
     label: 'Compact context',
     description: 'Summarize this chat and use it as future context.',
-  },
-  {
-    command: '/connector',
-    label: 'Connectors',
-    description: 'Connect and manage your apps.',
   },
 ]
 
@@ -103,8 +100,8 @@ export function InputBar({
   onApprovalModeChange,
 }: Props) {
   const [value, setValue] = useState('')
+  const [selectedConnectors, setSelectedConnectors] = useState<ComposerConnector[]>([])
   const [slashDismissed, setSlashDismissed] = useState(false)
-  const [showConnectors, setShowConnectors] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const slashId = useId()
   const [runControlPending, setRunControlPending] = useState(false)
@@ -157,17 +154,24 @@ export function InputBar({
     : isStreaming
       ? canQueue ? 'Enter to steer · Tab to queue · Shift+Enter for newline' : 'Enter to steer · Shift+Enter for newline'
       : 'Enter to send · Shift+Enter for newline'
-  const slashQuery = value.startsWith('/') && !value.includes('\n') && !value.includes(' ')
+  const slashInput = value.startsWith('/') && !/\s/.test(value)
+  const connectedApps = useConnectedConnectorCommands(slashInput && !slashDismissed && !isStreaming && !disabled)
+  const slashCommands = [...SLASH_COMMANDS, ...connectedApps.commands]
+  const slashQuery = slashInput
     ? value.slice(1).toLowerCase()
     : ''
-  const slashCommandMatches = value.startsWith('/') && !value.includes('\n') && !value.includes(' ')
-    ? SLASH_COMMANDS.filter((item) => {
+  const slashCommandMatches = slashInput
+    ? slashCommands.filter((item) => {
       const command = item.command.slice(1).toLowerCase()
       return command.startsWith(slashQuery) || item.label.toLowerCase().includes(slashQuery)
     })
     : []
-  const showSlashCommands = !slashDismissed && !showConnectors && !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
+  const showSlashCommands = slashInput && !slashDismissed && !recording && !isStreaming && !disabled && !settingsSaving
   const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashCommandMatches.length - 1))
+
+  useEffect(() => {
+    if (showSlashCommands) document.getElementById(`${slashId}-${activeSlashIndex}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [showSlashCommands, slashId, activeSlashIndex])
 
   useEffect(() => {
     if (previousFocusRequestKeyRef.current === focusRequestKey) return
@@ -210,11 +214,18 @@ export function InputBar({
   // Queueing holds the message until the running turn ends, instead of steering it.
   const handleSend = async (queue = false) => {
     const trimmed = value.trim()
-    if (trimmed === '/connector') {
-      await handleSendCommand(trimmed)
+    const connector = connectedApps.commands.find((item) => trimmed === item.command || trimmed.startsWith(`${item.command} `))
+    if (connector && trimmed === connector.command) {
+      selectConnector(connector)
       return
     }
-    const message = trimmed || (selectedFiles.length ? 'Please review the attached file(s).' : '')
+    const task = (connector ? trimmed.slice(connector.command.length).trim() : trimmed)
+      || (selectedFiles.length ? 'Please review the attached file(s).' : '')
+    const connectors = connector && !selectedConnectors.some((item) => item.providerId === connector.providerId)
+      ? [...selectedConnectors, connector] : selectedConnectors
+    const message = task && connectors.length
+      ? `Use the ${connectors.map((item) => item.label).join(' and ')} connector${connectors.length > 1 ? 's' : ''} to ${task}`
+      : task
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
     setUploadError('')
@@ -227,6 +238,7 @@ export function InputBar({
       else if (isStreaming && onSteer) await onSteer(message, attachments)
       else onSend(message, attachments)
       setValue('')
+      setSelectedConnectors([])
       setSelectedFiles([])
       if (fileInputRef.current) fileInputRef.current.value = ''
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
@@ -237,7 +249,25 @@ export function InputBar({
     }
   }
 
+  const selectConnector = (connector: ConnectorCommand, task = '') => {
+    setSelectedConnectors((current) => current.some((item) => item.providerId === connector.providerId)
+      ? current : [...current, { providerId: connector.providerId, label: connector.label }])
+    setValue(task)
+    setSlashDismissed(true)
+    focusAndResizeTextarea()
+  }
+
+  const removeConnector = (providerId: string) => {
+    setSelectedConnectors((current) => current.filter((item) => item.providerId !== providerId))
+    focusAndResizeTextarea()
+  }
+
   const chooseSlashCommand = (command: string, submit = false) => {
+    const connector = connectedApps.commands.find((item) => item.command === command)
+    if (connector) {
+      selectConnector(connector)
+      return
+    }
     setValue(command)
     focusAndResizeTextarea()
     if (submit) {
@@ -250,12 +280,6 @@ export function InputBar({
   const handleSendCommand = async (command: string) => {
     if (settingsSaving || isStreaming || disabled || uploading || recording || transcribing) return
     setUploadError('')
-    if (command === '/connector') {
-      setValue('')
-      setShowConnectors(true)
-      if (textareaRef.current) textareaRef.current.style.height = 'auto'
-      return
-    }
     if (!selectedModelAvailable) return
     onSend(command, [])
     setValue('')
@@ -266,6 +290,11 @@ export function InputBar({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return
+    if (e.key === 'Backspace' && !value && selectedConnectors.length && !disabled && !uploading) {
+      e.preventDefault()
+      removeConnector(selectedConnectors[selectedConnectors.length - 1].providerId)
+      return
+    }
     if (showSlashCommands && slashCommandMatches[0]) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -337,9 +366,13 @@ export function InputBar({
     await startVoiceInput()
   }
 
+  const PermissionIcon = approvalMode === 'default'
+    ? ShieldCheck
+    : approvalMode === 'full_access'
+      ? ShieldAlert
+      : ShieldHalf
   return (
-    <footer className="bg-st-nav px-4 pb-4 pt-2">
-      {showConnectors && <ConnectorDialog onClose={() => setShowConnectors(false)} />}
+    <footer className="bg-transparent px-4 pb-4 pt-2">
       <div className="chat-composer-container mx-auto max-w-3xl">
         {!conversationId && !isStreaming && onWorkspaceChange && (
           <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault} disabled={disabled} onChange={onWorkspaceChange} />
@@ -347,7 +380,8 @@ export function InputBar({
         {/* Unified dock panel */}
         <div className="panel relative rounded-lg transition-colors focus-within:border-accent-border">
           {showSlashCommands && (
-            <div id={slashId} role="listbox" aria-label="Chat commands" className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+              <div id={slashId} role="listbox" aria-label="Chat commands" className="max-h-72 overflow-y-auto">
               {slashCommandMatches.map((item, index) => (
                 <button
                   key={item.command}
@@ -361,10 +395,10 @@ export function InputBar({
                   className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent-soft focus:bg-accent-soft focus:outline-none ${index === activeSlashIndex ? 'bg-accent-soft' : ''}`}
                 >
                   <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-border bg-accent-soft text-accent-light">
-                    <Terminal size={13} />
+                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Terminal size={13} />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs text-st-text">{item.command}</span>
+                    <span className="block text-xs text-st-text">{item.label} <span className="font-mono text-st-text-muted">{item.command}</span></span>
                     <span className="block truncate text-[11px] text-st-text-muted">{item.description}</span>
                   </span>
                   <span aria-hidden="true" className="rounded-md border border-accent-border bg-st-sunken px-1.5 py-0.5 text-[10px] text-st-text-faint">
@@ -372,6 +406,11 @@ export function InputBar({
                   </span>
                 </button>
               ))}
+              </div>
+              {connectedApps.loading && <p role="status" className="px-3 py-2 text-xs text-st-text-muted">Loading connected apps…</p>}
+              {connectedApps.error && <div role="status" className="px-3 py-2 text-xs text-st-text-muted">{connectedApps.error} <button type="button" className="underline" onClick={connectedApps.retry}>Retry</button></div>}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No connected apps ready. Connect apps in Settings → Tools.</p>}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length > 0 && slashCommandMatches.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No matching commands.</p>}
             </div>
           )}
           {queued.length > 0 && onRemoveQueued && onSendQueuedNow && (
@@ -417,21 +456,27 @@ export function InputBar({
                 </span>
               </div>
             ) : (
-              <textarea
+              <ComposerInput
                 ref={textareaRef}
+                connectors={selectedConnectors}
+                onRemoveConnector={removeConnector}
                 value={value}
-                onChange={(e) => { setValue(e.target.value); setSlashIndex(0); setSlashDismissed(false) }}
+                onChange={(e) => {
+                  const text = e.target.value
+                  const connector = connectedApps.commands.find((item) => text.startsWith(`${item.command} `))
+                  if (connector) selectConnector(connector, text.slice(connector.command.length).trimStart())
+                  else { setValue(text); setSlashIndex(0); setSlashDismissed(false) }
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onInput={handleInput}
                 aria-label="Message"
                 aria-autocomplete="list"
                 aria-controls={showSlashCommands ? slashId : undefined}
-                aria-activedescendant={showSlashCommands ? `${slashId}-${activeSlashIndex}` : undefined}
-                placeholder={placeholder}
+                aria-activedescendant={showSlashCommands && slashCommandMatches.length > 0 ? `${slashId}-${activeSlashIndex}` : undefined}
+                placeholder={selectedConnectors.length && !disabled && !isStreaming ? 'What would you like to do?' : placeholder}
                 rows={1}
                 disabled={disabled || uploading}
-                className="chat-composer-input min-h-9 max-h-44 w-full resize-none bg-transparent text-sm leading-relaxed outline-none disabled:opacity-50"
               />
             )}
           </div>
@@ -480,12 +525,13 @@ export function InputBar({
               {/* Permission dropdown */}
               <Dropdown<ApprovalMode>
                 ariaLabel="Permission mode"
+                className={`permission-mode--${approvalMode}`}
                 value={approvalMode}
                 options={APPROVAL_OPTIONS}
                 onChange={onApprovalModeChange}
                 disabled={approvalModeDisabled}
                 size="sm"
-                icon={<Shield size={12} className="shrink-0" />}
+                icon={<PermissionIcon size={12} className="shrink-0" aria-hidden="true" />}
               />
             </div>
 
@@ -496,7 +542,11 @@ export function InputBar({
               )}
 
               {/* Context usage ring */}
-              <ContextUsageBar usage={contextUsage} />
+              <ContextUsageBar
+                usage={contextUsage}
+                onCompact={() => { void handleSendCommand('/compact') }}
+                compactDisabled={settingsSaving || isStreaming || disabled || uploading || recording || transcribing || !selectedModelAvailable}
+              />
 
               {/* Pause / Continue sit beside Send and Stop: a paused or pausing Run
                   must never leave the composer without a way to send or stop. */}

@@ -2,6 +2,7 @@ export type StoredCredentialStatus = {
   openai: boolean
   google: boolean
   tavily: boolean
+  keenable: boolean
   telegramBot: boolean
 }
 
@@ -9,6 +10,7 @@ const EMPTY_STATUS: StoredCredentialStatus = {
   openai: false,
   google: false,
   tavily: false,
+  keenable: false,
   telegramBot: false,
 }
 

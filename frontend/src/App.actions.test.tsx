@@ -1,7 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
-import { fetchConversations } from './lib/api/conversations'
+import { deleteConversation, fetchConversations } from './lib/api/conversations'
+import { ApiError } from './lib/api/client'
 import { fetchSettings } from './lib/api/settings'
 import { fetchScheduledTasks, runScheduledTaskNow, updateScheduledTask } from './lib/api/scheduledTasks'
 import type { ScheduledTask } from './lib/api/types'
@@ -14,7 +15,10 @@ vi.mock('./components/Sidebar', () => ({ Sidebar: (props: any) => <div>
     <button onClick={() => props.onRunScheduledTask(task.id)}>Run {task.id}</button>
     <span data-testid={`error-${task.id}`}>{props.actionFeedback?.[`task:${task.id}`]?.error}</span>
   </div>)}
-  {props.conversations.map((conversation: any) => <button key={conversation.id} onClick={() => props.onSelect(conversation.id)}>Select {conversation.title}</button>)}
+  {props.conversations.map((conversation: any) => <div key={conversation.id}>
+    <button onClick={() => props.onSelect(conversation.id)}>Select {conversation.title}</button>
+    <button onClick={() => props.onDelete(conversation.id)}>Delete {conversation.title}</button>
+  </div>)}
 </div> }))
 vi.mock('./components/ChatWindow', () => ({ ChatWindow: () => null }))
 vi.mock('./components/InputBar', () => ({ InputBar: () => null }))
@@ -49,6 +53,25 @@ beforeEach(() => {
   vi.mocked(fetchConversations).mockResolvedValue([{ id: 'other', title: 'Other chat', created_at: '2026-10-20', workspace_dir: '' }])
 })
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks() })
+
+it('deletes the chat with one action without a separate discard flow', async () => {
+  vi.mocked(deleteConversation).mockResolvedValueOnce(undefined)
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Other chat' }))
+  await waitFor(() => expect(deleteConversation).toHaveBeenCalledExactlyOnceWith('other'))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Select Other chat' })).not.toBeInTheDocument())
+})
+
+it('keeps a chat when the backend blocks deletion of an active task', async () => {
+  vi.mocked(deleteConversation).mockRejectedValueOnce(new ApiError(new Response('{}', { status: 409 }), {
+    code: 'conversation_has_unresolved_runs', message: 'Stop the running task before deleting this conversation.', request_id: '',
+    details: { can_discard_stopped_runs: false },
+  }, 'Failed'))
+  render(<App />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Other chat' }))
+  await waitFor(() => expect(deleteConversation).toHaveBeenCalledExactlyOnceWith('other'))
+  expect(screen.getByRole('button', { name: 'Select Other chat' })).toBeInTheDocument()
+})
 
 it('retries history promptly while scheduled tasks are still loading', async () => {
   vi.useFakeTimers()

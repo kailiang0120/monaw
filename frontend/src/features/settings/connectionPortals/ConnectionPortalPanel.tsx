@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { Check, Eye, EyeOff, Minus } from 'lucide-react'
 
 import { Dropdown } from '../../../components/Dropdown'
@@ -49,6 +50,8 @@ export function ConnectionPortalPanel({
           ariaLabel="Portal"
         />
       </div>
+
+      <p className="st-hint">{portal.description}</p>
 
       {portal.secretIds.map((secret) => {
         const field = CONNECTION_SECRET_FIELDS[secret]
@@ -102,10 +105,11 @@ function SecretField({
   onUndoDelete?: () => void
   onToggle: () => void
 }) {
+  const inputId = useId()
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5">
-        <span className="st-label">{label}</span>
+        <label className="st-label" htmlFor={inputId}>{label}</label>
         {saved && !pendingClear ? (
           <Check size={11} style={{ color: 'var(--st-ok)' }} strokeWidth={3} aria-hidden="true" />
         ) : (
@@ -115,11 +119,15 @@ function SecretField({
       </div>
       <div className="relative">
         <input
+          id={inputId}
+          name={inputId}
           type={show ? 'text' : 'password'}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          aria-label={label}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
           className="st-input st-input-with-action"
         />
         <button
@@ -127,6 +135,7 @@ function SecretField({
           onClick={onToggle}
           className="st-btn st-btn-ghost st-btn-icon st-input-action"
           aria-label={show ? 'Hide secret' : 'Show secret'}
+          aria-pressed={show}
         >
           {show ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
         </button>
