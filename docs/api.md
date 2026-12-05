@@ -89,6 +89,16 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/openai-account/login` | `settings:write` | `dict` |
 | `POST` | `/api/openai-account/logout` | `settings:write` | `dict` |
 | `GET` | `/api/openai-account/status` | `settings:read` | `dict` |
+| `GET` | `/api/playbooks` | `agent:run` | `stream/file/none` |
+| `POST` | `/api/playbooks/compile` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/compile-eligibility/{run_id}` | `agent:run` | `stream/file/none` |
+| `POST` | `/api/playbooks/import` | `agent:run` | `stream/file/none` |
+| `DELETE` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/{playbook_id}/export` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/parameter-sources` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/semantic-routing` | `agent:run` | `stream/file/none` |
+| `PATCH` | `/api/playbooks/{playbook_id}/trigger-examples` | `agent:run` | `stream/file/none` |
 | `POST` | `/api/privacy/delete-data` | `agent:run` | `DataDeletionResult` |
 | `GET` | `/api/runs` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}` | `runs:read` | `stream/file/none` |
@@ -97,6 +107,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/runs/{run_id}/changes/undo-preview` | `files:mutate` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/events` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/events/stream` | `runs:read` | `stream/file/none` |
+| `GET` | `/api/runs/{run_id}/live-view` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/operations` | `runs:read` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/operations/{operation_id}/resolve` | `runs:control` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/pause` | `runs:control` | `stream/file/none` |
@@ -148,6 +159,8 @@ Run routes apply to desktop Runs owned by the signed Monaw profile. Each request
 Recovery verifies persisted state before offering Continue. It does not replay an interrupted tool call. Supported native file effects can be checked against private snapshots; Shell, Browser, MCP, and other opaque effects can remain `needs_review` until the user inspects them. A `verify` request is read-only. Run events and operation evidence are projected onto bounded public fields; file paths, file contents, snapshot references, and raw content hashes are not returned.
 
 Run events are stored in `agent.db` and currently have no automatic age-based retention. The `410 events_expired` response means the requested sequence has a gap in the rows that remain; it is not evidence of a configured retention period. Deleting a conversation cascades its Run, operation, and event rows, while old unreferenced snapshot files are reclaimed separately by snapshot cleanup.
+
+`DELETE /api/conversations/{conv_id}?discard_stopped_runs=true` also discards stopped recovery history. The desktop Delete action sends this flag immediately, without a confirmation or a separate recovery-error step. Active tasks, unexpired execution leases, and executing operations still block deletion. A plain API delete without the flag retains the recovery-history guard. A `409 conversation_has_unresolved_runs` response includes `details.can_discard_stopped_runs`; discarding history never retries or reverses earlier actions.
 
 ## File-mutation routes
 

@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { chatStream } from '../lib/api/chatStream'
+import { chatStream, type PlaybookStreamEvent } from '../lib/api/chatStream'
 import { ApiError } from '../lib/api/client'
 import { fetchChatRuns, newRunId, sendSteeringMessage, stopChatRun } from '../lib/api/steering'
 import { fetchMessages } from '../lib/api/conversations'
@@ -58,6 +58,15 @@ export interface AccessGrantNotice {
   requested_access?: string
 }
 
+export interface PlaybookRunProgress {
+  playbookId: string
+  name?: string
+  match?: 'selected' | 'exact' | 'semantic'
+  status: 'running' | 'ok' | 'error' | 'needs_review' | 'cancelled'
+  failedStep?: number
+  healedSteps: Array<{ step: number; version: number }>
+}
+
 export interface Message {
   id: string
   runId?: string
@@ -77,6 +86,7 @@ export interface Message {
   responseDurationMs?: number
   contentRevision?: number
   steeringStatus?: 'queued' | 'applied'
+  playbookRun?: PlaybookRunProgress
 }
 
 /** A message waiting to be sent as the next turn once the current one ends. */
@@ -332,6 +342,7 @@ export function useChat(conversationId: string | null) {
       workspaceDir?: string,
       // Watch this turn that is already running (a chat reopened mid-turn) instead of starting one.
       follow?: ChatRun,
+      playbook?: { id: string; parameters?: Record<string, unknown> },
     ) => {
       if (!text.trim() || isStreaming) return
       steeringTargetRef.current = null
@@ -601,6 +612,30 @@ export function useChat(conversationId: string | null) {
         }))
       }
 
+      const handlePlaybookEvent = (event: PlaybookStreamEvent) => {
+        if (typewriter.stopped) return
+        resetIdleTimer()
+        updateMsg((message) => {
+          const previous = message.playbookRun
+          if (event.type === 'start') {
+            return { ...message, playbookRun: {
+              playbookId: event.playbook_id, name: event.name, match: event.match, status: 'running', healedSteps: [],
+            } }
+          }
+          if (previous && previous.playbookId !== event.playbook_id) return message
+          const base = previous ?? { playbookId: event.playbook_id, status: 'running' as const, healedSteps: [] }
+          if (event.type === 'healed') {
+            const healedSteps = base.healedSteps.filter((item) => item.step !== event.step)
+            healedSteps.push({ step: event.step, version: event.version })
+            return { ...message, playbookRun: { ...base, healedSteps } }
+          }
+          return { ...message, playbookRun: {
+            ...base, status: event.status, failedStep: event.failed_step,
+            healedSteps: event.healed_steps,
+          } }
+        })
+      }
+
       const handleAccessGrantRequired = (data: AccessGrantRequiredEvent) => {
         if (typewriter.stopped) return
         resetIdleTimer()
@@ -832,6 +867,8 @@ export function useChat(conversationId: string | null) {
             contentRevision: (m.contentRevision ?? 0) + 1,
           }))
         },
+        playbook,
+        handlePlaybookEvent,
       )
 
       abortRef.current = abort

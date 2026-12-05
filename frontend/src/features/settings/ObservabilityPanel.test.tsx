@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ObservabilityPanel } from './ObservabilityPanel'
@@ -134,6 +134,7 @@ describe('ObservabilityPanel', () => {
     render(<ObservabilityPanel />)
 
     expect(await screen.findByText('Total runs')).toBeInTheDocument()
+    expect(fetchObservabilityRuns).toHaveBeenCalledTimes(1)
     expect(screen.getByText('1,234')).toBeInTheDocument()
     fireEvent.click(await screen.findByText('Check AMD'))
 
@@ -205,5 +206,46 @@ describe('ObservabilityPanel', () => {
     } finally {
       restoreDialog()
     }
+  })
+
+  it('debounces trace search input and expands error tracebacks without slicing', async () => {
+    vi.mocked(fetchObservabilityErrors).mockResolvedValue([
+      {
+        error_id: 'err-1',
+        run_id: 'run_123',
+        event_id: 'evt-err-1',
+        logger_name: 'agent.loop',
+        error_type: 'RuntimeError',
+        level: 'error',
+        message: 'Tool loop failed',
+        traceback: 'Traceback (most recent call last):\n  line 42 in execute',
+        metadata: {},
+        created_at: '2026-05-23T00:00:00Z',
+      },
+    ] as any)
+
+    render(<ObservabilityPanel />)
+    expect(await screen.findByText('Total runs')).toBeInTheDocument()
+
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    const search = screen.getByRole('searchbox', { name: 'Search traces' })
+    fireEvent.change(search, { target: { value: 'loop' } })
+    expect(fetchObservabilityRuns).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(180)
+    })
+    expect(fetchObservabilityRuns).toHaveBeenCalledTimes(1)
+    expect(fetchObservabilityRuns).toHaveBeenCalledWith(expect.objectContaining({ q: 'loop' }))
+    vi.useRealTimers()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Errors' }))
+    const summary = await screen.findByText('Tool loop failed')
+    const details = summary.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    fireEvent.click(summary.closest('summary')!)
+    expect(details).toHaveAttribute('open')
+    expect(screen.getByText(/line 42 in execute/)).toBeInTheDocument()
   })
 })

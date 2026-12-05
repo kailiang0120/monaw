@@ -1,14 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
+import { getThemePortalContainer } from '../../lib/portal'
 
-// ─── constants ────────────────────────────────────────────────────────────────
 const DAYS_ABBR = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ]
 
-// ─── helpers ──────────────────────────────────────────────────────────────────
 interface DateSel {
   y: number
   mo: number
@@ -35,58 +35,98 @@ function firstWeekDay(y: number, mo: number) {
   return new Date(y, mo - 1, 1).getDay()
 }
 
-// ─── component ────────────────────────────────────────────────────────────────
 interface Props {
   value: string // "YYYY-MM-DDTHH:mm" or ""
   onChange: (v: string) => void
 }
 
 export function DateTimePicker({ value, onChange }: Props) {
-  const ref = useRef<HTMLDivElement>(null)
+  const popupId = useId()
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const popupRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [dropPos, setDropPos] = useState<{ top: number; left: number } | null>(null)
 
   const today = new Date()
   const initial = parse(value)
 
-  const [vy, setVy] = useState(initial?.y ?? today.getFullYear()) // view year
-  const [vm, setVm] = useState(initial?.mo ?? today.getMonth() + 1) // view month
+  const [vy, setVy] = useState(initial?.y ?? today.getFullYear())
+  const [vm, setVm] = useState(initial?.mo ?? today.getMonth() + 1)
   const [sel, setSel] = useState<DateSel | null>(
     initial ? { y: initial.y, mo: initial.mo, d: initial.d } : null,
   )
   const [h, setH] = useState(initial?.h ?? 9)
   const [mi, setMi] = useState(initial?.mi ?? 0)
+  const [hourText, setHourText] = useState(() => String(initial?.h ?? 9).padStart(2, '0'))
+  const [minuteText, setMinuteText] = useState(() => String(initial?.mi ?? 0).padStart(2, '0'))
 
-  // Sync internal selection when value changes externally
   useEffect(() => {
     const p = parse(value)
     if (p) {
+      setVy(p.y)
+      setVm(p.mo)
       setSel({ y: p.y, mo: p.mo, d: p.d })
       setH(p.h)
       setMi(p.mi)
+      setHourText(String(p.h).padStart(2, '0'))
+      setMinuteText(String(p.mi).padStart(2, '0'))
     } else {
       setSel(null)
     }
   }, [value])
 
-  // Click-outside to close
+  useLayoutEffect(() => {
+    if (!open) {
+      setDropPos(null)
+      return
+    }
+    const place = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const width = 272
+      const height = popupRef.current?.offsetHeight ?? 320
+      const margin = 8
+      const spaceBelow = window.innerHeight - rect.bottom - margin
+      const spaceAbove = rect.top - margin
+      const dropUp = height > spaceBelow && spaceAbove > spaceBelow
+      const top = dropUp
+        ? Math.max(margin, rect.top - height - 4)
+        : Math.min(rect.bottom + 4, Math.max(margin, window.innerHeight - height - margin))
+      const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
+      setDropPos({ top, left })
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, vy, vm])
+
   useEffect(() => {
     if (!open) return
-    const handler = (e: MouseEvent) => {
+    const handlePointerDown = (e: PointerEvent) => {
       const target = e.target as Node
-      const insideRef = ref.current?.contains(target)
-      const insideDrop = document.getElementById('dtp-dropdown')?.contains(target)
-      if (!insideRef && !insideDrop) setOpen(false)
+      if (!triggerRef.current?.contains(target) && !popupRef.current?.contains(target)) {
+        setOpen(false)
+      }
     }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+        e.stopPropagation()
+        e.preventDefault()
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    window.addEventListener('pointerdown', handlePointerDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown)
+      window.removeEventListener('keydown', handleKeyDown, true)
+    }
   }, [open])
-
-  const openPicker = () => {
-    const rect = ref.current?.getBoundingClientRect()
-    if (rect) setDropPos({ top: rect.bottom + 4, left: rect.left })
-    setOpen(true)
-  }
 
   const prevMonth = () =>
     vm === 1 ? (setVm(12), setVy((y) => y - 1)) : setVm((m) => m - 1)
@@ -100,14 +140,28 @@ export function DateTimePicker({ value, onChange }: Props) {
   }
 
   const updateTime = (newH: number, newMi: number) => {
-    const ch = Math.min(23, Math.max(0, newH))
-    const cm = Math.min(59, Math.max(0, newMi))
+    if (!Number.isFinite(newH) || !Number.isFinite(newMi)) return
+    const ch = Math.min(23, Math.max(0, Math.trunc(newH)))
+    const cm = Math.min(59, Math.max(0, Math.trunc(newMi)))
     setH(ch)
     setMi(cm)
     if (sel) onChange(fmt(sel.y, sel.mo, sel.d, ch, cm))
   }
 
-  // Display string for the trigger
+  const handleHourChange = (raw: string) => {
+    setHourText(raw)
+    if (raw.trim() === '') return
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed)) updateTime(parsed, mi)
+  }
+
+  const handleMinuteChange = (raw: string) => {
+    setMinuteText(raw)
+    if (raw.trim() === '') return
+    const parsed = Number(raw)
+    if (Number.isFinite(parsed)) updateTime(h, parsed)
+  }
+
   const display = value
     ? (() => {
         try {
@@ -126,66 +180,81 @@ export function DateTimePicker({ value, onChange }: Props) {
 
   const dim = daysInMonth(vy, vm)
   const firstDay = firstWeekDay(vy, vm)
+  const portalContainer = getThemePortalContainer(triggerRef.current)
 
   return (
-    <div ref={ref} className="relative">
-      {/* Trigger */}
+    <div className="relative">
       <button
+        ref={triggerRef}
         type="button"
-        onClick={open ? () => setOpen(false) : openPicker}
+        aria-label="Date and time"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popupId : undefined}
+        onClick={() => setOpen((current) => !current)}
         className="st-select"
       >
-        <Calendar size={13} className="shrink-0 text-neutral-500" />
-        <span className={`flex-1 text-left ${display ? 'text-neutral-200' : 'text-neutral-600'}`}>
-          {display ?? 'Pick date and time…'}
+        <span className="flex min-w-0 items-center gap-2">
+          <Calendar size={13} className="shrink-0" style={{ color: 'var(--st-text-faint)' }} aria-hidden="true" />
+          <span
+            className="truncate text-left tabular-nums"
+            style={{ color: display ? 'var(--st-text)' : 'var(--st-text-faint)' }}
+          >
+            {display ?? 'Pick date and time…'}
+          </span>
         </span>
       </button>
 
-      {/* Dropdown — fixed-positioned to escape overflow:hidden on dialog panel */}
-      {open && dropPos && (
+      {open && createPortal(
         <div
-          id="dtp-dropdown"
-          style={{ position: 'fixed', top: dropPos.top, left: dropPos.left, width: 272 }}
-          className="z-[200] rounded-xl border border-white/[0.1] bg-[#141312] p-3 shadow-2xl"
+          ref={popupRef}
+          id={popupId}
+          role="dialog"
+          aria-label="Choose date and time"
+          style={{
+            position: 'fixed',
+            top: dropPos?.top ?? -9999,
+            left: dropPos?.left ?? -9999,
+            width: 272,
+            visibility: dropPos ? 'visible' : 'hidden',
+          }}
+          className="st-menu z-[200] p-3"
         >
-          {/* Month navigation */}
           <div className="mb-3 flex items-center justify-between">
             <button
               type="button"
               onClick={prevMonth}
-              className="ghost-button h-7 w-7 rounded-md"
+              className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
               aria-label="Previous month"
             >
-              <ChevronLeft size={14} />
+              <ChevronLeft size={14} aria-hidden="true" />
             </button>
-            <span className="text-xs font-semibold text-neutral-100">
+            <span className="st-label tabular-nums">
               {MONTH_NAMES[vm - 1]} {vy}
             </span>
             <button
               type="button"
               onClick={nextMonth}
-              className="ghost-button h-7 w-7 rounded-md"
+              className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
               aria-label="Next month"
             >
-              <ChevronRight size={14} />
+              <ChevronRight size={14} aria-hidden="true" />
             </button>
           </div>
 
-          {/* Weekday headers */}
           <div className="mb-1 grid grid-cols-7">
             {DAYS_ABBR.map((d) => (
               <div
                 key={d}
-                className="flex h-6 items-center justify-center text-[10px] font-medium text-neutral-600"
+                className="flex h-6 items-center justify-center text-[10px] font-medium"
+                style={{ color: 'var(--st-text-faint)' }}
               >
                 {d}
               </div>
             ))}
           </div>
 
-          {/* Day grid */}
           <div className="grid grid-cols-7 gap-y-0.5">
-            {/* Empty cells for first-of-month offset */}
             {Array.from({ length: firstDay }).map((_, i) => (
               <div key={`e${i}`} />
             ))}
@@ -201,14 +270,16 @@ export function DateTimePicker({ value, onChange }: Props) {
                 <button
                   key={d}
                   type="button"
+                  aria-pressed={isSel}
                   onClick={() => pickDay(d)}
-                  className={`flex h-7 w-full items-center justify-center rounded-md text-xs font-medium transition-colors ${
+                  className="flex h-7 w-full items-center justify-center rounded-md text-xs font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)]"
+                  style={
                     isSel
-                      ? 'bg-accent text-white shadow-sm'
+                      ? { background: 'var(--st-accent)', color: 'var(--st-on-accent)' }
                       : isToday
-                        ? 'text-accent-light ring-1 ring-accent/50'
-                        : 'text-neutral-400 hover:bg-white/[0.07] hover:text-neutral-100'
-                  }`}
+                        ? { color: 'var(--st-accent-text)', boxShadow: 'inset 0 0 0 1px var(--st-accent-border)' }
+                        : { color: 'var(--st-text-muted)' }
+                  }
                 >
                   {d}
                 </button>
@@ -216,40 +287,44 @@ export function DateTimePicker({ value, onChange }: Props) {
             })}
           </div>
 
-          {/* Time picker */}
-          <div className="mt-3 flex items-center gap-2 border-t border-white/[0.07] pt-3">
-            <span className="shrink-0 text-[11px] text-neutral-500">Time</span>
+          <div className="st-divider-t mt-3 flex items-center gap-2 pt-3">
+            <span className="st-hint shrink-0">Time</span>
             <div className="flex items-center gap-1">
               <input
                 type="number"
                 min={0}
                 max={23}
-                value={String(h).padStart(2, '0')}
-                onChange={(e) => updateTime(+e.target.value, mi)}
-                className="st-input st-time-input [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                value={hourText}
+                onChange={(e) => handleHourChange(e.target.value)}
+                onBlur={() => setHourText(String(h).padStart(2, '0'))}
+                className="st-input st-input-number st-time-input tabular-nums"
                 aria-label="Hour"
               />
-              <span className="font-semibold text-neutral-500">:</span>
+              <span className="st-hint font-semibold">:</span>
               <input
                 type="number"
                 min={0}
                 max={59}
-                step={5}
-                value={String(mi).padStart(2, '0')}
-                onChange={(e) => updateTime(h, +e.target.value)}
-                className="st-input st-time-input [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                value={minuteText}
+                onChange={(e) => handleMinuteChange(e.target.value)}
+                onBlur={() => setMinuteText(String(mi).padStart(2, '0'))}
+                className="st-input st-input-number st-time-input tabular-nums"
                 aria-label="Minute"
               />
             </div>
             <button
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => {
+                setOpen(false)
+                triggerRef.current?.focus()
+              }}
               className="st-btn st-btn-secondary ml-auto"
             >
               Done
             </button>
           </div>
-        </div>
+        </div>,
+        portalContainer,
       )}
     </div>
   )

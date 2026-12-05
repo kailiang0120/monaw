@@ -17,6 +17,9 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "calculator",
         "datetime",
         "memory_search",
+        "tool_search",
+        "mcp_status",
+        "mcp_list_tools",
         "fs_stat",
         "fs_list",
         "fs_tree",
@@ -39,6 +42,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "computer_functions_get_window_state",
         "computer_functions_list_processes",
         "computer_functions_diagnose",
+        "mcp__chrome-devtools__capture_live_frame",
     }
 )
 

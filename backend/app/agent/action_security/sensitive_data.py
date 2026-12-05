@@ -10,6 +10,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote_plus
 
 _SECRET_KEY = re.compile(
     r"password|passwd|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key",
@@ -28,9 +29,18 @@ _ASSIGNMENT = re.compile(
     r"(?i)(\b(?:password|passwd|secret|token|api[_-]?key|authorization|cookie)\b[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|[^\s,;}]+)"
 )
 _BEARER = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
-_URL_SECRET = re.compile(
-    r"(?i)([?&](?:token|key|api_key|password|secret|access_token)=)[^&#\s]+"
-)
+_URL = re.compile(r"https?://[^\s\"'<>]+", re.I)
+_URL_PARAMETER = re.compile(r"([?&#])([^=?&#]+)(=)([^&#\s\"'<>]*)")
+_URL_CREDENTIAL_NAMES = {
+    "access_token", "refresh_token", "id_token", "oauth_token", "oauth_verifier",
+    "authorization_code", "client_secret", "api_key", "token", "code", "state",
+    "session_state", "password", "secret", "credential", "credentials", "assertion",
+    "samlresponse", "ticket", "jwt", "key",
+}
+_NUMERIC_USAGE_KEYS = {
+    "input_tokens", "output_tokens", "reasoning_tokens", "cached_tokens",
+    "image_tokens", "total_tokens",
+}
 
 
 def sensitive_path_labels(path: str | Path, sensitive_paths=()) -> list[str]:
@@ -100,6 +110,42 @@ def redact_sensitive(value: Any) -> Any:
             return (
                 value if cleaned == parsed else json.dumps(cleaned, ensure_ascii=False)
             )
+    return _redact_sensitive_text(value)
+
+
+def redact_tool_output(value: Any) -> Any:
+    """Redact tool output while retaining JSON types and numeric usage metrics."""
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            raw_key = str(key)
+            if raw_key != "authorization_binding" and _SECRET_KEY.search(raw_key):
+                is_usage_metric = (
+                    raw_key.casefold() in _NUMERIC_USAGE_KEYS
+                    and isinstance(item, (int, float))
+                    and not isinstance(item, bool)
+                )
+                result[key] = item if is_usage_metric else "[REDACTED]"
+            else:
+                result[key] = redact_tool_output(item)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [redact_tool_output(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    if value.lstrip().startswith(("{", "[")):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            pass
+        else:
+            cleaned = redact_tool_output(parsed)
+            return value if cleaned == parsed else json.dumps(cleaned, ensure_ascii=False)
+    return _redact_sensitive_text(value)
+
+
+def _redact_sensitive_text(value: str) -> str:
+    """Apply text redactions without interpreting JSON structure."""
     from app.security.mcp_credentials import redact_mcp_secrets
 
     result = redact_mcp_secrets(value)
@@ -115,7 +161,31 @@ def redact_sensitive(value: Any) -> Any:
     result = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", result)
     result = _BEARER.sub("Bearer [REDACTED]", result)
     result = _ASSIGNMENT.sub(lambda m: m.group(1) + "[REDACTED]", result)
-    result = _URL_SECRET.sub(lambda m: m.group(1) + "[REDACTED]", result)
+
+    def redact_url_credentials(match: re.Match[str]) -> str:
+        url = match.group(0)
+        # Do not consume punctuation that commonly follows an inline URL.
+        suffix = ""
+        while url and url[-1] in ".,;:!?)}":
+            suffix = url[-1] + suffix
+            url = url[:-1]
+        # A closing bracket is punctuation only when it is unmatched. This
+        # keeps an already-redacted [REDACTED] value intact on repeat passes.
+        while url.endswith("]") and url.count("[") < url.count("]"):
+            suffix = "]" + suffix
+            url = url[:-1]
+
+        def redact_parameter(parameter: re.Match[str]) -> str:
+            name = unquote_plus(parameter.group(2)).casefold()
+            value = parameter.group(4)
+            if name in _URL_CREDENTIAL_NAMES and value != "[REDACTED]":
+                value = "[REDACTED]"
+            return parameter.group(1) + parameter.group(2) + parameter.group(3) + value
+
+        url = _URL_PARAMETER.sub(redact_parameter, url)
+        return url + suffix
+
+    result = _URL.sub(redact_url_credentials, result)
     return re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", result)
 
 

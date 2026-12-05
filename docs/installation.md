@@ -30,10 +30,10 @@ The disk-space figure is for the installed application. Attachments, screenshots
 ## Install
 
 1. Open the [latest release](https://github.com/kailiang0120/monaw/releases/latest), expand **Assets**, and download the versioned Windows x64 installer. Use the file ending in `.exe`, rather than a GitHub source-code ZIP, `.blockmap`, or updater metadata file.
-2. In PowerShell, go to the download folder and compare the download against the SHA-256 checksum published for that exact release. For example, for version `1.2.0`:
+2. In PowerShell, go to the download folder and compare the download against the SHA-256 checksum published for that exact release. For example, for version `1.2.1`:
 
    ```powershell
-   Get-FileHash .\Monaw-Setup-1.2.0-x64.exe -Algorithm SHA256
+   Get-FileHash .\Monaw-Setup-1.2.1-x64.exe -Algorithm SHA256
    ```
 
    Replace the filename with the version you downloaded. Compare the full hash, not only its first few characters. A checksum detects a changed or incomplete download; it does not replace publisher signing.

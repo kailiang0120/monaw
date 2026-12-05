@@ -32,6 +32,14 @@
   <sub>From project files to browser tasks and desktop workflows. Illustration of Monaw's capabilities.</sub>
 </p>
 
+## Background workflows and playbooks
+
+Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. During an active run, **Phantom Live View** shows the latest available browser or desktop frame. Supported successful workflows can be compiled into playbooks and replayed through the normal permission checks; a missing locator can be repaired at the interrupted step.
+
+![An isolated browser editor beside the Phantom Live View component during a background workflow](docs/assets/phantom-demo.gif)
+
+This comparison captures the actual extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The captured frames are replayed in Monaw's actual Phantom Live View component; this does not demonstrate physical desktop input or the user's signed-in profile. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+
 ## What you can do
 
 | Capability | What it means for you |
@@ -83,14 +91,16 @@ Use **Get started** in a new chat to check your connection, workspace, and permi
 
 > Look through this workspace and summarize what the project does without changing any files.
 
-You can steer or stop Monaw while it works. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+You can steer or stop Monaw while it works. To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+
+See the [v1.2.1 release notes](docs/v1.2.1-release-notes.md) for the latest interface and connector fixes.
 
 ### Optional integrations
 
 | Service | Used for | Configuration |
 | --- | --- | --- |
 | **Tavily API** | Web search. | Tavily API key in Settings > Connections. |
-| **Keenable API** (optional) | Web search when no Tavily key is set. Tavily stays first. | `KEENABLE_API_KEY` environment variable or `.env`. Keenable logs search requests under its default data policy; see [data and privacy](https://docs.keenable.ai/data-privacy). |
+| **Keenable API** (optional) | Web search when no Tavily key is set. Tavily stays first. | Keenable API key in Settings > Connections > Web search, or `KEENABLE_API_KEY` environment variable / `.env`. Keenable logs search requests under its default data policy; see [data and privacy](https://docs.keenable.ai/data-privacy). |
 | **Telegram Bot API** | Remote task input and results. | Bot token and allowed users/chats in Settings. |
 | **MCP servers** | Additional local or remote tools. | Settings > Tools > MCP; supports stdio and Streamable HTTP. |
 

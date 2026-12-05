@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 import itertools
 import json
 import logging
-import uuid
+from datetime import datetime, timezone
 from collections import defaultdict
 from typing import AsyncIterator, Callable
 
@@ -33,6 +34,7 @@ from app.agent.run_context import (
 )
 from app.agent.steering import SteeringInbox
 from app.agent.harness.tool_executor import ToolExecutor
+from app.agent.harness.browser_block import CHROME_BLOCK_REASON_CODES, chrome_blocked_review_summary
 from app.agent.harness.run_outcome import turn_status
 from app.agent.harness import turn_lifecycle
 from app.agent.harness.turn_lifecycle import (
@@ -173,6 +175,8 @@ class TurnLoop:
         steering: SteeringInbox | None = None,
         *,
         lifecycle: TurnLifecycle,
+        playbook_id: str | None = None,
+        playbook_parameters: dict | None = None,
     ) -> None:
         """Run the react loop, pushing all events into the queue. Caller is responsible for the None sentinel."""
         context_token = set_current_conversation_id(conversation_id)
@@ -479,7 +483,120 @@ class TurnLoop:
             pause_error_event: dict | None = None
             token_warning_sent = False
             rounds = itertools.count() if budget.max_iterations is None else range(self._max_iterations or budget.max_iterations)
+            # Exact intent matches may skip model inference only when the recipe has
+            # no unresolved parameters. Every step still uses this TurnLoop's normal
+            # ToolBatchRunner, policy, approval gates, cancellation, and durable journal.
+            selected_playbook = None
+            from app.agent.database import get_db
+            from app.agent.playbooks import PlaybookStore, match_playbook_with_ambiguity, match_playbook_semantically, replay_in_turn
+            if playbook_id:
+                try:
+                    book = PlaybookStore(get_db()).get(playbook_id)
+                except Exception:
+                    logger.exception("selected playbook lookup failed")
+                    book = None
+                if book is None:
+                    terminal_error = True
+                    incomplete_reason_code = "playbook_not_found"
+                    final_text = "The selected playbook is unavailable. No actions were run."
+                else:
+                    selected_playbook = book
+            elif not attachments and not lifecycle.is_continuation and not recovery_context:
+                book = None
+                try:
+                    store = PlaybookStore(get_db())
+                    book, ambiguous = match_playbook_with_ambiguity(message, store)
+                    if book is None and not ambiguous:
+                        if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
+                            book = await match_playbook_semantically(message, store, self.llm_client)
+                            if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested
+                                    or (self.max_tokens_per_turn and _turn_usage().total_tokens >= self.max_tokens_per_turn)):
+                                book = None
+                except Exception:
+                    # A lookup problem is safe to ignore because no replay has started.
+                    book = None
+                    logger.exception("playbook lookup failed; continuing with regular agent flow")
+                selected_playbook = book
+            else:
+                selected_playbook = None
+            if selected_playbook is not None and (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
+                selected_playbook = None
+            if selected_playbook is not None:
+                book = selected_playbook
+                replay_id = uuid.uuid4().hex
+                with get_db().transaction() as conn:
+                    conn.execute("INSERT INTO playbook_runs (id,playbook_id,status,started_at) VALUES (?,?,?,?)",
+                                 (replay_id, book["id"], "running", datetime.now(timezone.utc).isoformat()))
+                _put({"event": "playbook_start", "data": {"playbook_id": book["id"], "name": book["name"],
+                                                           "match": "selected" if playbook_id else "semantic" if book.get("_semantic_match") else "exact"}})
+                try:
+                    effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
+                    replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                except asyncio.CancelledError:
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', finished_at=?, error=? WHERE id=?",
+                                     (datetime.now(timezone.utc).isoformat(), "Stopped before completion.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "healed_steps": []}})
+                    raise
+                except Exception:
+                    logger.exception("playbook replay raised after dispatch")
+                    replay = {"status": "needs_review", "failed_step": 0}
+                for healed in replay.get("healed_steps", []):
+                    _put({"event": "playbook_healed", "data": {
+                        "playbook_id": book["id"], "step": healed.get("step"),
+                        "version": healed.get("version"),
+                    }})
+                if replay["status"] == "error" and lifecycle.pause_requested and not lifecycle.review_requested:
+                    stop_requested = True
+                    incomplete_reason_code = "user_pause"
+                    final_text = "Paused at a safe point. Continue to resume from the saved conversation."
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', current_step=?, finished_at=?, error=? WHERE id=?",
+                                     (int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), "Paused at a safe point.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "failed_step": replay.get("failed_step"),
+                                                                     "healed_steps": replay.get("healed_steps", [])}})
+                elif replay["status"] == "error" and steering is not None and steering.pending and not lifecycle.review_requested:
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status='cancelled', current_step=?, finished_at=?, error=? WHERE id=?",
+                                     (int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), "Stopped for a new user instruction.", replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "cancelled",
+                                                                     "failed_step": replay.get("failed_step"),
+                                                                     "healed_steps": replay.get("healed_steps", [])}})
+                    _apply_steering()
+                elif replay["status"] == "ok":
+                    final_text = f"Completed using playbook: {book['name']}."
+                    completed_normally = True
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbooks SET success_count=success_count+1, updated_at=? WHERE id=?", (datetime.now(timezone.utc).isoformat(), book["id"]))
+                        conn.execute("UPDATE playbook_runs SET status='complete', current_step=?, finished_at=? WHERE id=?",
+                                     (len(book.get("steps", [])), datetime.now(timezone.utc).isoformat(), replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": "ok",
+                                                                      "healed_steps": replay.get("healed_steps", [])}})
+                    if not lifecycle.pause_requested and _apply_steering():
+                        completed_normally = False
+                else:
+                    terminal_error = True
+                    incomplete_reason_code = "external_effect_unknown" if replay["status"] == "needs_review" else "playbook_step_failed"
+                    final_text = ("The playbook could not start because its parameters are missing or invalid. No actions were run."
+                                  if replay.get("no_actions_run") else
+                                  "The playbook stopped at a failed step. Verify the current application state before continuing.")
+                    if (tool_runner.pause is not None
+                            and tool_runner.pause.reason_code in CHROME_BLOCK_REASON_CODES
+                            and replay["status"] != "needs_review"
+                            and not lifecycle.review_requested):
+                        incomplete_reason_code = tool_runner.pause.reason_code
+                        final_text = tool_runner.pause.summary
+                    with get_db().transaction() as conn:
+                        conn.execute("UPDATE playbook_runs SET status=?, current_step=?, finished_at=?, error=? WHERE id=?",
+                                     (replay["status"], int(replay.get("failed_step", 0)), datetime.now(timezone.utc).isoformat(), final_text, replay_id))
+                    _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": replay["status"],
+                                                                     "failed_step": replay.get("failed_step"),
+                                                                     "healed_steps": replay.get("healed_steps", [])}})
             for iteration_index in rounds:
+                if completed_normally or terminal_error:
+                    break
                 if stop_requested:
                     break
                 if lifecycle.review_requested:
@@ -845,6 +962,18 @@ class TurnLoop:
                 incomplete_reason_code = "user_pause"
                 final_text = "Paused at a safe point. Continue to resume from the saved conversation."
                 pause_error_event = None
+            # The batch's review outcome can replace its pause. Keep Chrome's
+            # explanation from recovery while preserving the review fence.
+            chrome_pause = tool_runner.recovery.pause
+            chrome_ending = bool(chrome_pause is not None
+                                 and chrome_pause.reason_code in CHROME_BLOCK_REASON_CODES
+                                 and incomplete_reason_code != "user_pause")
+            if chrome_ending:
+                if lifecycle.review_requested or incomplete_reason_code == "external_effect_unknown":
+                    final_text = chrome_blocked_review_summary(chrome_pause.reason_code)
+                else:
+                    final_text = chrome_pause.summary
+                    incomplete_reason_code = chrome_pause.reason_code
             if pause_error_event is not None:
                 _put(pause_error_event)
             if lifecycle.review_requested:
@@ -865,7 +994,12 @@ class TurnLoop:
                 budget_exhausted=budget_exhausted,
                 terminal_error=terminal_error,
             )
-            if (
+            if chrome_ending:
+                await emit_typewriter_tokens(
+                    _emit_response_event, ("\n\n" if streamed_answer_text else "") + final_text,
+                )
+                streamed_answer_text = final_text
+            elif (
                 final_text
                 and not streamed_answer_text
                 and not budget_exhausted
@@ -972,6 +1106,8 @@ class TurnLoop:
         steering: SteeringInbox | None = None,
         durable_run=None,
         durable_run_factory=None,
+        playbook_id: str | None = None,
+        playbook_parameters: dict | None = None,
     ) -> AsyncIterator[dict]:
         async with _SESSION_LOCKS[conversation_id]:
             if durable_run is None and callable(durable_run_factory):
@@ -992,6 +1128,7 @@ class TurnLoop:
                 self._react_worker(
                     message, conversation_id, system_prompt, publisher, attachments,
                     steering=steering, lifecycle=lifecycle,
+                    playbook_id=playbook_id, playbook_parameters=playbook_parameters,
                 ),
                 timeout_seconds=self.max_turn_seconds,
             ))

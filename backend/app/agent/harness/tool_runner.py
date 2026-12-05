@@ -76,6 +76,7 @@ class ToolBatchRunner:
         self.policy = ToolPolicy(max_identical_calls=max_identical_calls)
         self.policy.begin_turn()
         self._parallel_semaphore = asyncio.Semaphore(max_parallel)
+        self._browser_capture_lock = asyncio.Lock()
         self._gate_lock = asyncio.Lock()
         self._call_states: dict[str, str] = {}
         self.pause: TurnOutcome | None = None
@@ -351,6 +352,10 @@ class ToolBatchRunner:
         policy_decision = prepared.policy_decision
         status = "ok" if tool_result.status == "ok" else "error"
         tool_output = tool_result.output
+        durable_run = getattr(self.lifecycle, "durable_run", None)
+        run_id = str(getattr(durable_run, "run_id", "") or getattr(self.lifecycle, "run_id", "") or "")
+        if tool_name in {"computer_functions_get_window_state", "computer_functions_act"}:
+            self.lifecycle.capture_browser_frame = None
 
         if self.task_progress is not None and prepared.tool_name != "task_plan":
             evidence = self.task_progress.record(prepared, tool_result, self.lifecycle.durable_run)
@@ -369,6 +374,23 @@ class ToolBatchRunner:
         self.ledger.record_output(prepared.active_key, raw_tool_output, status)
         active_call = self.ledger.get(prepared.active_key)
         image_attachments = extract_image_attachments(tool_name, raw_tool_output)
+        if tool_name in {
+            "computer_functions_get_window_state", "computer_functions_act", "mcp__chrome-devtools__take_screenshot",
+        }:
+            from app.agent.live_view import remember_desktop_target, remember_frame
+
+            if tool_name in {"computer_functions_get_window_state", "computer_functions_act"}:
+                await asyncio.to_thread(remember_desktop_target, run_id, tool_name, raw_tool_output)
+            if image_attachments and status in {"ok", "error"}:
+                await asyncio.to_thread(remember_frame, run_id, image_attachments, tool_name)
+        if tool_name == "mcp__chrome-devtools__new_page" and status == "ok":
+            try:
+                payload = json.loads(raw_tool_output)
+                content = payload.get("structured_content") or payload.get("structuredContent") or {}
+                if content.get("page_phantom") is True and content.get("page_id") is not None and content.get("page_origin"):
+                    self._register_browser_live_capture(content["page_id"], str(content["page_origin"]), run_id)
+            except (ValueError, TypeError, AttributeError):
+                pass
         tool_result = ToolCallResult.from_output(
             call_id=call_id,
             name=tool_name,
@@ -431,6 +453,7 @@ class ToolBatchRunner:
                 "status": "complete" if status == "ok" else status,
             }
         )
+
         self.ledger.finish(prepared.active_key)
         self.transcript.add_tool_result(tool_result, images=image_attachments)
         if recovery_prompt:
@@ -438,7 +461,67 @@ class ToolBatchRunner:
         workflow_hint = self.browser_workflow.observe(tool_name, arguments, raw_tool_output, status)
         if workflow_hint and not recovery_prompt:
             self.transcript.append({"role": "user", "content": workflow_hint})
+        from app.agent.playbooks import record_tool_attempt
 
+        record_tool_attempt(run_id, self.user_request(), tool_name, arguments, raw_tool_output, status)
+
+    def _register_browser_live_capture(self, page_id: int | str, page_origin: str, run_id: str) -> None:
+        """Expose a run-owned, gated refresh callback for its Phantom page."""
+        async def capture() -> dict:
+            if (self.lifecycle.outcome is not None or self.lifecycle.pause_requested
+                    or str(getattr(getattr(self.lifecycle, "durable_run", None), "run_id", "") or "") != run_id):
+                return {"available": False}
+            async with self._browser_capture_lock:
+                if self.lifecycle.outcome is not None or self.lifecycle.pause_requested:
+                    return {"available": False}
+                step_id = "live-frame-" + str(int(time.monotonic() * 1000))
+                tool_name = "mcp__chrome-devtools__capture_live_frame"
+                dispatched = self.registry.dispatch(tool_name, {"pageId": page_id})
+                if dispatched is None:
+                    return {"available": False}
+                tool_dict, arguments = dispatched["tool"], dispatched["arguments"]
+                bridge = tool_dict.get("mcp_bridge") or {}
+                if (bridge.get("server_name") != "chrome-devtools"
+                        or bridge.get("original_tool_name") != "capture_live_frame"
+                        or bridge.get("skill") != "browser-use" or tool_dict.get("visible_to_model") is not False):
+                    return {"available": False}
+                decision = self.policy.decide(
+                    request=HarnessToolCallRequest(step_id, tool_name, arguments),
+                    registry=self.registry, arguments=arguments,
+                )
+                if not decision.allowed:
+                    return {"available": False}
+                from app.agent.durable.operation_execution import prepare_tool_operation
+                with action_invocation(tool_name, arguments) as invocation:
+                    operation = prepare_tool_operation(
+                        getattr(self.lifecycle, "durable_run", None), tool_name=tool_name,
+                        trusted_builtin=True,
+                        lifecycle=self.lifecycle,
+                    )
+                    result = await self.executor.execute(
+                        budget=self.budget, tool_dict=tool_dict, arguments=arguments,
+                        call_id=invocation.action_id, operation_execution=operation,
+                    )
+                    if operation is not None:
+                        operation.settle(result.output)
+                if result.status != "ok":
+                    return {"available": False}
+                try:
+                    payload = json.loads(result.output or "{}")
+                    structured = payload.get("structured_content") or payload.get("structuredContent") or {}
+                    if (int(structured.get("page_id") or -1) != int(page_id) or structured.get("page_origin") != page_origin
+                            or not isinstance(structured.get("image_base64"), str)):
+                        return {"available": False}
+                    from app.agent.live_view import remember_frame_bytes
+                    await asyncio.to_thread(remember_frame_bytes, run_id, structured["image_base64"],
+                                            str(structured.get("mime_type") or "image/jpeg"),
+                                            "Browser page " + page_origin, "browser_live")
+                    from app.agent.live_view import latest_frame
+                    return await asyncio.to_thread(latest_frame, run_id)
+                except (ValueError, TypeError, AttributeError):
+                    return {"available": False}
+
+        self.lifecycle.capture_browser_frame = capture
 
     async def _flush_prepared_tool_calls(self, prepared_calls: list[PreparedToolCall]) -> None:
         """Invoke and process the calls collected before a serial barrier."""
@@ -446,6 +529,17 @@ class ToolBatchRunner:
             return
         calls = list(prepared_calls)
         prepared_calls.clear()
+        if len(calls) > 1:
+            from app.agent.playbooks import mark_trace_blocker
+
+            mutation_tools = {
+                "mcp__chrome-devtools__new_page", "mcp__chrome-devtools__click",
+                "mcp__chrome-devtools__fill",
+            }
+            if any(call.tool_name in mutation_tools for call in calls):
+                durable_run = getattr(self.lifecycle, "durable_run", None)
+                run_id = str(getattr(durable_run, "run_id", "") or getattr(self.lifecycle, "run_id", "") or "")
+                mark_trace_blocker(run_id, self.user_request(), "Parallel mutating tool calls cannot be compiled with reliable step order")
         results = await self.ledger.run(
             calls,
             self._invoke_prepared_tool,
@@ -579,3 +673,44 @@ class ToolBatchRunner:
             self.transcript.append({"role": "user", "content": self.recovery.round_hint})
             self.emit({"event": "progress", "data": {"content": "The recent results are unchanged; checking another approach."}})
         return BatchOutcome(self.pause)
+
+    async def replay_playbook_steps(self, calls: list[dict]) -> list[dict]:
+        """Execute deterministic steps through this turn's normal policy/gate/journal path.
+
+        Intentionally does not recurse into ``execute``: the already-owned runner
+        retains its ledger, cancellation, gate, and action-scope state.
+        """
+        results: list[dict] = []
+        for call in calls:
+            if (self.lifecycle.pause_requested or self.lifecycle.review_requested
+                    or (self.steering is not None and self.steering.pending)):
+                break
+            prepared = self._prepare(call, {})
+            if prepared.rejection is not None or not prepared.policy_decision.allowed:
+                guarded = prepared.rejection or self.recovery.policy_blocked(
+                    tool_name=prepared.tool_name, arguments=prepared.arguments,
+                    call_id=prepared.call_id, policy_decision=prepared.policy_decision,
+                )
+                self._start(prepared)
+                result = ToolCallResult.from_output(call_id=prepared.call_id, name=prepared.tool_name,
+                                                   output=guarded.output, fallback_status="error")
+                self._record_call_result(prepared, result)
+                await self._process_tool_result(prepared, result, guarded=guarded)
+            else:
+                self._start(prepared)
+                await self._flush_prepared_tool_calls([prepared])
+                result = self.ledger.get(prepared.active_key)
+                # _process_tool_result persists and releases the ledger item.
+                # Read the ordered history entry instead, which is redacted for
+                # transcript persistence; replay only uses the status metadata.
+                result_payload = self.history[-1] if self.history else {}
+                results.append({"status": result_payload.get("status", "error"),
+                                "output": result_payload.get("output", "")})
+                if results[-1]["status"] not in {"ok", "complete"}:
+                    break
+                continue
+            entry = self.history[-1] if self.history else {}
+            results.append({"status": entry.get("status", "error"), "output": entry.get("output", "")})
+            if results[-1]["status"] not in {"ok", "complete"}:
+                break
+        return results

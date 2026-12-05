@@ -4,7 +4,7 @@ Monaw connects to GitHub.com using the public **Monaw Agent** GitHub App. Each p
 
 ## Connect from Monaw
 
-1. Type `/connector` in the composer and press Enter. You can also open Settings → Tools → Connectors.
+1. Open Settings → Tools → Connectors and select GitHub.
 2. Select **Choose repositories on GitHub**. Install Monaw Agent on your personal account or an organization you manage, and select the repositories to allow. An organization may require an owner's approval.
 3. Return to Monaw, select **Connect GitHub**, then **Continue on GitHub**. Enter the displayed code and authorize your account. Monaw waits for the authorization and shows the connected username when complete.
 
@@ -12,7 +12,7 @@ The repository installation is normally a one-time setup. Sign-in codes expire; 
 
 Read capabilities are enabled by default. Turn on **Allow changes** for a connected account to expose issue, comment and pull request creation. Each external change still needs a separate approval showing the target and proposed content, including in Full Access. Background scheduled tasks cannot approve these changes themselves.
 
-The slash menu contains `/compact` and `/connector`. Arrow keys select a command, Enter runs it, Tab completes it, and Escape dismisses it. `/connector` runs locally without a model request and preserves draft attachments. Shift+Enter still inserts a newline.
+After connecting GitHub, type `/` in the composer and choose the GitHub row. Arrow keys select a row; Enter or Tab adds a removable GitHub chip without sending a message. Type your task beside the chip, then send it. Escape dismisses suggestions and Shift+Enter inserts a newline. `/compact` remains available to compact chat context. Connection setup stays in Settings.
 
 ## Available actions
 

@@ -29,7 +29,7 @@ export async function createConversation(title?: string, workspaceDir = ''): Pro
 }
 
 export async function deleteConversation(id: string): Promise<void> {
-  const res = await apiFetch(`${BASE}/api/conversations/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  const res = await apiFetch(`${BASE}/api/conversations/${encodeURIComponent(id)}?discard_stopped_runs=true`, { method: 'DELETE' })
   if (!res.ok && res.status !== 404) return throwApiError(res, 'Failed to delete conversation')
 }
 

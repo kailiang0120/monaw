@@ -134,4 +134,24 @@ describe('Dropdown keyboard use', () => {
     expect(trigger()).toHaveFocus()
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   })
+
+  it('shows empty search message when nothing matches and ignores IME Escape', async () => {
+    render(<Dropdown
+      ariaLabel="Level"
+      value="low"
+      options={[
+        { value: 'low', label: 'Low' },
+        { value: 'high', label: 'High' },
+      ]}
+      onChange={vi.fn()}
+      searchable
+    />)
+    fireEvent.click(trigger())
+    const search = await screen.findByRole('searchbox', { name: 'Search options' })
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(screen.getByRole('status')).toHaveTextContent('No matches found.')
+
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true })
+    expect(screen.getByRole('listbox')).toBeInTheDocument()
+  })
 })

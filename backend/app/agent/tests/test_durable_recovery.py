@@ -203,7 +203,7 @@ def test_read_only_verifier_can_resolve_a_verifiable_write(tmp_path):
     assert report["verified_operations"] == 1
     assert verified_inputs[0]["operation_id"] == operation["operation_id"]
     assert journal.load_operation("recovery-run", operation["operation_id"])["status"] == "verified"
-    assert journal.load_run("recovery-run")["status"] == "interrupted"
+    assert journal.load_run("recovery-run")["status"] == "failed"
     recovery_owner.close()
     db.close()
 
@@ -232,6 +232,96 @@ def test_recovered_run_pauses_only_with_reconstructable_checkpoint(tmp_path):
     assert recovered["owner_instance_id"] == ""
     assert recovered["lease_expires_at"] == ""
     recovery_owner.close()
+    db.close()
+
+
+@pytest.mark.parametrize("initial_status", ["running", "needs_review"])
+@pytest.mark.parametrize("attachments", [None, [{"type": "file", "path": "missing.txt"}]])
+def test_recovered_run_without_safe_checkpoint_releases_scope(tmp_path, initial_status, attachments):
+    db, journal = _new_journal(tmp_path)
+    old_owner = "owner-v1-" + "c" * 32
+    current_owner = get_owner_instance_id()
+    created = _create_run(journal, owner=old_owner)
+    if attachments is not None:
+        journal.persist_recovery_input(
+            "recovery-run", owner_instance_id=old_owner, attempt=1,
+            turn_id="recovery-turn", conversation_id="recovery-chat",
+            user_message="Work on an attachment", attachments=attachments,
+            expected_revision=int(created["revision"]),
+        )
+    if initial_status == "needs_review":
+        latest = journal.load_run("recovery-run")
+        journal.transition_run(
+            "recovery-run", to_status="needs_review", owner_instance_id=old_owner,
+            attempt=1, expected_revision=int(latest["revision"]),
+        )
+    report = recover_startup_runs(
+        journal=journal, recovery_owner_instance_id=current_owner,
+        owner_proof=lambda _owner: "dead",
+    )
+    recovered = journal.load_run_internal("recovery-run")
+    assert recovered["status"] == "failed"
+    assert recovered["reason_code"] == "checkpoint_missing"
+    assert not recovered["owner_instance_id"]
+    assert not recovered["lease_expires_at"]
+    assert report["failed"] == 1
+    # Both creation and tool dispatch must work again in the recovered scope.
+    _create_run(journal, owner=current_owner, run_id="next-run", turn_id="next-turn")
+    assert_run_dispatch_allowed({
+        "journal": journal, "run_id": "next-run", "owner_instance_id": current_owner, "attempt": 1,
+    })
+    db.close()
+
+
+def test_initial_checkpoint_failure_does_not_leave_an_active_run(tmp_path, monkeypatch):
+    from app.agent.durable import turn_run
+
+    db, journal = _new_journal(tmp_path)
+    db.create_conversation("setup-chat", "Setup", "")
+
+    def broken_checkpoint(*_args):
+        raise OSError("checkpoint unavailable")
+
+    monkeypatch.setattr(turn_run.DurableTurnRun, "_checkpoint_files", broken_checkpoint)
+    with pytest.raises(OSError, match="checkpoint unavailable"):
+        turn_run.create_durable_run(
+            conversation_id="setup-chat", execution_source="desktop", principal_id="p",
+            control_session_id="s", workspace_dir="", run_id="setup-failure", db=db,
+        )
+    failed = journal.load_run_internal("setup-failure")
+    assert failed["status"] == "failed"
+    assert not failed["owner_instance_id"]
+    next_run = turn_run.create_durable_run(
+        conversation_id="setup-chat", execution_source="desktop", principal_id="p",
+        control_session_id="s", workspace_dir="", run_id="setup-retry", db=db, checkpoint_files=False,
+    )
+    assert_run_dispatch_allowed(next_run)
+    db.close()
+
+
+def test_recovered_opaque_result_without_checkpoint_stays_under_review(tmp_path):
+    db, journal = _new_journal(tmp_path)
+    old_owner = "owner-v1-" + "d" * 32
+    _create_run(journal, owner=old_owner)
+    journal.prepare_operation(
+        "recovery-run", operation_id="uncheckpointed-browser-action",
+        owner_instance_id=old_owner, attempt=1, operation_kind="browser_action",
+        effect_class="opaque_effect",
+    )
+    for status in ("authorized", "executing", "returned"):
+        journal.transition_operation(
+            "recovery-run", "uncheckpointed-browser-action", to_status=status,
+            owner_instance_id=old_owner, attempt=1,
+        )
+    report = recover_startup_runs(
+        journal=journal, recovery_owner_instance_id=get_owner_instance_id(),
+        owner_proof=lambda _owner: "dead",
+    )
+    assert report["needs_review"] == 1
+    assert report["failed"] == 0
+    assert journal.load_run("recovery-run")["status"] == "needs_review"
+    with pytest.raises(LeaseConflictError):
+        _create_run(journal, owner=get_owner_instance_id(), run_id="blocked", turn_id="blocked-turn")
     db.close()
 
 

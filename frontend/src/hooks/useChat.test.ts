@@ -182,7 +182,7 @@ describe('useChat answer handoff', () => {
       streamCall[3]('Old answer')
     })
     expect(result.current.steeringConversationId).toBe('new-chat')
-    vi.mocked(sendSteeringMessage).mockImplementation(async (runId, messageId, message, attachments) => {
+    vi.mocked(sendSteeringMessage).mockImplementation(async (_runId, messageId, message, attachments) => {
       streamCall[24]?.({ message_id: messageId, message, attachments, reset_response: true })
       return { message_id: messageId, conversation_id: 'new-chat', status: 'queued' }
     })

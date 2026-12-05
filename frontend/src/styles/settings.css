@@ -18,6 +18,15 @@
   background: rgba(40, 36, 28, 0.32);
 }
 
+.st-dialog-backdrop::backdrop {
+  background: rgba(12, 11, 10, 0.62);
+  backdrop-filter: blur(6px);
+}
+
+.theme-light .st-dialog-backdrop::backdrop {
+  background: rgba(40, 36, 28, 0.32);
+}
+
 .settings-shell {
   --control-height: var(--control-height-sm);
   background: var(--st-bg);
@@ -205,14 +214,6 @@
 
 .st-skill-file:disabled {
   opacity: 0.45;
-}
-
-.st-skill-import-actions {
-  display: flex;
-  justify-content: flex-end;
-  padding: 0.625rem 0.875rem;
-  border-top: 1px solid var(--st-border);
-  background: var(--st-surface-sunken);
 }
 
 .st-usage-window {
@@ -765,8 +766,37 @@ input.st-input {
 }
 
 .st-dot-ok { background: var(--st-ok); }
+.st-dot-info { background: var(--st-info); }
 .st-dot-warn { background: var(--st-warn); }
 .st-dot-danger { background: var(--st-danger); }
+
+.permission-mode--default .st-select,
+.permission-mode--default .st-select:hover:not(:disabled) {
+  border-color: var(--st-ok-border);
+  background: var(--st-ok-soft);
+  color: var(--st-ok);
+}
+
+.permission-mode--auto_review .st-select,
+.permission-mode--auto_review .st-select:hover:not(:disabled) {
+  border-color: var(--st-info-border);
+  background: var(--st-info-soft);
+  color: var(--st-info);
+}
+
+.permission-mode--custom .st-select,
+.permission-mode--custom .st-select:hover:not(:disabled) {
+  border-color: var(--st-warn-border);
+  background: var(--st-warn-soft);
+  color: var(--st-warn);
+}
+
+.permission-mode--full_access .st-select,
+.permission-mode--full_access .st-select:hover:not(:disabled) {
+  border-color: var(--st-danger-border);
+  background: var(--st-danger-soft);
+  color: var(--st-danger);
+}
 
 /* --------------------------------------------------------------- notes --- */
 
@@ -823,6 +853,7 @@ input.st-input {
 
 .st-segment-item {
   border-radius: 0.4375rem;
+  border: 1px solid transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -837,6 +868,11 @@ input.st-input {
   color: var(--st-text);
 }
 
+.st-segment-item:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--st-focus);
+}
+
 .st-segment-item[aria-pressed='true'],
 .st-segment-item[aria-selected='true'] {
   background: var(--st-surface);
@@ -844,10 +880,77 @@ input.st-input {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
+@media (forced-colors: active) {
+  .st-segment-item[aria-pressed='true'],
+  .st-segment-item[aria-selected='true'] {
+    border-color: Highlight;
+  }
+}
+
 /* -------------------------------------------------------------- scroll --- */
 
 .st-scroll {
   scrollbar-gutter: stable;
+}
+
+.st-page-container {
+  container-name: settings-page;
+  container-type: inline-size;
+}
+
+.st-grid-2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.st-grid-2-span {
+  grid-column: span 1;
+}
+
+@media (min-width: 640px) {
+  .st-grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .st-grid-2-span {
+    grid-column: span 2;
+  }
+}
+
+@supports (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .st-grid-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .st-grid-2-span {
+      grid-column: span 1;
+    }
+  }
+
+  @container settings-page (min-width: 480px) {
+    .st-grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .st-grid-2-span {
+      grid-column: span 2;
+    }
+  }
+
+  @container settings-page (max-width: 460px) {
+    .st-row {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+
+    .st-row-control {
+      width: 100%;
+      min-width: 0;
+      max-width: none;
+    }
+  }
 }
 
 /* -------------------------------------------------------- activity log --- */
@@ -885,6 +988,44 @@ input.st-input {
 
   .st-obs-stat + .st-obs-stat {
     border-left: 1px solid var(--st-border);
+  }
+}
+
+@supports (container-type: inline-size) {
+  @media (min-width: 640px) {
+    .st-obs-stat-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .st-obs-stat {
+      border-top: 1px solid var(--st-border);
+    }
+
+    .st-obs-stat:nth-child(-n + 2) {
+      border-top: 0;
+    }
+
+    .st-obs-stat + .st-obs-stat {
+      border-left: 0;
+    }
+
+    .st-obs-stat:nth-child(even) {
+      border-left: 1px solid var(--st-border);
+    }
+  }
+
+  @container settings-page (min-width: 540px) {
+    .st-obs-stat-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .st-obs-stat {
+      border-top: 0;
+    }
+
+    .st-obs-stat + .st-obs-stat {
+      border-left: 1px solid var(--st-border);
+    }
   }
 }
 
@@ -955,26 +1096,59 @@ input.st-input {
   background: var(--st-warn-soft);
 }
 
+.st-disclosure > summary,
 .st-obs-disclosure > summary {
   list-style: none;
   cursor: pointer;
 }
 
+.st-disclosure > summary::-webkit-details-marker,
 .st-obs-disclosure > summary::-webkit-details-marker {
   display: none;
 }
 
+.st-disclosure > summary:focus-visible,
 .st-obs-disclosure > summary:focus-visible {
   outline: none;
   box-shadow: inset 0 0 0 2px var(--st-focus);
 }
 
+.st-disclosure-chevron,
 .st-obs-disclosure-chevron {
   transition: transform 0.15s ease;
 }
 
+.st-disclosure[open] .st-disclosure-chevron,
 .st-obs-disclosure[open] .st-obs-disclosure-chevron {
   transform: rotate(180deg);
+}
+
+.st-disclosure::details-content,
+.st-obs-disclosure::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+.st-disclosure:not([open])::details-content,
+.st-obs-disclosure:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .st-disclosure::details-content,
+  .st-obs-disclosure::details-content {
+    transition: block-size 0.2s ease, content-visibility 0.2s ease allow-discrete;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .st-disclosure-chevron,
+  .st-obs-disclosure-chevron,
+  .st-select-chevron,
+  .st-switch::after {
+    transition: none;
+  }
 }
 
 /* ----------------------------------------------------------- connectors --- */
@@ -1046,21 +1220,6 @@ input.st-input {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-}
-
-.st-connector-search {
-  position: relative;
-  flex: 1 1 12rem;
-  min-width: 0;
-}
-
-.st-connector-search > svg {
-  position: absolute;
-  left: 0.625rem;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--st-text-faint);
-  pointer-events: none;
 }
 
 .st-connector-category-filter {

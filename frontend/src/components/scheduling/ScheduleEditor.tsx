@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import type { ScheduleKind } from '../../lib/api/types'
+import { SegmentedControl } from '../ui/Panel'
 import { CronHelper } from './CronHelper'
 import { DateTimePicker } from './DateTimePicker'
 import { TimezoneSelect } from './TimezoneSelect'
@@ -59,9 +60,18 @@ export function ScheduleEditor({
   onTimezoneChange,
 }: Props) {
   const [rawCronOpen, setRawCronOpen] = useState(false)
+  const [cronDraftParts, setCronDraftParts] = useState<[string, string, string, string, string]>(() => splitCron(cronExpr))
   const interval = secondsToInterval(intervalSeconds)
-  const cronParts = splitCron(cronExpr)
   const activeKind = KINDS.find((item) => item.kind === scheduleKind)
+
+  useEffect(() => {
+    const normalizedDraft = cronDraftParts.map((part) => part.trim() || '*').join(' ')
+    if (cronExpr.trim() !== normalizedDraft) {
+      setCronDraftParts(splitCron(cronExpr))
+    }
+    // Only sync from external cronExpr updates; cronDraftParts is read here on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cronExpr])
 
   const adjustValue = (delta: number) => {
     const next = Math.max(1, interval.value + delta)
@@ -69,32 +79,29 @@ export function ScheduleEditor({
   }
 
   const updateCronField = (index: number, raw: string) => {
-    const parts = splitCron(cronExpr)
-    parts[index] = raw
-    onCronExprChange(parts.join(' '))
+    const next = [...cronDraftParts] as [string, string, string, string, string]
+    next[index] = raw
+    setCronDraftParts(next)
+    const normalized = next.map((part) => part.trim() || '*').join(' ')
+    if (normalized !== cronExpr.trim()) onCronExprChange(normalized)
   }
 
   const finalizeCronField = (index: number) => {
-    const parts = splitCron(cronExpr)
-    if (!parts[index].trim()) parts[index] = '*'
-    onCronExprChange(parts.join(' '))
+    const next = [...cronDraftParts] as [string, string, string, string, string]
+    if (!next[index].trim()) next[index] = '*'
+    setCronDraftParts(next)
+    onCronExprChange(next.map((part) => part.trim() || '*').join(' '))
   }
 
   return (
     <div className="space-y-3">
-      <div className="st-segment w-full">
-        {KINDS.map(({ kind, label }) => (
-          <button
-            key={kind}
-            type="button"
-            onClick={() => onScheduleKindChange(kind)}
-            aria-pressed={scheduleKind === kind}
-            className="st-segment-item flex-1"
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <SegmentedControl
+        ariaLabel="Schedule frequency"
+        fullWidth
+        value={scheduleKind}
+        onChange={onScheduleKindChange}
+        options={KINDS.map(({ kind, label }) => ({ value: kind, label }))}
+      />
       {activeKind && <p className="st-desc">{activeKind.hint}</p>}
 
       {scheduleKind === 'cron' && (
@@ -102,10 +109,11 @@ export function ScheduleEditor({
           <div>
             <button
               type="button"
+              aria-expanded={rawCronOpen}
               onClick={() => setRawCronOpen((value) => !value)}
               className="st-btn st-btn-ghost -ml-2"
             >
-              <ChevronDown size={12} className={`transition-transform ${rawCronOpen ? 'rotate-180' : ''}`} />
+              <ChevronDown size={12} className={`transition-transform ${rawCronOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
               {rawCronOpen ? 'Hide custom expression' : 'Write a custom expression'}
             </button>
             {rawCronOpen && (
@@ -114,7 +122,7 @@ export function ScheduleEditor({
                   <div key={label} className="space-y-1">
                     <p className="st-hint text-center">{label}</p>
                     <input
-                      value={cronParts[index]}
+                      value={cronDraftParts[index]}
                       aria-label={`Cron ${label.toLowerCase()}`}
                       onChange={(event) => updateCronField(index, event.target.value)}
                       onBlur={() => finalizeCronField(index)}
@@ -140,6 +148,7 @@ export function ScheduleEditor({
           >
             <button
               type="button"
+              disabled={interval.value <= 1}
               onClick={() => adjustValue(-1)}
               aria-label="Decrease interval"
               className="st-btn st-btn-ghost st-btn-icon"
@@ -168,19 +177,15 @@ export function ScheduleEditor({
             </button>
           </div>
 
-          <div className="st-segment flex-1">
-            {UNITS.map((unit) => (
-              <button
-                key={unit}
-                type="button"
-                onClick={() => onIntervalSecondsChange(intervalToSeconds(interval.value, unit))}
-                aria-pressed={interval.unit === unit}
-                className="st-segment-item flex-1 capitalize"
-              >
-                {unit}
-              </button>
-            ))}
-          </div>
+          <SegmentedControl
+            ariaLabel="Interval unit"
+            className="flex-1"
+            fullWidth
+            itemClassName="capitalize"
+            value={interval.unit}
+            onChange={(unit) => onIntervalSecondsChange(intervalToSeconds(interval.value, unit))}
+            options={UNITS.map((unit) => ({ value: unit, label: unit }))}
+          />
         </div>
       )}
 

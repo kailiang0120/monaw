@@ -108,6 +108,11 @@ def without_sensitive_run_content(row: dict) -> dict:
 
 def without_sensitive_event_content(event: dict) -> dict:
     payload = redact(dict(event))
+    # This field is a decoded usage object, not an authentication token.
+    # Redact its contents normally, without treating the container name as a
+    # secret. Keep the generic redactor strict for credentials elsewhere.
+    tokens = event.get("tokens")
+    payload["tokens"] = redact(tokens) if isinstance(tokens, dict) else None
     payload["input"] = None
     payload["output"] = None
     if "input_json" in payload:

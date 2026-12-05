@@ -45,6 +45,7 @@ class SnapshotNode:
 class TabSession:
     bridge: ExtensionBridge
     tab_id: int
+    phantom: bool = False
     prepared: bool = False
     main_frame_id: str = ""
     loader_id: str = ""
@@ -242,6 +243,8 @@ def _ignore_result(task: asyncio.Future) -> None:
 
 def _friendly_chrome_error(message: str) -> str:
     lowered = message.lower()
+    if "cannot access a chrome-extension:// url of different extension" in lowered:
+        return "Chrome blocked automation because the target belongs to a different extension."
     if "cannot access" in lowered or "cannot attach" in lowered:
         return "Chrome does not allow automation on this page (for example chrome:// pages or the Web Store)."
     if "another debugger" in lowered:
@@ -275,6 +278,7 @@ class TabInfo:
     title: str
     active: bool
     focused_window: bool
+    phantom: bool = False
 
 
 class PageRegistry:
@@ -326,18 +330,20 @@ class PageRegistry:
             self._tab_by_page[page_id] = tab_id
         return page_id
 
-    def session(self, tab_id: int) -> TabSession:
+    def session(self, tab_id: int, *, phantom: bool = False) -> TabSession:
         session = self.sessions.get(tab_id)
         if session is None:
-            session = TabSession(self.bridge, tab_id)
+            session = TabSession(self.bridge, tab_id, phantom=phantom)
             self.sessions[tab_id] = session
+        else:
+            session.phantom = phantom
         return session
 
     async def list_tabs(self) -> list[TabInfo]:
         raw = await self.bridge.request("tabs.list")
         tabs = [
             TabInfo(int(tab["id"]), str(tab.get("url") or ""), str(tab.get("title") or ""),
-                    bool(tab.get("active")), bool(tab.get("focusedWindow")))
+                    bool(tab.get("active")), bool(tab.get("focusedWindow")), bool(tab.get("phantom")))
             for tab in raw or []
             if isinstance(tab, dict) and isinstance(tab.get("id"), int)
         ]
@@ -345,6 +351,7 @@ class PageRegistry:
             session = self.sessions.get(tab.tab_id)
             if session is not None:
                 session.current_url = tab.url
+                session.phantom = tab.phantom
         live = {tab.tab_id for tab in tabs}
         for tab_id in list(self._page_by_tab):
             if tab_id not in live:
@@ -362,7 +369,8 @@ class PageRegistry:
             raise ToolError(f"No page with id {page_id}. Call list_pages to see open pages.")
         self.selected_page = page_id
         tab_id = self._tab_by_page[page_id]
-        session = self.session(tab_id)
+        selected_tab = next((tab for tab in tabs if tab.tab_id == tab_id), None)
+        session = self.session(tab_id, phantom=selected_tab.phantom if selected_tab else False)
         session.current_url = next((tab.url for tab in tabs if tab.tab_id == tab_id), session.current_url)
         return page_id, session
 

@@ -408,9 +408,24 @@ def create_durable_run(
         status=str(dto["status"]),
         recovery_input_ref=f"turn_checkpoint:{checkpoint_turn_id}",
     )
-    if checkpoint_files:
-        durable._checkpoint_files("before")
-    durable.renew_lease()
+    try:
+        if checkpoint_files:
+            durable._checkpoint_files("before")
+        durable.renew_lease()
+    except BaseException:
+        # The lifecycle has not received this handle yet, so it cannot clean
+        # up setup failures. No tools have run; release the row without trying
+        # another filesystem checkpoint that could fail for the same reason.
+        try:
+            latest = journal.load_run(stable_run_id)
+            journal.transition_run(
+                stable_run_id, to_status="failed", owner_instance_id=owner,
+                attempt=durable.attempt, expected_revision=int(latest["revision"]),
+                reason_code="run_failed",
+            )
+        except Exception:
+            logger.exception("Unable to release durable run after setup failure run_id=%s", stable_run_id)
+        raise
     return durable
 
 

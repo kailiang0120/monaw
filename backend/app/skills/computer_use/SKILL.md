@@ -18,9 +18,9 @@ Use these tools for Windows computer-use tasks.
 Preferred flow:
 - Call `computer_functions_list_apps` to inspect configured/running apps.
 - Resolve exactly one target with `computer_functions_get_window`.
-- Activate it with `computer_functions_activate_window` before capturing coordinates, so activation changes are already reflected in the observation.
 - Capture state with `computer_functions_get_window_state`; use `include_text=true` when UIA elements may help.
 - Pass the captured `state_id` to one short `computer_functions_act` batch. Inspect its per-action verification and `after_state`; capture another state if the follow-up observation is unavailable.
+- For UIA-only `set_value`, `select_option`, and `invoke` batches, activation is not required. Activate the window only when using coordinate, keyboard, scrolling, or drag input; Monaw activates it immediately before the first such action.
 
 Rules:
 - Use browser tools for websites. Do not use desktop control for normal browser automation.
@@ -30,6 +30,8 @@ Rules:
 - `status=ok` can mean input was delivered. Claim an outcome only when `verification.verified=true` or fresh observation proves it. Use an action's `expect` for `window_title` (exact `equals`), `element_value` or `selected_option` (`element_index` and `equals`), or `file_exists` (`path`). File existence does not prove file contents or that an existing file was saved again.
 - A partial error, unknown outcome or cancellation requires inspection. Earlier actions may have completed; never replay the batch or repeat input blindly. Stop is checked between actions and within keyboard, drag and wait loops, but cannot undo inputs already delivered or interrupt an in-flight native provider call.
 - Text entry is limited to 4,000 characters per action. Both typing and UIA setters inspect the actual control and reject password/credential fields. Use direct user control for those fields.
+- UIA actions use Invoke, Value, and Selection patterns without moving the pointer or foregrounding the target. If a control lacks the needed pattern, the action returns an error and does not silently fall back to focused input. `secondary_action` is unsupported through the non-focus UIA path.
+- Window screenshots use Win32 `PrintWindow` with `PW_RENDERFULLCONTENT`, then apply sensitive-window redaction. A target app may not support background rendering, and protected, minimized, hardware-accelerated, or otherwise unsupported windows can return blank or failed captures. In that case Monaw reports a capture error instead of substituting pixels from the visible desktop.
 - Do not interact with terminal apps, Codex, Monaw, password managers, security tools, or system security/privacy dialogs.
 - If a window is ambiguous, inspect apps/windows again and choose one exact target before acting.
 

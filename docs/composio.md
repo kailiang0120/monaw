@@ -2,17 +2,17 @@
 
 Monaw connects email, calendars, files, notes, messaging, and task apps through **your own Composio Platform project**. You save one project API key; Monaw prepares the authentication configuration and browser sign-in automatically. GitHub keeps its separate [native connector](github-connector.md).
 
-For the enabled connectors, you do not need to install a connector runtime, run a server, register a provider OAuth app, or paste authentication configuration IDs. Composio supplies managed OAuth. Google connectors currently remain unavailable as described below. Account creation, any verification, and provider consent still require you to act in the browser. See [Composio managed authentication](https://docs.composio.dev/docs/authentication/programmatic-auth-configs).
+For the enabled connectors, you do not need to install a connector runtime, run a server, register a provider OAuth app, or paste authentication configuration IDs. Composio supplies managed OAuth. Google connector availability is described below. Account creation, any verification, and provider consent still require you to act in the browser. See [Composio managed authentication](https://docs.composio.dev/docs/authentication/programmatic-auth-configs).
 
 ## Google connector availability
 
-On **27 November 2026**, Composio support confirmed that `https://www.googleapis.com/auth/gmail.readonly` is **not approved** for its managed Gmail OAuth app. There is no approval ETA. Monaw therefore marks Gmail **Unavailable** and blocks new or reconnect sign-in attempts before creating a remote session. Existing valid bindings are not revoked by this UI status. Monaw does not silently request broader Gmail access.
+Gmail sign-in was re-enabled on **5 December 2026** so users can retry Composio authorization. Monaw still requests `gmail.readonly`; it does not silently request broader Gmail access. On **27 November 2026**, Composio support reported that this scope was not approved for its managed Gmail OAuth app. Removing Monaw's local block does not confirm an upstream fix: the hosted Google consent flow determines whether the current app can connect.
 
-Strict read-only Gmail requires a custom Google OAuth app and any applicable Google verification. If Monaw operates that app for all users, its client secret must stay on a trusted backend, never inside a distributed desktop build. Each user's separate Composio project would need its own custom auth configuration, and new connections must use that configuration. This custom setup is not implemented in the current desktop flow; the Gmail card explains the limitation. Google Calendar and Google Drive are also greyed out after sign-in blocks reported in the current project. Their cards remain visible and explain the limitation; Google Docs and Sheets are included under Drive. The exact scope-specific cause for those two toolkits has not been confirmed by Composio support.
+If Google's consent flow still rejects the requested Gmail scope, a custom Google OAuth app may be needed. That custom setup is not implemented in the current desktop flow. If Monaw operates a custom app for all users, its client secret must stay on a trusted backend, never inside a distributed desktop build. Google Calendar and Google Drive remain greyed out after sign-in blocks reported in the current project. Their cards remain visible and explain the limitation; Google Docs and Sheets are included under Drive. The exact scope-specific cause for those two toolkits has not been confirmed by Composio support.
 
 ## First-time setup
 
-1. Open **Settings → Tools → Connectors** in Monaw desktop. You can also type `/connector` in chat.
+1. Open **Settings → Tools → Connectors** in Monaw desktop. After connecting an app, type `/` in chat to select it.
 2. Click **Open Composio**. Sign in or create an account at the [Composio dashboard](https://dashboard.composio.dev/), choose **Platform**, and create or select a project. A dedicated project makes Monaw's connections and usage easier to identify. The consumer **Composio For You** product is separate; Monaw needs a Platform project key.
 3. In the project's settings, open **API Keys**, create a project API key, and copy it. Dashboard labels can change; use the project key management page, not a provider access token or an auth configuration ID.
 4. Return to Monaw, paste the key into **Platform API key**, and click **Save key**. Monaw checks that it can access the project before encrypting the key on this Windows device. A rejected replacement does not overwrite a working key.
@@ -45,7 +45,7 @@ Never commit a key or distribute your key with a Monaw build. Each user supplies
 
 | App | Monaw operations | Requested access |
 | --- | --- | --- |
-| Gmail (new sign-in unavailable) | Adapter supports profile, search/list messages, and message reads; managed consent is blocked | `openid`, `userinfo.email`, `gmail.readonly` |
+| Gmail | Profile, search/list messages, and message reads; sign-in enabled for a new authorization attempt | `openid`, `userinfo.email`, `gmail.readonly` |
 | Outlook | Read profile, list mail folders, list messages, read a message | `User.Read`, `offline_access`, `Mail.Read` |
 | Google Calendar (sign-in unavailable) | Read profile, list calendars, list events with time filters | `calendar.readonly` |
 | Google Drive (sign-in unavailable) | Read profile, find files, file metadata, Google Docs content, Google Sheets ranges | `drive.readonly` |

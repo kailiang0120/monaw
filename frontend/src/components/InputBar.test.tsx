@@ -4,29 +4,157 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InputBar } from './InputBar'
 import { FALLBACK_MODEL_OPTIONS } from '../features/settings/settingsConfig'
 import { uploadAttachment } from '../lib/api/uploads'
+import { connectorRequest } from '../lib/api/connectors'
 
 vi.mock('../lib/api/uploads', () => ({ uploadAttachment: vi.fn() }))
-vi.mock('./ConnectorPanel', () => ({
-  ConnectorDialog: ({ onClose }: { onClose: () => void }) => <div role="dialog" aria-label="Connectors"><button onClick={onClose}>Close connectors</button></div>,
-}))
+vi.mock('../lib/api/connectors', () => ({ connectorRequest: vi.fn() }))
+
+beforeEach(() => {
+  vi.mocked(connectorRequest).mockImplementation(async (path) => path === '/providers'
+    ? { providers: [
+      { id: 'github', name: 'GitHub', capabilities: [] },
+      { id: 'gmail', name: 'Gmail', capabilities: [] },
+      { id: 'slack', name: 'Slack', capabilities: [] },
+      { id: 'notion', name: 'Notion', capabilities: [] },
+    ] }
+    : { accounts: [
+      { provider_id: 'github', label: 'My GitHub', enabled: true, state: 'ready', enabled_capabilities: ['read'] },
+      { provider_id: 'github', label: 'Work GitHub', enabled: true, state: 'ready', enabled_capabilities: ['read'] },
+      { provider_id: 'gmail', label: 'My Gmail', enabled: true, state: 'ready', enabled_capabilities: ['read'] },
+      { provider_id: 'slack', label: 'Disabled', enabled: false, state: 'ready', enabled_capabilities: ['read'] },
+      { provider_id: 'notion', label: 'Expired', enabled: true, state: 'needs_reauth', enabled_capabilities: ['read'] },
+    ] } as any)
+})
 
 describe('InputBar model picker', () => {
   afterEach(cleanup)
 
-  it('opens the generic connector command locally using arrow navigation', async () => {
+  it('lists ready connected services individually and sends a connector task after selection', async () => {
     const onSend = vi.fn()
     render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}
-      modelOptions={FALLBACK_MODEL_OPTIONS} modelCatalogLoading contextRefreshKey={0} approvalMode="default"
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
       onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
       modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
     const input = screen.getByRole('textbox', { name: 'Message' })
     fireEvent.change(input, { target: { value: '/' } })
-    expect(screen.getAllByRole('option')).toHaveLength(2)
+    await screen.findByRole('option', { name: /GitHub \/github/ })
+    expect(screen.getAllByRole('option')).toHaveLength(3)
+    expect(screen.queryByRole('option', { name: /\/connector|Slack|Notion/ })).not.toBeInTheDocument()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
-    expect(await screen.findByRole('dialog', { name: 'Connectors' })).toBeInTheDocument()
     expect(onSend).not.toHaveBeenCalled()
     expect(input).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+    fireEvent.change(input, { target: { value: 'list my open pull requests' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Use the GitHub connector to list my open pull requests', []))
+    expect(screen.queryByRole('button', { name: 'Remove GitHub connector' })).not.toBeInTheDocument()
+  })
+
+  it('filters connected apps and inserts the selected command on click without sending', async () => {
+    const onSend = vi.fn()
+    render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/gm' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Gmail \/gmail/ }))
+    expect(input).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Remove Gmail connector' })).toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('removes a connector chip without changing the task text', async () => {
+    const onSend = vi.fn()
+    render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/gm' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Gmail \/gmail/ }))
+    fireEvent.change(input, { target: { value: 'summarize recent messages' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Gmail connector' }))
+    expect(input).toHaveValue('summarize recent messages')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('summarize recent messages', []))
+  })
+
+  it('supports multiple connector chips and Backspace on an empty task', async () => {
+    render(<InputBar onSend={vi.fn()} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/git' } })
+    fireEvent.click(await screen.findByRole('option', { name: /GitHub \/github/ }))
+    fireEvent.change(input, { target: { value: '/gm' } })
+    fireEvent.click(await screen.findByRole('option', { name: /Gmail \/gmail/ }))
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove Gmail connector' })).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Backspace' })
+    expect(screen.queryByRole('button', { name: 'Remove Gmail connector' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+  })
+
+  it('turns a typed connector command into a chip when followed by a space', async () => {
+    const onSend = vi.fn()
+    render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/github' } })
+    await screen.findByRole('option', { name: /GitHub \/github/ })
+    fireEvent.change(input, { target: { value: '/github list issues' } })
+    expect(input).toHaveValue('list issues')
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Use the GitHub connector to list issues', []))
+  })
+
+  it('allows retrying connector loading without exposing stale connections', async () => {
+    vi.mocked(connectorRequest).mockRejectedValue(new Error('offline'))
+    render(<InputBar onSend={vi.fn()} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), { target: { value: '/' } })
+    expect(await screen.findByText(/Could not load connected apps/)).toBeInTheDocument()
+    vi.mocked(connectorRequest).mockImplementation(async (path) => path === '/providers' ? { providers: [] } : { accounts: [] } as any)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByText(/No connected apps ready/)).toBeInTheDocument()
+  })
+
+  it('refreshes connected services when the slash menu opens again', async () => {
+    render(<InputBar onSend={vi.fn()} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/' } })
+    await screen.findByRole('option', { name: /GitHub \/github/ })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    vi.mocked(connectorRequest).mockImplementation(async (path) => path === '/providers' ? { providers: [] } : { accounts: [] } as any)
+    fireEvent.change(input, { target: { value: '/g' } })
+    expect(await screen.findByText(/No connected apps ready/)).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /GitHub/ })).not.toBeInTheDocument()
+  })
+
+  it('dismisses slash command suggestions on Escape without clearing typed text', () => {
+    render(<InputBar onSend={vi.fn()} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />)
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: '/comp' } })
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(0)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('option')).not.toBeInTheDocument()
+    expect(input).toHaveValue('/comp')
   })
 
   it('allows choosing a folder only before a chat is created', () => {

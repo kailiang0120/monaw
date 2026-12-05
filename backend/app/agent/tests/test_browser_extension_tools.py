@@ -4,8 +4,9 @@ import json
 import pytest
 
 from app.skills.browser_use.extension.keys import key_events, parse_key_combo
+from app.skills.browser_use.extension.bridge import ExtensionError
 from app.skills.browser_use.extension.dom_inspection import ACTION_TARGET, READ_ELEMENT
-from app.skills.browser_use.extension.session import ToolError
+from app.skills.browser_use.extension.session import ToolError, _friendly_chrome_error
 from app.skills.browser_use.extension.toolset import BrowserTools, _TARGET_FACTS
 from app.skills.browser_use.extension.page_state import PAGE_STATE
 from app.skills.browser_use.extension.form_policy import _INSTALL
@@ -52,6 +53,8 @@ class FakeChrome:
         self.tree = list(PAGE_TREE)
         self.fill_kind = {"kind": "type"}
         self.open_dialog_on_release = False
+        self.open_dialog_on_wheel = False
+        self.lose_wheel_reply = False
         self.hidden_nodes: set[int] = set()
         self.label_point = None
         self.element_states = [{"attached": True, "visible": True, "enabled": True, "editable": True, "ready": True}]
@@ -68,6 +71,7 @@ class FakeChrome:
         if method == "tabs.list":
             return list(self.tabs)
         if method == "tabs.create":
+            self.calls.append((method, params))
             tab = {"id": 8, "url": "about:blank", "title": "", "active": True, "focusedWindow": True}
             self.tabs.append(tab)
             return tab
@@ -79,6 +83,8 @@ class FakeChrome:
         self.calls.append((cdp, args))
         if cdp == "Page.getFrameTree":
             return {"frameTree": {"frame": {"id": "F1", "loaderId": self.loader, "url":self.tabs[0]["url"]}}}
+        if cdp == "Page.getLayoutMetrics":
+            return {"cssLayoutViewport": {"clientWidth": 800, "clientHeight": 600}}
         if cdp == "Page.createIsolatedWorld":
             return {"executionContextId":1}
         if cdp == "Accessibility.getFullAXTree":
@@ -125,6 +131,11 @@ class FakeChrome:
         if cdp == "Input.dispatchMouseEvent" and args["type"] == "mouseReleased" and self.open_dialog_on_release:
             self.emit("Page.javascriptDialogOpening", {"type": "alert", "message": "Hi"})
             await asyncio.sleep(5)  # Chrome holds the reply while the dialog is open.
+        if cdp == "Input.dispatchMouseEvent" and args["type"] == "mouseWheel" and self.open_dialog_on_wheel:
+            self.emit("Page.javascriptDialogOpening", {"type": "alert", "message": "Hi"})
+            await asyncio.sleep(5)
+        if cdp == "Input.dispatchMouseEvent" and args["type"] == "mouseWheel" and self.lose_wheel_reply:
+            raise ExtensionError("connection_lost", "Connection closed after wheel dispatch")
         if cdp == "Page.captureScreenshot":
             return {"data": "aGVsbG8="}
         return {}
@@ -141,6 +152,56 @@ def _run(tools, name, **arguments):
 def _tools():
     chrome = FakeChrome()
     return BrowserTools(chrome), chrome
+
+
+def test_foreign_extension_navigation_error_has_a_specific_safe_reason():
+    assert _friendly_chrome_error(
+        "Cannot access a chrome-extension:// URL of different extension"
+    ) == "Chrome blocked automation because the target belongs to a different extension."
+
+
+def test_phantom_scroll_is_bounded_and_never_activates_a_window():
+    tools, chrome = _tools()
+    chrome.tabs[0]["phantom"] = True
+    output = _run(tools, "scroll", deltaY=400, includeSnapshot=False)
+    wheel = [args for method, args in chrome.calls if method == "Input.dispatchMouseEvent"]
+    assert wheel == [{"type": "mouseWheel", "x": 400, "y": 300, "deltaX": 0, "deltaY": 400}]
+    assert output.action_outcome["action_executed"] is True
+    assert not any(method in {"tabs.activate", "Page.bringToFront"} for method, _ in chrome.calls)
+    for delta in (float("nan"), float("inf"), 2001, 0, True):
+        with pytest.raises(ToolError, match="Scroll deltas"):
+            _run(tools, "scroll", deltaY=delta, includeSnapshot=False)
+    assert len([1 for method, _ in chrome.calls if method == "Input.dispatchMouseEvent"]) == 1
+
+
+def test_scroll_refuses_nonphantom_page_and_missing_authorization():
+    tools, chrome = _tools()
+    with pytest.raises(ToolError, match="requires a Phantom page"):
+        _run(tools, "scroll", deltaY=300, includeSnapshot=False)
+    chrome.tabs[0]["phantom"] = True
+    tools = BrowserTools(chrome)
+    tools.require_authorization = True
+    with pytest.raises(ToolError):
+        _run(tools, "scroll", deltaY=300, includeSnapshot=False)
+    assert not any(method == "Input.dispatchMouseEvent" for method, _ in chrome.calls)
+
+
+def test_phantom_scroll_returns_if_the_page_opens_a_dialog():
+    tools, chrome = _tools()
+    chrome.tabs[0]["phantom"] = True
+    chrome.open_dialog_on_wheel = True
+    output = _run(tools, "scroll", deltaY=300, includeSnapshot=False)
+    assert any("opened a dialog" in line for line in output.lines)
+    assert len([1 for method, args in chrome.calls if method == "Input.dispatchMouseEvent" and args["type"] == "mouseWheel"]) == 1
+
+
+def test_phantom_scroll_does_not_repeat_after_a_lost_reply():
+    tools, chrome = _tools()
+    chrome.tabs[0]["phantom"] = True
+    chrome.lose_wheel_reply = True
+    output = _run(tools, "scroll", deltaY=300, includeSnapshot=False)
+    assert output.action_outcome["status"] == "uncertain"
+    assert len([1 for method, args in chrome.calls if method == "Input.dispatchMouseEvent" and args["type"] == "mouseWheel"]) == 1
 
 
 def test_interleaved_callers_cannot_inherit_another_page_target():
@@ -355,8 +416,23 @@ def test_navigation_ignores_an_old_load_until_the_requested_document_is_ready():
 def test_new_page_opens_a_tab_and_selects_it():
     tools, chrome = _tools()
     output = _run(tools, "new_page", url="https://example.org/")
+    assert output.structured_content["page_id"] == 2
+    assert "page_origin" in output.structured_content
+    assert ("tabs.create", {"active": True, "phantom": True}) in chrome.calls
     assert any("2: about:blank [selected]" in line for line in output.lines)
     assert output.lines[-1].startswith("## Latest page snapshot")
+
+
+def test_new_page_background_preserves_same_window_behavior():
+    tools, chrome = _tools()
+    _run(tools, "new_page", url="https://example.org/", background=True)
+    assert ("tabs.create", {"active": False, "phantom": False}) in chrome.calls
+
+
+def test_new_page_can_opt_out_of_phantom_window():
+    tools, chrome = _tools()
+    _run(tools, "new_page", url="https://example.org/", phantom=False)
+    assert ("tabs.create", {"active": True, "phantom": False}) in chrome.calls
 
 
 def test_close_page_refuses_the_last_page():
@@ -374,6 +450,15 @@ def test_screenshot_returns_an_image_block():
     output = _run(tools, "take_screenshot", fullPage=True)
     assert output.images == [{"data": "aGVsbG8=", "mimeType": "image/png"}]
     assert ("tabs.activate", {"tabId": 7}) in chrome.calls
+
+
+def test_phantom_screenshot_does_not_activate_its_window():
+    tools, chrome = _tools()
+    chrome.tabs[0]["phantom"] = True
+    output = _run(tools, "take_screenshot", pageId=1, fullPage=True)
+    assert output.images == [{"data": "aGVsbG8=", "mimeType": "image/png"}]
+    assert not any(method == "tabs.activate" for method, _ in chrome.calls)
+    assert any(method == "Page.captureScreenshot" for method, _ in chrome.calls)
 
 
 def test_wait_for_and_evaluate_script():

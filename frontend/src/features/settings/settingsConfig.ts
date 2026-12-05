@@ -39,13 +39,6 @@ export const PERMISSION_PROFILES = {
   },
 } as const
 
-export const PERMISSION_MODE_HELP = {
-  default: 'Routine actions run automatically; file changes and commands ask.',
-  full_access: 'Actions run automatically; protected targets remain blocked.',
-  auto_review: 'AI reviews actions, denies clear violations, and asks when uncertain.',
-  custom: 'Uses your custom confirmation, path override, and app override settings.',
-} as const
-
 type PermissionProfile = NonNullable<AgentSettings['permissions']['custom_profile']>
 
 function clonePermissionProfile(profile: PermissionProfile): PermissionProfile {
@@ -91,27 +84,6 @@ export function applyPermissionProfile(
     custom_profile: cloned,
   }
 }
-
-export const emptyPathRule = () => ({
-  path: '',
-  read: true,
-  write: true,
-  delete: false,
-  launch: false,
-  require_confirmation: false,
-  enabled: true,
-})
-
-export const emptyAppRule = () => ({
-  alias: '',
-  display_name: '',
-  exe_paths: [] as string[],
-  launch_allowed: true,
-  uia_allowed: true,
-  screen_fallback_allowed: false,
-  require_confirmation: false,
-  enabled: true,
-})
 
 export const emptyPermissionProfile = (): PermissionProfile => ({
   confirmations: { mutate: true, delete: true, launch_app: true, click: true, type: true },
@@ -164,10 +136,6 @@ export function activeKeyProvider(
   if (keys.openai) return 'openai'
   return keys.gemini ? 'gemini' : ''
 }
-
-const emptySpeechToText = (): AgentSettings['speech_to_text'] => ({
-  provider: 'auto',
-})
 
 export const emptySandbox = (): AgentSettings['sandbox'] => ({
   enabled: true,
@@ -343,12 +311,4 @@ export function duplicateMcpServerNames(servers: AgentSettings['mcp']['servers']
   return Array.from(counts.entries())
     .filter(([, count]) => count > 1)
     .map(([name]) => name)
-}
-
-export function formatReasoningEffort(effort: AgentSettings['llm']['reasoning_effort']) {
-  if (effort === 'minimal') return 'Minimal'
-  if (effort === 'xhigh') return 'X-High'
-  if (effort === 'max') return 'Max'
-  if (effort === 'ultra') return 'Ultra'
-  return effort.charAt(0).toUpperCase() + effort.slice(1)
 }

@@ -101,6 +101,16 @@ def test_added_control_is_detected_without_truncating_live_query(desktop):
     assert not events
 
 
+def test_uia_only_action_uses_background_window_without_activation(desktop, monkeypatch):
+    _, _, state_id, events = desktop
+    monkeypatch.setattr(tools.desktop_runtime, "focus_window", lambda **k: pytest.fail("UIA action must not activate window"))
+    monkeypatch.setattr(tools, "_active_window_matches", lambda *_: pytest.fail("UIA action must not require foreground"))
+    result = json.loads(tools._computer_functions_act(
+        actions=[{"type": "invoke", "element_index": 0}], state_id=state_id))
+    assert result["status"] == "ok"
+    assert events == ["invoke"]
+
+
 def test_visible_changes_refuse_coordinate_input(desktop, tmp_path, monkeypatch):
     window, _, _, events = desktop
     before, after = tmp_path / "before.png", tmp_path / "after.png"
@@ -146,12 +156,12 @@ def test_second_pointer_action_refuses_changed_ui(desktop, monkeypatch):
     assert events == ["focus", "click"]
 
 
-def test_focus_unknown_stops_uia_action(desktop, monkeypatch):
+def test_foreground_unknown_does_not_block_uia_action(desktop, monkeypatch):
     _, _, state_id, events = desktop
     monkeypatch.setattr(tools, "_active_window", lambda: {})
     result = json.loads(tools._computer_functions_act(actions=[{"type": "set_value", "element_index": 0, "value": "hello"}], state_id=state_id))
-    assert result["reason_code"] == "target_focus_changed"
-    assert events == ["focus"]
+    assert result["status"] == "ok"
+    assert events == ["set_value"]
 
 
 def test_approved_batch_rechecks_type_permission_before_input(desktop, monkeypatch):
@@ -177,7 +187,7 @@ def test_failed_outcome_check_preserves_input_and_never_replays(desktop, monkeyp
     assert result["reason_code"] == "verification_failed"
     assert result["completed_actions"] == 1
     assert result["results"][0]["verification"]["actual"] == window["title"]
-    assert events == ["focus", "invoke"]
+    assert events == ["invoke"]
     assert "do not replay" in result["instruction"]
 
 
@@ -234,7 +244,7 @@ def test_after_capture_failure_does_not_erase_completed_input(desktop, monkeypat
     assert result["completed_actions"] == 1
     assert result["after_state"]["reason_code"] == "observation_failed"
     assert not result["verified"]
-    assert events == ["focus", "invoke"]
+    assert events == ["invoke"]
 
 
 def test_focus_activation_cannot_silently_replace_observed_pixels(desktop, monkeypatch, tmp_path):

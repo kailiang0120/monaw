@@ -1,16 +1,26 @@
-import { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ExternalLink } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { ExternalLink } from 'lucide-react'
 import { connectorRequest } from '../lib/api/connectors'
-import { Badge, Note, SettingsCard } from './ui/Panel'
+import { MessageDialog } from './ui/MessageDialog'
+import { Badge, Disclosure, Note, SettingsCard } from './ui/Panel'
 
 const DASHBOARD = 'https://dashboard.composio.dev/'
 
 /** Configure a user-owned Platform key once, then let Monaw provision connector sign-in. */
-export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) => void }) {
-  const [configured, setConfigured] = useState(false)
+export function ComposioSetup({
+  onChanged,
+  initialConfigured,
+}: {
+  onChanged: (configured: boolean) => void
+  initialConfigured?: boolean
+}) {
+  const keyInputId = useId()
+  const [loaded, setLoaded] = useState(initialConfigured !== undefined)
+  const [configured, setConfigured] = useState(Boolean(initialConfigured))
   const [editing, setEditing] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(true)
+  const [busy, setBusy] = useState(initialConfigured === undefined)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const mounted = useRef(false)
@@ -19,15 +29,26 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
 
   useEffect(() => {
     mounted.current = true
+    if (initialConfigured !== undefined) {
+      setConfigured(initialConfigured)
+      setLoaded(true)
+      setBusy(false)
+      return () => {
+        mounted.current = false
+      }
+    }
     void connectorRequest<{ configured: boolean }>('/composio/configuration')
       .then((result) => {
         if (!mounted.current) return
         setConfigured(result.configured)
+        setLoaded(true)
         notify.current(result.configured)
       })
       .catch(() => {
-        if (mounted.current)
+        if (mounted.current) {
+          setLoaded(true)
           setError('Could not load Composio settings. Reopen this panel to retry.')
+        }
       })
       .finally(() => {
         if (mounted.current) setBusy(false)
@@ -35,12 +56,11 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
     return () => {
       mounted.current = false
     }
-  }, [])
+  }, [initialConfigured])
 
   /** Hand off a transient input through Electron; never read saved credentials into the renderer. */
   async function update(action: 'save' | 'remove') {
     const value = key.trim()
-    setKey('')
     setBusy(true)
     setError('')
     setNotice('')
@@ -52,24 +72,31 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
         ...(action === 'save' ? { value } : {}),
       })
       if (!mounted.current) return
+      setKey('')
       const enabled = action === 'save'
       setConfigured(enabled)
       setEditing(false)
       setNotice(
         enabled
           ? 'Key saved. Choose an app below to connect.'
-          : 'Key removed. Connected mail accounts are disabled in Monaw.',
+          : 'Key removed. Connected apps are disabled in Monaw.',
       )
       notify.current(enabled)
-    } catch {
-      if (mounted.current)
+    } catch (cause) {
+      if (mounted.current) {
+        const message = cause instanceof Error ? cause.message : ''
         setError(
-          'Could not update Composio. Use a Platform project API key and check its permissions. Key changes require Monaw desktop.',
+          message.includes('Open Monaw desktop')
+            ? message
+            : 'Could not update Composio. Use a Platform project API key and check its permissions. Key changes require Monaw desktop.',
         )
+      }
     } finally {
       if (mounted.current) setBusy(false)
     }
   }
+
+  const showKeyForm = (loaded && !configured) || editing
 
   return (
     <SettingsCard>
@@ -79,7 +106,7 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
             <h4 className="st-label">Composio</h4>
             <Badge tone={configured ? 'ok' : 'neutral'}>
               <span className={configured ? 'st-dot st-dot-ok' : 'st-dot'} aria-hidden="true" />
-              {configured ? 'Configured' : 'Set up once'}
+              {!loaded && busy ? 'Checking…' : configured ? 'Configured' : 'Set up once'}
             </Badge>
           </div>
           <p className="st-desc mt-0.5">Connect your everyday apps.</p>
@@ -109,7 +136,7 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
                 type="button"
                 className="st-btn st-btn-danger st-btn-sm"
                 disabled={busy}
-                onClick={() => void update('remove')}
+                onClick={() => setConfirmRemove(true)}
               >
                 Remove key
               </button>
@@ -118,9 +145,9 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
         </div>
       </div>
 
-      {(!configured || editing || notice || error) && (
+      {(showKeyForm || notice || error) && (
         <div className="space-y-3 p-4">
-          {(!configured || editing) && (
+          {showKeyForm && (
             <form
               className="space-y-2"
               onSubmit={(event) => {
@@ -128,12 +155,12 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
                 void update('save')
               }}
             >
-              <label className="st-label block" htmlFor="composio-project-key">
+              <label className="st-label block" htmlFor={keyInputId}>
                 Platform API key
               </label>
               <div className="flex flex-wrap gap-2">
                 <input
-                  id="composio-project-key"
+                  id={keyInputId}
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
@@ -144,13 +171,6 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
                   onChange={(event) => setKey(event.target.value)}
                   placeholder="Paste your project API key"
                 />
-                <button
-                  type="submit"
-                  className="st-btn st-btn-primary"
-                  disabled={busy || !key.trim()}
-                >
-                  {busy ? 'Checking…' : 'Save key'}
-                </button>
                 {editing && (
                   <button
                     type="button"
@@ -161,6 +181,13 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
                     Cancel
                   </button>
                 )}
+                <button
+                  type="submit"
+                  className="st-btn st-btn-primary"
+                  disabled={busy || !key.trim()}
+                >
+                  {busy ? 'Checking…' : 'Save key'}
+                </button>
               </div>
             </form>
           )}
@@ -179,31 +206,39 @@ export function ComposioSetup({ onChanged }: { onChanged: (configured: boolean) 
         </div>
       )}
 
-      <details className="st-obs-disclosure st-divider-t">
-        <summary className="flex items-center justify-between gap-2 px-4 py-2 text-xs font-medium hover:bg-[var(--st-surface-hover)]">
-          <span style={{ color: 'var(--st-text-muted)' }}>Setup guide</span>
-          <ChevronDown
-            size={13}
-            className="st-obs-disclosure-chevron shrink-0"
-            style={{ color: 'var(--st-text-faint)' }}
-            aria-hidden="true"
-          />
-        </summary>
-        <div className="st-divider-t space-y-2 px-4 py-3 text-xs" style={{ color: 'var(--st-text-muted)' }}>
-          <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
-            <li>Open Composio, sign up, and select Platform.</li>
-            <li>Create a project. Open its Settings → API Keys and create a project key.</li>
-            <li>
-              Save it here, then choose a connector. Monaw prepares sign-in automatically.
-            </li>
-          </ol>
-          <p className="st-hint">
-            Your Composio plan covers your usage. The key is encrypted on this device; provider
-            credentials and connector requests are handled by Composio. Review the browser consent
-            screen before approving access.
-          </p>
-        </div>
-      </details>
+      <Disclosure
+        className="st-divider-t"
+        summary={<span className="text-st-text-muted">Setup guide</span>}
+        summaryClassName="flex items-center justify-between gap-2 px-4 py-2 text-xs font-medium hover:bg-st-hover"
+        contentClassName="st-divider-t space-y-2 px-4 py-3 text-xs text-st-text-muted"
+      >
+        <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
+          <li>Open Composio, sign up, and select Platform.</li>
+          <li>Create a project. Open its Settings → API Keys and create a project key.</li>
+          <li>
+            Save it here, then choose a connector. Monaw prepares sign-in automatically.
+          </li>
+        </ol>
+        <p className="st-hint">
+          Your Composio plan covers your usage. The key is encrypted on this device; provider
+          credentials and connector requests are handled by Composio. Review the browser consent
+          screen before approving access.
+        </p>
+      </Disclosure>
+
+      {confirmRemove && (
+        <MessageDialog
+          title="Remove Composio key?"
+          message="Removing your Platform API key disconnects all Composio apps in Monaw until you add a key again."
+          cancelLabel="Cancel"
+          confirmLabel="Remove key"
+          destructive
+          onClose={(confirmed) => {
+            setConfirmRemove(false)
+            if (confirmed) void update('remove')
+          }}
+        />
+      )}
     </SettingsCard>
   )
 }

@@ -7,7 +7,7 @@ import { optionalSteps, requiredSteps } from './readiness'
 function settings(overrides: Record<string, unknown> = {}): AgentSettings {
   return {
     llm: { provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' },
-    api_keys: { has_openai_key: false, has_google_key: false, has_tavily_key: false, has_telegram_bot_token: false },
+    api_keys: { has_openai_key: false, has_google_key: false, has_tavily_key: false, has_keenable_key: false, has_telegram_bot_token: false },
     permissions: { mode: 'default' },
     tools: { skills: {} },
     sandbox: emptySandbox(),

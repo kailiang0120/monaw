@@ -44,6 +44,52 @@ describe('chat stream completion', () => {
     })
   })
 
+  it('delivers previews and playbook events together across UTF-8 chunk boundaries', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller } })
+    vi.mocked(apiFetch).mockResolvedValue(new Response(body))
+    const onDone = vi.fn()
+    const onPreview = vi.fn()
+    const onPlaybook = vi.fn()
+    const args: Parameters<typeof chatStream> = [
+      'Run the report', 'chat-a', [], vi.fn(), vi.fn(), vi.fn(), onDone, vi.fn(),
+    ]
+    args[28] = onPreview
+    args[29] = { id: 'selected-book' }
+    args[30] = onPlaybook
+    chatStream(...args)
+    const bytes = new TextEncoder().encode(
+      'event: response_preview\ndata: {"content":"Résumé"}\n\n'
+      + 'event: playbook_start\ndata: {"playbook_id":"selected-book","name":"Report","match":"semantic"}\n\n'
+      + 'event: playbook_complete\ndata: {"playbook_id":"selected-book","status":"cancelled","healed_steps":[]}\n\n'
+      + 'event: done\ndata: {"status":"complete"}\n\n',
+    )
+    const boundary = bytes.indexOf(0xc3) + 1
+    source.enqueue(bytes.slice(0, boundary))
+    source.enqueue(bytes.slice(boundary))
+    source.close()
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(onPreview).toHaveBeenCalledWith({ content: 'Résumé' })
+    expect(onPlaybook.mock.calls.map(([event]) => event.type)).toEqual(['start', 'complete'])
+    expect(onPlaybook).toHaveBeenCalledWith(expect.objectContaining({ type: 'start', match: 'semantic' }))
+    expect(onPlaybook).toHaveBeenCalledWith(expect.objectContaining({ type: 'complete', status: 'cancelled' }))
+  })
+
+  it('includes an explicit playbook ID and parameters in a replay chat request', async () => {
+    vi.mocked(apiFetch).mockResolvedValue(new Response('event: done\ndata: {"status":"complete"}\n\n'))
+    const onDone = vi.fn()
+    const args: Parameters<typeof chatStream> = [
+      'Generate the report', 'chat-a', [], vi.fn(), vi.fn(), vi.fn(), onDone, vi.fn(),
+    ]
+    args[29] = { id: 'selected-book', parameters: { report_date: '2026-11-12' } }
+    chatStream(...args)
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))).toMatchObject({
+      message: 'Generate the report', conversation_id: 'chat-a',
+      playbook_id: 'selected-book', playbook_parameters: { report_date: '2026-11-12' },
+    })
+  })
+
   it.each([false, true])('requires a terminal event to report success (completed: %s)', async (completed) => {
     const token = 'event: token\ndata: {"content":"Partial answer"}\n\n'
     const done = 'event: done\ndata: {"conversation_id":"chat-a","status":"complete"}\n\n'

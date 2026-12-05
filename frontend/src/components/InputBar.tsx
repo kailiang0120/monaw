@@ -1,137 +1,36 @@
-import { type ClipboardEvent, KeyboardEvent, useEffect, useId, useRef, useState } from 'react'
-import { ConnectorDialog } from './ConnectorPanel'
-import { FileText, ListPlus, Loader2, Mic, Paperclip, Pause, Pencil, Play, Send, Shield, Square, Terminal, X } from 'lucide-react'
-import { ContextUsageBar } from './ContextUsageBar'
-import { WorkspacePicker } from './WorkspacePicker'
-import { Dropdown } from './Dropdown'
-import { ModelPicker } from './ModelPicker'
+import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { ListPlus, Loader2, Mic, Paperclip, Pause, Play, Send, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
+import type { QueuedMessage } from '../hooks/useChat'
+import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
+import { useConnectedConnectorCommands, type ConnectorCommand } from '../hooks/useConnectedConnectorCommands'
 import { fetchContextUsage } from '../lib/api/conversations'
-import { transcribeSpeech } from '../lib/api/speechToText'
 import { uploadAttachment } from '../lib/api/uploads'
 import type { AgentSettings, ContextUsage, ModelOptions, UploadedAttachment } from '../lib/api/types'
-import type { QueuedMessage } from '../hooks/useChat'
+import { ComposerAttachment, QueuedMessages } from './ComposerQueue'
+import { ComposerInput, type ComposerConnector } from './ComposerInput'
+import { ConnectorIcon } from './ConnectorIcon'
+import { ContextUsageBar } from './ContextUsageBar'
+import { Dropdown } from './Dropdown'
+import { ModelPicker } from './ModelPicker'
+import { WorkspacePicker } from './WorkspacePicker'
 
 type ApprovalMode = AgentSettings['permissions']['mode']
 type ModelSelection = Pick<AgentSettings['llm'], 'provider' | 'model_name' | 'reasoning_effort'>
 
-const APPROVAL_OPTIONS: Array<{ value: ApprovalMode; label: string }> = [
-  { value: 'default', label: 'Default' },
-  { value: 'full_access', label: 'Full Access' },
-  { value: 'auto_review', label: 'Auto Review' },
-  { value: 'custom', label: 'Custom' },
-]
-const VOICE_AUTO_STOP_MS = 60000
-const VOICE_SEGMENT_MS = 3000
-const VOICE_MIME_TYPES = [
-  'audio/webm;codecs=opus',
-  'audio/webm',
-  'audio/mp4',
-  'audio/ogg;codecs=opus',
+const APPROVAL_OPTIONS: Array<{ value: ApprovalMode; label: string; dotClassName: string }> = [
+  { value: 'default', label: 'Default', dotClassName: 'st-dot st-dot-ok' },
+  { value: 'full_access', label: 'Full Access', dotClassName: 'st-dot st-dot-danger' },
+  { value: 'auto_review', label: 'Auto Review', dotClassName: 'st-dot st-dot-info' },
+  { value: 'custom', label: 'Custom', dotClassName: 'st-dot st-dot-warn' },
 ]
 const WAVEFORM_RATIOS = [0.35, 0.65, 0.9, 1, 0.85, 0.55, 0.75, 0.45, 0.95, 0.6]
-const SLASH_COMMANDS = [
+const SLASH_COMMANDS: Array<{ command: string; label: string; description: string; providerId?: string }> = [
   {
     command: '/compact',
     label: 'Compact context',
     description: 'Summarize this chat and use it as future context.',
   },
-  {
-    command: '/connector',
-    label: 'Connectors',
-    description: 'Connect and manage your apps.',
-  },
 ]
-
-function ComposerAttachment({ file, onRemove, disabled }: { file: File; onRemove: () => void; disabled: boolean }) {
-  const isImage = file.type.startsWith('image/') || (!file.type && /\.(apng|avif|bmp|gif|jpe?g|png|svg|webp)$/i.test(file.name))
-  const [previewUrl, setPreviewUrl] = useState('')
-  const [previewFailed, setPreviewFailed] = useState(false)
-
-  useEffect(() => {
-    if (!isImage) return
-    const url = URL.createObjectURL(file)
-    setPreviewUrl(url)
-    setPreviewFailed(false)
-    return () => URL.revokeObjectURL(url)
-  }, [file, isImage])
-
-  return (
-    <div
-      className={isImage
-        ? 'relative h-24 w-28 shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-white/[0.03]'
-        : 'inline-flex max-w-[220px] items-center gap-1.5 rounded-lg border border-white/[0.07] bg-white/[0.03] py-1 pl-2 pr-1 text-[11px] text-neutral-400'}
-    >
-      {isImage ? (
-        previewFailed ? (
-          <span className="flex h-full items-center justify-center px-2 text-center text-[11px] text-neutral-500">Preview unavailable</span>
-        ) : previewUrl ? (
-          <img src={previewUrl} alt={`Preview of ${file.name}`} className="h-full w-full object-contain" onError={() => setPreviewFailed(true)} />
-        ) : null
-      ) : (
-        <>
-          <FileText size={12} className="shrink-0 text-neutral-600" />
-          <span className="truncate" title={file.name}>{file.name}</span>
-        </>
-      )}
-      <button
-        type="button"
-        onClick={onRemove}
-        className={isImage
-          ? 'absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--st-border-strong)] bg-[var(--st-surface)] text-[var(--st-text)] shadow-sm transition-colors hover:bg-[var(--st-surface-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--st-accent)] disabled:opacity-50'
-          : 'flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200 disabled:opacity-50'}
-        aria-label={`Remove ${file.name}`}
-        disabled={disabled}
-      >
-        <X size={14} />
-      </button>
-    </div>
-  )
-}
-
-/** Messages waiting to run as the next turns, above the composer. */
-function QueuedMessages({ items, paused, isStreaming, onEdit, onRemove, onSendNow }: {
-  items: QueuedMessage[]
-  paused: boolean
-  isStreaming: boolean
-  onEdit: (item: QueuedMessage) => void
-  onRemove: (id: string) => void
-  onSendNow: (id: string) => void
-}) {
-  const held = paused && !isStreaming
-  return (
-    <div className="mx-3 mt-3 rounded-xl border border-white/[0.07] bg-white/[0.02] px-2 py-1.5" role="group" aria-label="Queued messages">
-      <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-neutral-500">
-        {held ? 'Queued · held after Stop' : 'Queued · sends when this reply ends'}
-      </p>
-      <ul className="space-y-0.5">
-        {items.map((item, index) => (
-          <li key={item.id} className="flex items-center gap-2 rounded-lg px-1 py-1 text-xs text-neutral-300 hover:bg-white/[0.03]">
-            <span className="w-4 shrink-0 text-right text-[10px] text-neutral-600">{index + 1}</span>
-            <span className="min-w-0 flex-1 truncate" title={item.text}>{item.text}</span>
-            {item.attachments.length > 0 && (
-              <span className="shrink-0 text-[10px] text-neutral-500">{item.attachments.length} file{item.attachments.length > 1 ? 's' : ''}</span>
-            )}
-            {held && index === 0 && (
-              <button type="button" onClick={() => onSendNow(item.id)} className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-accent-light hover:bg-accent/10">
-                Send now
-              </button>
-            )}
-            {item.attachments.length === 0 && (
-              <button type="button" onClick={() => onEdit(item)} aria-label={`Edit queued message ${index + 1}`} title="Edit"
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200">
-                <Pencil size={12} />
-              </button>
-            )}
-            <button type="button" onClick={() => onRemove(item.id)} aria-label={`Remove queued message ${index + 1}`} title="Remove"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-white/[0.06] hover:text-neutral-200">
-              <X size={12} />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
 
 interface Props {
   workspaceDir?: string
@@ -159,7 +58,6 @@ interface Props {
   modelOptions: ModelOptions
   modelCatalogLoading?: boolean
   onRetryModelCatalog?: () => void
-  hasGoogleKey?: boolean
   modelSelectionDisabled?: boolean
   modelSelectionError?: string
   onModelSelectionChange: (selection: ModelSelection) => void
@@ -202,38 +100,50 @@ export function InputBar({
   onApprovalModeChange,
 }: Props) {
   const [value, setValue] = useState('')
-  const [showConnectors, setShowConnectors] = useState(false)
+  const [selectedConnectors, setSelectedConnectors] = useState<ComposerConnector[]>([])
+  const [slashDismissed, setSlashDismissed] = useState(false)
   const [slashIndex, setSlashIndex] = useState(0)
   const slashId = useId()
   const [runControlPending, setRunControlPending] = useState(false)
   const [runControlError, setRunControlError] = useState('')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [uploading, setUploading] = useState(false)
-  const [recording, setRecording] = useState(false)
-  const [transcribing, setTranscribing] = useState(false)
-  const [voiceLevel, setVoiceLevel] = useState(0)
   const [uploadError, setUploadError] = useState('')
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const previousFocusRequestKeyRef = useRef(focusRequestKey)
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
-  const recordingSegmentChunksRef = useRef<Blob[]>([])
-  const recordingStreamRef = useRef<MediaStream | null>(null)
-  const recordingTimeoutRef = useRef<number | null>(null)
-  const recordingSegmentTimeoutRef = useRef<number | null>(null)
-  const voiceAudioContextRef = useRef<AudioContext | null>(null)
-  const voiceLevelFrameRef = useRef<number | null>(null)
-  const voiceLevelLastLogRef = useRef(0)
-  const voiceFinishedRef = useRef(false)
-  const voiceHadTranscriptRef = useRef(false)
-  const voiceProcessingErrorRef = useRef(false)
-  const voicePendingChunksRef = useRef(0)
-  const voiceRecordedBytesRef = useRef(0)
-  const voiceSegmentIndexRef = useRef(0)
-  const voiceNextTranscriptIndexRef = useRef(0)
-  const voiceTranscriptQueueRef = useRef<Map<number, string>>(new Map())
-  const voiceStopRequestedRef = useRef(false)
+
+  const handleInput = useCallback(() => {
+    if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+  }, [])
+
+  const focusAndResizeTextarea = useCallback(() => {
+    window.setTimeout(() => {
+      textareaRef.current?.focus()
+      handleInput()
+    }, 0)
+  }, [handleInput])
+
+  const appendVoiceTranscript = useCallback((transcript: string) => {
+    const text = transcript.trim()
+    if (!text) return
+    setValue((current) => {
+      const trimmed = current.trimEnd()
+      return trimmed ? `${trimmed} ${text}` : text
+    })
+    focusAndResizeTextarea()
+  }, [focusAndResizeTextarea])
+
+  const { recording, transcribing, voiceLevel, startVoiceInput, stopVoiceInput } = useVoiceRecorder({
+    onTranscript: appendVoiceTranscript,
+    onError: setUploadError,
+  })
+
   const selectedModelAvailable = !modelCatalogLoading
     && modelOptions.providers.find((connection) => connection.id === modelSelection.provider)?.available !== false
   const settingsSaving = modelSelectionDisabled || approvalModeDisabled
@@ -244,17 +154,24 @@ export function InputBar({
     : isStreaming
       ? canQueue ? 'Enter to steer · Tab to queue · Shift+Enter for newline' : 'Enter to steer · Shift+Enter for newline'
       : 'Enter to send · Shift+Enter for newline'
-  const slashQuery = value.startsWith('/') && !value.includes('\n') && !value.includes(' ')
+  const slashInput = value.startsWith('/') && !/\s/.test(value)
+  const connectedApps = useConnectedConnectorCommands(slashInput && !slashDismissed && !isStreaming && !disabled)
+  const slashCommands = [...SLASH_COMMANDS, ...connectedApps.commands]
+  const slashQuery = slashInput
     ? value.slice(1).toLowerCase()
     : ''
-  const slashCommandMatches = value.startsWith('/') && !value.includes('\n') && !value.includes(' ')
-    ? SLASH_COMMANDS.filter((item) => {
+  const slashCommandMatches = slashInput
+    ? slashCommands.filter((item) => {
       const command = item.command.slice(1).toLowerCase()
       return command.startsWith(slashQuery) || item.label.toLowerCase().includes(slashQuery)
     })
     : []
-  const showSlashCommands = !showConnectors && !recording && !isStreaming && !disabled && !settingsSaving && slashCommandMatches.length > 0
+  const showSlashCommands = slashInput && !slashDismissed && !recording && !isStreaming && !disabled && !settingsSaving
   const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashCommandMatches.length - 1))
+
+  useEffect(() => {
+    if (showSlashCommands) document.getElementById(`${slashId}-${activeSlashIndex}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [showSlashCommands, slashId, activeSlashIndex])
 
   useEffect(() => {
     if (previousFocusRequestKeyRef.current === focusRequestKey) return
@@ -264,17 +181,6 @@ export function InputBar({
     textarea.focus()
     if (document.activeElement === textarea) previousFocusRequestKeyRef.current = focusRequestKey
   }, [focusRequestKey, disabled, uploading, recording])
-
-  useEffect(() => () => {
-    if (recordingTimeoutRef.current) window.clearTimeout(recordingTimeoutRef.current)
-    if (recordingSegmentTimeoutRef.current) window.clearTimeout(recordingSegmentTimeoutRef.current)
-    if (voiceLevelFrameRef.current) window.cancelAnimationFrame(voiceLevelFrameRef.current)
-    void voiceAudioContextRef.current?.close()
-    const recorder = mediaRecorderRef.current
-    if (recorder) recorder.onstop = null
-    if (recorder?.state === 'recording') recorder.stop()
-    recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
-  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -308,11 +214,18 @@ export function InputBar({
   // Queueing holds the message until the running turn ends, instead of steering it.
   const handleSend = async (queue = false) => {
     const trimmed = value.trim()
-    if (trimmed === '/connector') {
-      await handleSendCommand(trimmed)
+    const connector = connectedApps.commands.find((item) => trimmed === item.command || trimmed.startsWith(`${item.command} `))
+    if (connector && trimmed === connector.command) {
+      selectConnector(connector)
       return
     }
-    const message = trimmed || (selectedFiles.length ? 'Please review the attached file(s).' : '')
+    const task = (connector ? trimmed.slice(connector.command.length).trim() : trimmed)
+      || (selectedFiles.length ? 'Please review the attached file(s).' : '')
+    const connectors = connector && !selectedConnectors.some((item) => item.providerId === connector.providerId)
+      ? [...selectedConnectors, connector] : selectedConnectors
+    const message = task && connectors.length
+      ? `Use the ${connectors.map((item) => item.label).join(' and ')} connector${connectors.length > 1 ? 's' : ''} to ${task}`
+      : task
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
     setUploadError('')
@@ -325,6 +238,7 @@ export function InputBar({
       else if (isStreaming && onSteer) await onSteer(message, attachments)
       else onSend(message, attachments)
       setValue('')
+      setSelectedConnectors([])
       setSelectedFiles([])
       if (fileInputRef.current) fileInputRef.current.value = ''
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
@@ -335,12 +249,27 @@ export function InputBar({
     }
   }
 
+  const selectConnector = (connector: ConnectorCommand, task = '') => {
+    setSelectedConnectors((current) => current.some((item) => item.providerId === connector.providerId)
+      ? current : [...current, { providerId: connector.providerId, label: connector.label }])
+    setValue(task)
+    setSlashDismissed(true)
+    focusAndResizeTextarea()
+  }
+
+  const removeConnector = (providerId: string) => {
+    setSelectedConnectors((current) => current.filter((item) => item.providerId !== providerId))
+    focusAndResizeTextarea()
+  }
+
   const chooseSlashCommand = (command: string, submit = false) => {
+    const connector = connectedApps.commands.find((item) => item.command === command)
+    if (connector) {
+      selectConnector(connector)
+      return
+    }
     setValue(command)
-    window.setTimeout(() => {
-      textareaRef.current?.focus()
-      handleInput()
-    }, 0)
+    focusAndResizeTextarea()
     if (submit) {
       window.setTimeout(() => {
         void handleSendCommand(command)
@@ -351,12 +280,6 @@ export function InputBar({
   const handleSendCommand = async (command: string) => {
     if (settingsSaving || isStreaming || disabled || uploading || recording || transcribing) return
     setUploadError('')
-    if (command === '/connector') {
-      setValue('')
-      setShowConnectors(true)
-      if (textareaRef.current) textareaRef.current.style.height = 'auto'
-      return
-    }
     if (!selectedModelAvailable) return
     onSend(command, [])
     setValue('')
@@ -367,6 +290,11 @@ export function InputBar({
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.nativeEvent.isComposing) return
+    if (e.key === 'Backspace' && !value && selectedConnectors.length && !disabled && !uploading) {
+      e.preventDefault()
+      removeConnector(selectedConnectors[selectedConnectors.length - 1].providerId)
+      return
+    }
     if (showSlashCommands && slashCommandMatches[0]) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -380,7 +308,7 @@ export function InputBar({
       }
       if (e.key === 'Escape') {
         e.preventDefault()
-        setValue('')
+        setSlashDismissed(true)
         return
       }
     }
@@ -399,13 +327,6 @@ export function InputBar({
     onRemoveQueued?.(item.id)
     setValue((current) => (current.trim() ? `${current.trimEnd()}\n${item.text}` : item.text))
     focusAndResizeTextarea()
-  }
-
-  const handleInput = () => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
   }
 
   const addFiles = (files: FileList | File[] | null) => {
@@ -435,273 +356,32 @@ export function InputBar({
     setSelectedFiles((current) => current.filter((_, itemIndex) => itemIndex !== index))
   }
 
-  const focusAndResizeTextarea = () => {
-    window.setTimeout(() => {
-      textareaRef.current?.focus()
-      handleInput()
-    }, 0)
-  }
-
-  const stopRecordingStream = () => {
-    if (recordingTimeoutRef.current) {
-      window.clearTimeout(recordingTimeoutRef.current)
-      recordingTimeoutRef.current = null
-    }
-    if (recordingSegmentTimeoutRef.current) {
-      window.clearTimeout(recordingSegmentTimeoutRef.current)
-      recordingSegmentTimeoutRef.current = null
-    }
-    recordingStreamRef.current?.getTracks().forEach((track) => track.stop())
-    recordingStreamRef.current = null
-    if (voiceLevelFrameRef.current) {
-      window.cancelAnimationFrame(voiceLevelFrameRef.current)
-      voiceLevelFrameRef.current = null
-    }
-    void voiceAudioContextRef.current?.close()
-    voiceAudioContextRef.current = null
-    setVoiceLevel(0)
-  }
-
-  const appendVoiceTranscript = (transcript: string) => {
-    const text = transcript.trim()
-    if (!text) return
-    voiceHadTranscriptRef.current = true
-    setValue((current) => {
-      const trimmed = current.trimEnd()
-      return trimmed ? `${trimmed} ${text}` : text
-    })
-    focusAndResizeTextarea()
-  }
-
-  const flushVoiceTranscriptQueue = () => {
-    const orderedParts: string[] = []
-    let nextIndex = voiceNextTranscriptIndexRef.current
-    while (voiceTranscriptQueueRef.current.has(nextIndex)) {
-      const transcript = voiceTranscriptQueueRef.current.get(nextIndex)?.trim() || ''
-      voiceTranscriptQueueRef.current.delete(nextIndex)
-      if (transcript) orderedParts.push(transcript)
-      nextIndex += 1
-    }
-    voiceNextTranscriptIndexRef.current = nextIndex
-    if (orderedParts.length > 0) appendVoiceTranscript(orderedParts.join(' '))
-  }
-
-  const settleVoiceProcessing = () => {
-    if (voicePendingChunksRef.current > 0) return
-    setTranscribing(false)
-    if (!voiceFinishedRef.current) return
-    if (!voiceProcessingErrorRef.current && !voiceHadTranscriptRef.current) {
-      const sizeKb = Math.round(voiceRecordedBytesRef.current / 1024)
-      setUploadError(sizeKb > 0
-        ? `No speech detected. Audio was recorded (${sizeKb} KB); check backend.log for speech-to-text details.`
-        : 'No audio was recorded.')
-    }
-    mediaRecorderRef.current = null
-  }
-
-  const transcribeVoiceSegment = async (blob: Blob, phase: 'segment' | 'final', sequence: number) => {
-    if (blob.size <= 0) return
-    voiceRecordedBytesRef.current += blob.size
-    voicePendingChunksRef.current += 1
-    setTranscribing(true)
-    try {
-      console.info('[voice-input] transcribing chunk', {
-        phase,
-        sequence,
-        blobSize: blob.size,
-        mimeType: blob.type || mediaRecorderRef.current?.mimeType || 'audio/webm',
-      })
-      const transcript = (await transcribeSpeech(blob)).text.trim()
-      voiceTranscriptQueueRef.current.set(sequence, transcript)
-      flushVoiceTranscriptQueue()
-      if (!transcript) {
-        console.info('[voice-input] empty transcript chunk', { phase, blobSize: blob.size })
-      }
-    } catch (error) {
-      voiceProcessingErrorRef.current = true
-      voiceTranscriptQueueRef.current.set(sequence, '')
-      flushVoiceTranscriptQueue()
-      setUploadError(error instanceof Error ? error.message : 'Voice transcription failed')
-    } finally {
-      voicePendingChunksRef.current = Math.max(0, voicePendingChunksRef.current - 1)
-      settleVoiceProcessing()
-    }
-  }
-
-  const finishVoiceRecording = () => {
-    voiceFinishedRef.current = true
-    stopRecordingStream()
-    console.info('[voice-input] recording stopped', {
-      recordedBytes: voiceRecordedBytesRef.current,
-      pendingChunks: voicePendingChunksRef.current,
-      hadTranscript: voiceHadTranscriptRef.current,
-    })
-    settleVoiceProcessing()
-  }
-
-  const startVoiceLevelMonitor = (stream: MediaStream) => {
-    const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
-    if (!AudioContextCtor) return
-    const audioContext = new AudioContextCtor()
-    const source = audioContext.createMediaStreamSource(stream)
-    const analyser = audioContext.createAnalyser()
-    analyser.fftSize = 1024
-    source.connect(analyser)
-    voiceAudioContextRef.current = audioContext
-    const samples = new Uint8Array(analyser.fftSize)
-    const tick = () => {
-      analyser.getByteTimeDomainData(samples)
-      let sumSquares = 0
-      let peak = 0
-      for (const sample of samples) {
-        const normalized = (sample - 128) / 128
-        sumSquares += normalized * normalized
-        peak = Math.max(peak, Math.abs(normalized))
-      }
-      const rms = Math.sqrt(sumSquares / samples.length)
-      setVoiceLevel(Math.min(1, peak))
-      const now = Date.now()
-      if (now - voiceLevelLastLogRef.current > 2000) {
-        voiceLevelLastLogRef.current = now
-        console.info('[voice-input] mic level', {
-          rms: Number(rms.toFixed(4)),
-          peak: Number(peak.toFixed(4)),
-          state: audioContext.state,
-        })
-      }
-      voiceLevelFrameRef.current = window.requestAnimationFrame(tick)
-    }
-    void audioContext.resume()
-    tick()
-  }
-
-  const stopVoiceRecording = () => {
-    voiceStopRequestedRef.current = true
-    if (recordingSegmentTimeoutRef.current) {
-      window.clearTimeout(recordingSegmentTimeoutRef.current)
-      recordingSegmentTimeoutRef.current = null
-    }
-    const recorder = mediaRecorderRef.current
-    if (recorder?.state === 'recording') {
-      recorder.stop()
-    } else {
-      setRecording(false)
-      finishVoiceRecording()
-    }
-  }
-
-  const startVoiceSegmentRecorder = (stream: MediaStream, mimeType?: string) => {
-    if (voiceStopRequestedRef.current) return
-    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-    mediaRecorderRef.current = recorder
-    recordingSegmentChunksRef.current = []
-    recorder.ondataavailable = (event) => {
-      console.debug('[voice-input] segment data', {
-        size: event.data.size,
-        type: event.data.type || recorder.mimeType || 'unknown',
-      })
-      if (event.data.size > 0) recordingSegmentChunksRef.current.push(event.data)
-    }
-    recorder.onstop = () => {
-      if (recordingSegmentTimeoutRef.current) {
-        window.clearTimeout(recordingSegmentTimeoutRef.current)
-        recordingSegmentTimeoutRef.current = null
-      }
-      const chunks = recordingSegmentChunksRef.current
-      recordingSegmentChunksRef.current = []
-      const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'audio/webm' })
-      const phase = voiceStopRequestedRef.current ? 'final' : 'segment'
-      if (blob.size > 0) {
-        const sequence = voiceSegmentIndexRef.current
-        voiceSegmentIndexRef.current += 1
-        void transcribeVoiceSegment(blob, phase, sequence)
-      }
-      if (voiceStopRequestedRef.current) {
-        setRecording(false)
-        finishVoiceRecording()
-        return
-      }
-      startVoiceSegmentRecorder(stream, mimeType)
-    }
-    recorder.onerror = () => {
-      voiceStopRequestedRef.current = true
-      setRecording(false)
-      stopRecordingStream()
-      setUploadError('Voice recording failed.')
-    }
-    recorder.start()
-    recordingSegmentTimeoutRef.current = window.setTimeout(() => {
-      if (recorder.state === 'recording') recorder.stop()
-    }, VOICE_SEGMENT_MS)
-  }
-
   const toggleVoiceRecording = async () => {
     if (recording) {
-      stopVoiceRecording()
+      stopVoiceInput()
       return
     }
     if (isStreaming || disabled || uploading || transcribing) return
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      setUploadError('Voice input is not available in this browser.')
-      return
-    }
-    try {
-      setUploadError('')
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      recordingStreamRef.current = stream
-      const [audioTrack] = stream.getAudioTracks()
-      const permissionStatus = await navigator.permissions?.query?.({ name: 'microphone' as PermissionName }).catch(() => null)
-      console.info('[voice-input] microphone stream granted', {
-        permission: permissionStatus?.state || 'unknown',
-        trackLabel: audioTrack?.label || 'unknown',
-        trackEnabled: audioTrack?.enabled,
-        trackMuted: audioTrack?.muted,
-        trackReadyState: audioTrack?.readyState,
-        settings: audioTrack?.getSettings?.(),
-      })
-      const supportedMimeType = VOICE_MIME_TYPES.find((mimeType) => MediaRecorder.isTypeSupported(mimeType))
-      voiceFinishedRef.current = false
-      voiceHadTranscriptRef.current = false
-      voiceProcessingErrorRef.current = false
-      voicePendingChunksRef.current = 0
-      voiceRecordedBytesRef.current = 0
-      voiceSegmentIndexRef.current = 0
-      voiceNextTranscriptIndexRef.current = 0
-      voiceTranscriptQueueRef.current.clear()
-      voiceStopRequestedRef.current = false
-      console.info('[voice-input] recording started', {
-        mimeType: supportedMimeType || 'browser-default',
-      })
-      setRecording(true)
-      startVoiceLevelMonitor(stream)
-      startVoiceSegmentRecorder(stream, supportedMimeType)
-      recordingTimeoutRef.current = window.setTimeout(() => {
-        stopVoiceRecording()
-      }, VOICE_AUTO_STOP_MS)
-    } catch (error) {
-      stopRecordingStream()
-      const message = error instanceof Error ? error.message : ''
-      const permissionDenied = error instanceof DOMException && ['NotAllowedError', 'SecurityError', 'PermissionDeniedError'].includes(error.name)
-      console.error('[voice-input] microphone access failed', {
-        name: error instanceof Error ? error.name : '',
-        message,
-      })
-      setUploadError(permissionDenied
-        ? 'Microphone access was denied. Enable microphone permission for Monaw in Windows privacy settings, then restart the app.'
-        : message || 'Microphone permission was not granted.')
-    }
+    setUploadError('')
+    await startVoiceInput()
   }
 
+  const PermissionIcon = approvalMode === 'default'
+    ? ShieldCheck
+    : approvalMode === 'full_access'
+      ? ShieldAlert
+      : ShieldHalf
   return (
-    <footer className="bg-[#11100f] px-4 pb-4 pt-2">
-      {showConnectors && <ConnectorDialog onClose={() => setShowConnectors(false)} />}
+    <footer className="bg-transparent px-4 pb-4 pt-2">
       <div className="chat-composer-container mx-auto max-w-3xl">
-        {!conversationId && !isStreaming && onWorkspaceChange && <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault}
-          disabled={disabled} onChange={onWorkspaceChange} />}
+        {!conversationId && !isStreaming && onWorkspaceChange && (
+          <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault} disabled={disabled} onChange={onWorkspaceChange} />
+        )}
         {/* Unified dock panel */}
-        <div className="panel relative rounded-lg transition-colors focus-within:border-accent/40">
+        <div className="panel relative rounded-lg transition-colors focus-within:border-accent-border">
           {showSlashCommands && (
-            <div id={slashId} role="listbox" aria-label="Chat commands" className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+              <div id={slashId} role="listbox" aria-label="Chat commands" className="max-h-72 overflow-y-auto">
               {slashCommandMatches.map((item, index) => (
                 <button
                   key={item.command}
@@ -712,20 +392,25 @@ export function InputBar({
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseSlashCommand(item.command, true)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/10 focus:bg-accent/10 focus:outline-none ${index === activeSlashIndex ? 'bg-accent/10' : ''}`}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent-soft focus:bg-accent-soft focus:outline-none ${index === activeSlashIndex ? 'bg-accent-soft' : ''}`}
                 >
-                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent/25 bg-accent/10 text-accent-light">
-                    <Terminal size={13} />
+                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-border bg-accent-soft text-accent-light">
+                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Terminal size={13} />}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block font-mono text-xs text-[var(--st-text)]">{item.command}</span>
-                    <span className="block truncate text-[11px] text-[var(--st-text-muted)]">{item.description}</span>
+                    <span className="block text-xs text-st-text">{item.label} <span className="font-mono text-st-text-muted">{item.command}</span></span>
+                    <span className="block truncate text-[11px] text-st-text-muted">{item.description}</span>
                   </span>
-                  <span aria-hidden="true" className="rounded-md border border-accent/20 bg-white/[0.03] px-1.5 py-0.5 text-[10px] text-neutral-500">
+                  <span aria-hidden="true" className="rounded-md border border-accent-border bg-st-sunken px-1.5 py-0.5 text-[10px] text-st-text-faint">
                     Enter
                   </span>
                 </button>
               ))}
+              </div>
+              {connectedApps.loading && <p role="status" className="px-3 py-2 text-xs text-st-text-muted">Loading connected apps…</p>}
+              {connectedApps.error && <div role="status" className="px-3 py-2 text-xs text-st-text-muted">{connectedApps.error} <button type="button" className="underline" onClick={connectedApps.retry}>Retry</button></div>}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No connected apps ready. Connect apps in Settings → Tools.</p>}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length > 0 && slashCommandMatches.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No matching commands.</p>}
             </div>
           )}
           {queued.length > 0 && onRemoveQueued && onSendQueuedNow && (
@@ -761,44 +446,50 @@ export function InputBar({
                   {WAVEFORM_RATIOS.map((ratio, i) => (
                     <span
                       key={i}
-                      className="w-[3px] rounded-full bg-red-400/70 transition-all duration-75"
+                      className="w-[3px] rounded-full bg-st-danger transition-all duration-75"
                       style={{ height: Math.max(2, Math.round((voiceLevel > 0.04 ? voiceLevel : 0.14) * ratio * 18 + 2)) }}
                     />
                   ))}
                 </div>
-                <span className="text-sm text-neutral-500">
+                <span className="text-sm text-st-text-faint">
                   {voiceLevel > 0.04 ? 'Listening…' : 'Recording…'}
                 </span>
               </div>
             ) : (
-              <textarea
+              <ComposerInput
                 ref={textareaRef}
+                connectors={selectedConnectors}
+                onRemoveConnector={removeConnector}
                 value={value}
-                onChange={(e) => { setValue(e.target.value); setSlashIndex(0) }}
+                onChange={(e) => {
+                  const text = e.target.value
+                  const connector = connectedApps.commands.find((item) => text.startsWith(`${item.command} `))
+                  if (connector) selectConnector(connector, text.slice(connector.command.length).trimStart())
+                  else { setValue(text); setSlashIndex(0); setSlashDismissed(false) }
+                }}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onInput={handleInput}
                 aria-label="Message"
                 aria-autocomplete="list"
                 aria-controls={showSlashCommands ? slashId : undefined}
-                aria-activedescendant={showSlashCommands ? `${slashId}-${activeSlashIndex}` : undefined}
-                placeholder={placeholder}
+                aria-activedescendant={showSlashCommands && slashCommandMatches.length > 0 ? `${slashId}-${activeSlashIndex}` : undefined}
+                placeholder={selectedConnectors.length && !disabled && !isStreaming ? 'What would you like to do?' : placeholder}
                 rows={1}
                 disabled={disabled || uploading}
-                className="chat-composer-input w-full min-h-9 max-h-44 resize-none bg-transparent text-sm leading-relaxed outline-none disabled:opacity-50"
               />
             )}
           </div>
 
           {(uploadError || (!recording && transcribing)) && (
-            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-2">
+            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 border-t border-st-border pt-2">
               {!recording && transcribing && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent/20 bg-accent/10 px-2 py-1 text-[11px] text-accent-light">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-2 py-1 text-[11px] text-accent-light">
                   <Loader2 size={11} className="animate-spin" />
                   Transcribing voice...
                 </span>
               )}
-              {uploadError && <span className="text-[11px] text-red-300">{uploadError}</span>}
+              {uploadError && <span className="text-[11px] text-st-danger">{uploadError}</span>}
             </div>
           )}
 
@@ -809,7 +500,7 @@ export function InputBar({
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={(isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-500 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-200 focus:border-accent/50 disabled:opacity-50"
+                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-faint outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                 aria-label="Attach files"
                 title="Attach files or paste images and files into the message"
               >
@@ -820,10 +511,10 @@ export function InputBar({
                 type="button"
                 onClick={() => { void toggleVoiceRecording() }}
                 disabled={isStreaming || disabled || uploading || (!recording && transcribing)}
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus:border-accent/50 disabled:opacity-50 ${
+                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus:border-accent-border disabled:opacity-50 ${
                   recording
-                    ? 'border-red-400/30 bg-red-500/15 text-red-300 hover:bg-red-500/25'
-                    : 'border-white/[0.07] bg-white/[0.03] text-neutral-500 hover:border-white/[0.12] hover:text-neutral-200'
+                    ? 'border-st-danger-border bg-st-danger-soft text-st-danger hover:border-st-danger'
+                    : 'border-st-border bg-st-sunken text-st-text-faint hover:border-st-border-strong hover:text-st-text'
                 }`}
                 aria-label={recording ? 'Stop voice input' : 'Start voice input'}
                 title={recording ? 'Stop voice input' : 'Start voice input'}
@@ -834,25 +525,28 @@ export function InputBar({
               {/* Permission dropdown */}
               <Dropdown<ApprovalMode>
                 ariaLabel="Permission mode"
+                className={`permission-mode--${approvalMode}`}
                 value={approvalMode}
                 options={APPROVAL_OPTIONS}
                 onChange={onApprovalModeChange}
                 disabled={approvalModeDisabled}
                 size="sm"
-                icon={<Shield size={12} className="shrink-0" />}
+                icon={<PermissionIcon size={12} className="shrink-0" aria-hidden="true" />}
               />
             </div>
 
             <div className="flex min-w-0 items-center justify-end gap-2">
               {!recording && (
-                <>
-                  <ModelPicker value={modelSelection} catalog={modelOptions} onChange={onModelSelectionChange}
-                    disabled={modelSelectionDisabled} loading={modelCatalogLoading} onRetry={onRetryModelCatalog} compact />
-                </>
+                <ModelPicker value={modelSelection} catalog={modelOptions} onChange={onModelSelectionChange}
+                  disabled={modelSelectionDisabled} loading={modelCatalogLoading} onRetry={onRetryModelCatalog} compact />
               )}
 
               {/* Context usage ring */}
-              <ContextUsageBar usage={contextUsage} />
+              <ContextUsageBar
+                usage={contextUsage}
+                onCompact={() => { void handleSendCommand('/compact') }}
+                compactDisabled={settingsSaving || isStreaming || disabled || uploading || recording || transcribing || !selectedModelAvailable}
+              />
 
               {/* Pause / Continue sit beside Send and Stop: a paused or pausing Run
                   must never leave the composer without a way to send or stop. */}
@@ -868,7 +562,7 @@ export function InputBar({
                     setRunControlError('')
                     void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
                   }}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-300 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-100 focus:border-accent/50 disabled:opacity-50"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                 >
                   {runControlPending || runControl === 'pausing' ? <Loader2 size={12} className="animate-spin" /> : runControl === 'resume' ? <Play size={12} /> : <Pause size={12} />}
                 </button>
@@ -881,7 +575,7 @@ export function InputBar({
                   onClick={onStop}
                   aria-label="Stop response"
                   title="Stop response"
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-500/15 text-red-300 ring-1 ring-red-400/20 hover:bg-red-500/25"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-st-danger-soft text-st-danger ring-1 ring-st-danger-border hover:bg-st-hover"
                 >
                   <Square size={12} fill="currentColor" />
                 </button>
@@ -891,7 +585,7 @@ export function InputBar({
                   type="button"
                   onClick={() => { void handleSend(true) }}
                   disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-white/[0.03] text-neutral-400 outline-none transition-colors hover:border-white/[0.12] hover:text-neutral-100 focus:border-accent/50 disabled:opacity-50"
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
                   aria-label="Queue message"
                   title="Queue: send after this reply ends (Tab)"
                 >
@@ -902,7 +596,7 @@ export function InputBar({
                 type="button"
                 onClick={() => { void handleSend() }}
                 disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="h-7 w-7 shrink-0 rounded-lg primary-button"
+                className="primary-button h-7 w-7 shrink-0 rounded-lg"
                 aria-label={isStreaming ? 'Steer message' : 'Send message'}
                 title={isStreaming ? 'Steer the running task' : 'Send message'}
               >
@@ -910,8 +604,8 @@ export function InputBar({
               </button>
             </div>
           </div>
-          {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{modelSelectionError}</div>}
-          {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-red-300">{runControlError}</div>}
+          {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{modelSelectionError}</div>}
+          {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{runControlError}</div>}
         </div>
       </div>
     </footer>

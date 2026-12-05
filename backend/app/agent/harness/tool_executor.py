@@ -29,6 +29,7 @@ from app.agent.tool_cancellation import (
 from app.agent.harness.tool_protocol import ToolCallResult, ToolStatus
 from app.agent.harness.workers import mark_stopping, resource_keys, resource_lock, unfinished_workers
 from app.agent.run_context import current_conversation_id
+from app.agent.action_security.sensitive_data import redact_tool_output
 
 WORKER_STOP_GRACE_SECONDS = 0.25
 
@@ -62,6 +63,14 @@ def _normalized_output(output: str) -> dict[str, Any] | None:
     except (json.JSONDecodeError, TypeError):
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def _safe_tool_output(tool_name: str, output: Any) -> str:
+    """Sanitize browser MCP output before it reaches UI, storage, or model history."""
+    raw = str(output)
+    if tool_name.startswith("mcp__chrome-devtools__"):
+        return str(redact_tool_output(raw))
+    return raw
 
 
 class ToolExecutor:
@@ -128,7 +137,7 @@ class ToolExecutor:
                 output = await self._run_sync(
                     fn, arguments, tool_dict, timeout_seconds, operation_execution
                 )
-            output = str(output)
+            output = _safe_tool_output(tool_name, output)
             status = _status_from_output(output)
             normalized = _normalized_output(output)
             return ToolCallResult(
@@ -145,7 +154,9 @@ class ToolExecutor:
             raise
         except asyncio.TimeoutError as exc:
             still_running = unfinished_workers(current_conversation_id(), resource_keys(tool_dict))
-            partial = _normalized_output(getattr(exc, "tool_output", ""))
+            partial = _normalized_output(
+                _safe_tool_output(tool_name, getattr(exc, "tool_output", ""))
+            )
             retryable = not still_running and not bool((tool_dict.get("metadata") or {}).get("mutates_state"))
             if partial and (partial.get("retryable") is False or partial.get("completed_actions", 0)):
                 retryable = False
@@ -162,6 +173,7 @@ class ToolExecutor:
                     **({"partial_result": partial} if partial else {}),
                 }
             )
+            output = _safe_tool_output(tool_name, output)
             return ToolCallResult(
                 call_id=call_id,
                 name=tool_name,
@@ -177,6 +189,7 @@ class ToolExecutor:
             output = json.dumps(
                 {"status": status, "reason_code": exc.reason_code, "error": str(exc)}
             )
+            output = _safe_tool_output(tool_name, output)
             return ToolCallResult(
                 call_id=call_id,
                 name=tool_name,
@@ -196,6 +209,7 @@ class ToolExecutor:
                     "error": str(exc),
                 }
             )
+            output = _safe_tool_output(tool_name, output)
             return ToolCallResult(
                 call_id=call_id,
                 name=tool_name,
@@ -254,7 +268,9 @@ class ToolExecutor:
                         # wrapper observed Stop. Preserve captured evidence on
                         # the interruption, as the synchronous path does, so
                         # the turn ledger cannot relabel that result cancelled.
-                        interruption.tool_output = str(task.result())
+                        interruption.tool_output = _safe_tool_output(
+                            str(tool_dict.get("name") or ""), task.result()
+                        )
                     except Exception:
                         pass
             raise
@@ -322,7 +338,9 @@ class ToolExecutor:
                 finish_cancellation(cancellation_id)
                 if not future.cancelled():
                     try:
-                        interruption.tool_output = str(worker.result())
+                        interruption.tool_output = _safe_tool_output(
+                            str(tool_dict.get("name") or ""), worker.result()
+                        )
                     except Exception:
                         pass
             raise

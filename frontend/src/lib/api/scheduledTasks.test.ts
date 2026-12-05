@@ -8,6 +8,15 @@ const response = (data: unknown, status = 200) => new Response(JSON.stringify(da
 afterEach(() => vi.resetAllMocks())
 
 describe('scheduled action reconciliation', () => {
+  it('requests deletion of stopped recovery history in the initial conversation delete', async () => {
+    vi.mocked(apiFetch).mockResolvedValueOnce(response({ ok: true }))
+    await deleteConversation('stopped-chat')
+    const [url, options] = vi.mocked(apiFetch).mock.calls[0]
+    expect(new URL(String(url)).searchParams.get('discard_stopped_runs')).toBe('true')
+    expect(options?.method).toBe('DELETE')
+    expect(apiFetch).toHaveBeenCalledOnce()
+  })
+
   it('reuses the operation key after a lost response, checking before retrying acceptance', async () => {
     vi.mocked(apiFetch).mockRejectedValueOnce(new TypeError('Failed to fetch'))
     await expect(runScheduledTaskNow('lost')).rejects.toThrow('Failed to fetch')

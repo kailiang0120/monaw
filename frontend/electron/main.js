@@ -1,3 +1,6 @@
+const { installStdioErrorHandlers } = require('./stdio-errors.cjs')
+installStdioErrorHandlers()
+
 const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification } = require('electron')
 const path = require('path')
 const os = require('os')
@@ -39,11 +42,9 @@ const useDevServer = useDevelopmentRenderer(app.isPackaged)
 const APP_USER_MODEL_ID = 'com.monaw.agent'
 const LEGACY_USER_DATA_DIR_NAMES = ['AI Agent', 'ai-agent']
 const APP_THEME_COLORS = {
-  dark: '#111b13',
-  light: '#f7fbdf',
+  dark: '#262624',
+  light: '#faf9f5',
 }
-// The renderer draws its own app bar; on Windows/Linux the native caption
-// buttons are overlaid on it, so their colors must match the bar surface.
 const WINDOW_ACTIONS = new Set(['minimize', 'toggle-maximize', 'close'])
 
 let mainWindow = null

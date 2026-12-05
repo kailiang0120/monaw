@@ -15,7 +15,10 @@ test('connector catalog groups apps and renders offline logos in both themes', a
   await settings.locator('nav').getByRole('button', { name: 'Tools', exact: true }).click()
   const catalog = settings.getByRole('tabpanel', { name: 'Connectors', exact: true })
   await expect(catalog.locator('.st-connector-card')).toHaveCount(11)
-  await expect(catalog.locator('.st-connector-card-unavailable')).toHaveCount(3)
+  await expect(catalog.locator('.st-connector-card-unavailable')).toHaveCount(2)
+  const gmail = catalog.locator('.st-connector-card').filter({ has: page.getByText('Gmail', { exact: true }) })
+  await expect(gmail).toBeVisible()
+  await expect(gmail).not.toHaveClass(/st-connector-card-unavailable/)
   await expect(catalog.getByRole('region', { name: 'Files & documents' })).toBeVisible()
   for (const theme of ['light', 'dark']) {
     await page.evaluate((value) => {

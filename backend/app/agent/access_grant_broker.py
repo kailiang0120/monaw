@@ -521,21 +521,15 @@ def _discover_exe_for_alias(alias: str) -> str | None:
         no_space = lower.replace(" ", "")
         dash = lower.replace(" ", "-")
         title = " ".join(part.capitalize() for part in lower.split())
-        return list(
-            dict.fromkeys(
-                [
-                    f"{lower}.exe",
-                    f"{no_space}.exe",
-                    f"{dash}.exe",
-                    f"{title}.exe",
-                ]
-            )
-        )
+        names = [f"{lower}.exe", f"{no_space}.exe", f"{dash}.exe", f"{title}.exe"]
+        if lower in {"calculator", "windows calculator"}:
+            names.append("calc.exe")
+        return list(dict.fromkeys(names))
 
     def _candidate_install_globs(name: str) -> list[str]:
         no_space = name.replace(" ", "")
         title = " ".join(part.capitalize() for part in name.split())
-        return [
+        patterns = [
             os.path.expandvars(rf"%ProgramFiles%\{title}\**\*.exe"),
             os.path.expandvars(rf"%ProgramFiles%\{title}\*.exe"),
             os.path.expandvars(rf"%ProgramFiles%\{title.replace(' ', '')}\**\*.exe"),
@@ -545,9 +539,19 @@ def _discover_exe_for_alias(alias: str) -> str | None:
             os.path.expandvars(rf"%ProgramFiles(x86)%\{title}\*.exe"),
             os.path.expandvars(rf"%LocalAppData%\Programs\{title}\**\*.exe"),
             os.path.expandvars(rf"%LocalAppData%\Programs\{title}\*.exe"),
-            os.path.expandvars(rf"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"),
-            os.path.expandvars(rf"%ProgramFiles%\Docker\Docker\resources\Docker Desktop.exe"),
         ]
+        # Product-specific candidates must only participate for Docker aliases.
+        if name.replace(" ", "").replace("-", "").replace("_", "").lower() in {
+            "docker",
+            "dockerdesktop",
+        }:
+            patterns.extend(
+                [
+                    os.path.expandvars(r"%ProgramFiles%\Docker\Docker\Docker Desktop.exe"),
+                    os.path.expandvars(r"%ProgramFiles%\Docker\Docker\resources\Docker Desktop.exe"),
+                ]
+            )
+        return patterns
 
     # 1. Already an absolute file path
     if os.path.isabs(alias_norm) and os.path.isfile(alias_norm):
@@ -568,6 +572,14 @@ def _discover_exe_for_alias(alias: str) -> str | None:
         found = _shutil.which(variant) or _shutil.which(variant + ".exe")
         if found:
             return found
+
+    # Windows Calculator is a system app with a short executable name. Resolve
+    # its friendly alias directly so it does not depend on PATH configuration.
+    if alias_norm.lower() in {"calculator", "windows calculator"}:
+        windows_root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+        calc_exe = os.path.join(windows_root, "System32", "calc.exe")
+        if os.path.isfile(calc_exe):
+            return calc_exe
 
     # 4. Windows Registry App Paths — authoritative for installed GUI apps
     try:

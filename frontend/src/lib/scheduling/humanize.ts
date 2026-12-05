@@ -14,6 +14,12 @@ export function humanizeCron(expr: string): string {
   const [minute, hour, dayOfMonth, month, dayOfWeek] = parts
   const time = formatCronTime(hour, minute)
 
+  if (minute === '*' && hour === '*' && dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
+    return 'Every minute'
+  }
+  if (minute === '0' && hour === '*' && dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
+    return 'Every hour'
+  }
   if (minute.startsWith('*/') && hour === '*' && dayOfMonth === '*' && month === '*' && dayOfWeek === '*') {
     return `Every ${minute.slice(2)}m`
   }

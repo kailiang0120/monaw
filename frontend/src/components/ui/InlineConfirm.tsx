@@ -36,7 +36,7 @@ export function InlineConfirm({ label, confirmLabel = 'Delete', onConfirm, onCan
       <button
         type="button"
         onClick={onConfirm}
-        className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-red-300 transition-colors hover:bg-red-500/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-400/40"
+        className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-st-danger transition-colors hover:bg-st-danger-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border"
       >
         {confirmLabel}
       </button>
@@ -44,7 +44,7 @@ export function InlineConfirm({ label, confirmLabel = 'Delete', onConfirm, onCan
         ref={cancelRef}
         type="button"
         onClick={onCancel}
-        className="rounded-md px-1.5 py-0.5 text-[10px] text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/30"
+        className="rounded-md px-1.5 py-0.5 text-[10px] text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
       >
         Cancel
       </button>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Copy, Minus, PanelLeftClose, PanelLeftOpen, ShieldAlert, ShieldCheck, ShieldHalf, Square, X } from 'lucide-react'
+import { useInlineRename } from '../hooks/useInlineRename'
 import type { AgentSettings } from '../lib/api/types'
 import { resolveAgentName } from '../lib/identity'
 import appLogo from '../assets/Logo.png'
@@ -64,13 +65,13 @@ function WindowControls() {
   return (
     <div className="app-bar-window-controls no-drag" role="group" aria-label="Window">
       <button type="button" className="app-bar-icon-button" onClick={() => control('minimize')} aria-label="Minimize" title="Minimize">
-        <Minus size={15} />
+        <Minus size={15} aria-hidden="true" />
       </button>
       <button type="button" className="app-bar-icon-button" onClick={() => control('toggle-maximize')} aria-label={maximizeLabel} title={maximizeLabel}>
-        {maximized ? <Copy size={12} className="-scale-x-100" /> : <Square size={12} />}
+        {maximized ? <Copy size={12} className="-scale-x-100" aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
       </button>
       <button type="button" className="app-bar-icon-button app-bar-window-close" onClick={() => control('close')} aria-label="Close" title="Close">
-        <X size={15} />
+        <X size={15} aria-hidden="true" />
       </button>
     </div>
   )
@@ -90,12 +91,20 @@ export function AppBar({
   onOpenPermissions,
   actions,
 }: Props) {
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-  const renaming = useRef(false)
-  const editGeneration = useRef(0)
-  useEffect(() => { editGeneration.current += 1; setEditing(false) }, [conversationId])
+  const titleButtonRef = useRef<HTMLButtonElement>(null)
+  const {
+    editingKey,
+    draft,
+    setDraft,
+    inputRef,
+    start,
+    commit,
+    cancel,
+  } = useInlineRename<'active'>({
+    onCommit: onRenameConversation ? (_key, trimmed) => onRenameConversation(trimmed) : undefined,
+  })
+  const editing = editingKey === 'active'
+  useEffect(() => { cancel() }, [conversationId, cancel])
   const canRename = Boolean(conversationTitle && onRenameConversation)
   const mode = MODE_META[approvalMode] ?? MODE_META.default
   const ModeIcon = mode.Icon
@@ -104,25 +113,10 @@ export function AppBar({
 
   const startEdit = () => {
     if (!canRename) return
-    editGeneration.current += 1
-    setDraft(conversationTitle || '')
-    setEditing(true)
-    setTimeout(() => inputRef.current?.select(), 0)
+    start('active', conversationTitle || '')
   }
 
-  const commitEdit = async () => {
-    if (renaming.current) return
-    const trimmed = draft.trim()
-    if (!trimmed || trimmed === conversationTitle) { setEditing(false); return }
-    renaming.current = true
-    const generation = editGeneration.current
-    try {
-      const saved = await onRenameConversation?.(trimmed)
-      if (saved !== false && generation === editGeneration.current) setEditing(false)
-    } finally {
-      renaming.current = false
-    }
-  }
+  const commitEdit = () => commit('active', conversationTitle)
 
   if (startup) {
     return (
@@ -157,7 +151,7 @@ export function AppBar({
         ) : (
           <>
             <div className="app-bar-wordmark">
-              <img src={appLogo} alt="Monaw logo" className="h-6 w-6 shrink-0 object-contain" draggable={false} />
+              <img src={appLogo} alt="" className="h-6 w-6 shrink-0 object-contain" draggable={false} />
               <span className="truncate">{resolveAgentName(agentName)}</span>
             </div>
             <button
@@ -167,7 +161,7 @@ export function AppBar({
               aria-label={toggleLabel}
               title={toggleLabel}
             >
-              <ToggleIcon size={15} />
+              <ToggleIcon size={15} aria-hidden="true" />
             </button>
           </>
         )}
@@ -188,8 +182,17 @@ export function AppBar({
               onChange={(event) => setDraft(event.target.value)}
               onBlur={commitEdit}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') { event.preventDefault(); commitEdit() }
-                if (event.key === 'Escape') { event.preventDefault(); editGeneration.current += 1; setEditing(false) }
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                  void commitEdit()
+                }
+                if (event.key === 'Escape') {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  cancel()
+                  setTimeout(() => titleButtonRef.current?.focus(), 0)
+                }
               }}
               className="app-bar-title-input"
               aria-label="Conversation title"
@@ -197,13 +200,23 @@ export function AppBar({
           ) : (
             <h1
               className={`app-bar-title ${canRename ? 'app-bar-title--editable' : ''}`}
-              title={canRename ? 'Click to rename' : undefined}
-              onClick={startEdit}
+              title={canRename ? `${conversationTitle} — Click or press Enter to rename` : undefined}
+              onClick={canRename ? startEdit : undefined}
             >
-              {conversationTitle || 'New chat'}
+              {canRename ? (
+                <button
+                  ref={titleButtonRef}
+                  type="button"
+                  className="max-w-full truncate rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)]"
+                >
+                  {conversationTitle}
+                </button>
+              ) : (
+                conversationTitle || 'New chat'
+              )}
             </h1>
           )}
-          {renameFeedback?.error && <span role="alert" className="max-w-56 truncate text-[10px] text-red-300" title={renameFeedback.error}>{renameFeedback.error}</span>}
+          {renameFeedback?.error && <span role="alert" className="max-w-56 truncate text-[10px] text-st-danger" title={renameFeedback.error}>{renameFeedback.error}</span>}
           <span className="app-bar-divider" aria-hidden="true" />
           <button
             type="button"
@@ -212,7 +225,7 @@ export function AppBar({
             title={mode.hint}
             aria-label={`Permission mode: ${mode.label}`}
           >
-            <ModeIcon size={12} />
+            <ModeIcon size={12} aria-hidden="true" />
             {mode.label}
           </button>
         </div>

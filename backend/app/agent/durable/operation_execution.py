@@ -509,6 +509,20 @@ class OperationExecution:
             ):
                 self._settle_uncertain("verification_failed")
 
+    def mcp_control_no_effect(self) -> None:
+        """Attest a local missing-server rejection before any MCP dispatch.
+
+        Called only by the bundled control handler; provider result fields
+        cannot establish this evidence.
+        """
+        with self._lock:
+            if (current_operation_execution() is not self or not self.trusted_builtin
+                    or self.tool_name not in {"mcp_refresh_tools", "mcp_reconnect_server"}
+                    or self._status != "executing"):
+                return
+            self._transition("failed", reason_code="operation_failed",
+                             evidence={"verification_result": "unchanged"})
+
     def preflight_rejected(self, reason_code: str = "approval_rejected") -> None:
         """Record a known no-effect denial from a trusted native gate."""
         with self._lock:

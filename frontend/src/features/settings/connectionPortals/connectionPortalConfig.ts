@@ -4,6 +4,7 @@ export type ConnectionSecretId =
   | 'openai'
   | 'google'
   | 'tavily'
+  | 'keenable'
   | 'telegramBot'
 
 export type ConnectionSecretValues = Record<ConnectionSecretId, string>
@@ -32,6 +33,11 @@ export const CONNECTION_SECRET_FIELDS: Record<
     statusLabel: 'Tavily key saved',
     placeholder: 'Tavily API Key',
   },
+  keenable: {
+    label: 'Keenable API Key',
+    statusLabel: 'Keenable key saved',
+    placeholder: 'Keenable API Key',
+  },
   telegramBot: {
     label: 'Telegram Bot Token',
     statusLabel: 'Telegram token saved',
@@ -54,8 +60,8 @@ export const CONNECTION_PORTALS: Array<{
   {
     id: 'webSearch',
     label: 'Web search',
-    description: 'Tavily credential for search-backed tools.',
-    secretIds: ['tavily'],
+    description: 'Tavily takes priority when both keys are saved. Keenable is used when no Tavily key is configured.',
+    secretIds: ['tavily', 'keenable'],
   },
   {
     id: 'telegram',

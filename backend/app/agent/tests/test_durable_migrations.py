@@ -90,13 +90,59 @@ def test_v17_database_upgrades_in_place_and_retains_history_workspace_and_tasks(
     assert upgraded.fetchone("SELECT COUNT(*) FROM agent_runs")[0] == 0
     versions = [row["version"] for row in upgraded.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
     assert versions[:13] == list(range(5, 18))
-    assert versions[13:] == list(range(18, 33))
+    assert versions[13:] == list(range(18, 35))
     assert upgraded.fetchone("SELECT COUNT(*) FROM connector_accounts")[0] == 0
     assert upgraded.fetchone("SELECT COUNT(*) FROM task_progress")[0] == 0
     assert all(row["provider_history_json"] == "" for row in upgraded.get_messages("legacy-chat"))
     assert task["workspace_dir"] == task["model_provider"] == task["model_name"] == ""
     assert upgraded.fetchone("SELECT COUNT(*) FROM scheduled_notifications")[0] == 0
+    assert upgraded.fetchone("SELECT COUNT(*) FROM playbooks")[0] == 0
     upgraded.close()
+
+
+def test_v32_database_adds_playbooks_without_reapplying_main_migrations(tmp_path, monkeypatch):
+    migrations = Path(migration_runner.__file__).resolve().parent
+    old_migrations = tmp_path / "migrations-v32"
+    old_migrations.mkdir()
+    for path in migrations.glob("*.sql"):
+        if int(path.name[:4]) <= 32:
+            shutil.copyfile(path, old_migrations / path.name)
+    db = Database(tmp_path / "agent.db")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(migration_runner, "_migration_dir", lambda: old_migrations)
+        db.init_db()
+    db.create_conversation("main-history", "Preserve main history")
+    db.init_db()
+    db.init_db()
+    assert db.get_conversation("main-history")["title"] == "Preserve main history"
+    assert db.fetchone("SELECT name FROM schema_migrations WHERE version=26")[0] == "task_context_and_notifications"
+    assert db.fetchone("SELECT name FROM schema_migrations WHERE version=33")[0] == "playbooks"
+    assert db.fetchone("SELECT COUNT(*) FROM playbooks")[0] == 0
+    assert db.fetchone("SELECT COUNT(*) FROM playbook_runs")[0] == 0
+    db.close()
+
+
+def test_v33_playbook_upgrade_keeps_existing_records(tmp_path, monkeypatch):
+    migrations = Path(migration_runner.__file__).resolve().parent
+    old_migrations = tmp_path / "migrations-v33"
+    old_migrations.mkdir()
+    for path in migrations.glob("*.sql"):
+        if int(path.name[:4]) <= 33:
+            shutil.copyfile(path, old_migrations / path.name)
+    db = Database(tmp_path / "agent.db")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(migration_runner, "_migration_dir", lambda: old_migrations)
+        db.init_db()
+    db.execute("INSERT INTO playbooks (id,name,trigger_intent,parameters_schema,steps_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+               ("existing", "Existing", "check status", '{"type":"object","properties":{}}',
+                '[{"tool":"datetime","args_template":{}}]', "2026-01-01", "2026-01-01"))
+    db.init_db()
+    from app.agent.playbooks import PlaybookStore
+    existing = PlaybookStore(db).get("existing")
+    assert existing["trigger_examples"] == []
+    assert existing["trigger_intent"] == "check status"
+    assert existing["steps"][0]["tool"] == "datetime"
+    db.close()
 
 
 def test_durable_tables_enforce_constraints_and_cascade_on_conversation_delete(tmp_path):

@@ -19,7 +19,7 @@ _DEVTOOLS_LIST_PAGES_TOOL = f"{DEVTOOLS_PREFIX}list_pages"
 _DEVTOOLS_MUTATING_TOOLS = {
     f"{DEVTOOLS_PREFIX}{name}"
     for name in (
-        "click", "fill", "fill_form", "type_text", "press_key", "hover", "drag",
+        "click", "scroll", "fill", "fill_form", "type_text", "press_key", "hover", "drag",
         "navigate_page", "new_page", "handle_dialog", "upload_file",
         # Also exempt from the blanket identical-call cap (registry repeat_safe),
         # so this page-state-aware guard must cover them.
@@ -39,6 +39,7 @@ DEVTOOLS_STEP_DESCRIPTIONS = {
     "close_page": "Close the browser tab",
     "click": "Click the identified browser element",
     "hover": "Hover over the identified browser element",
+    "scroll": "Scroll the Phantom browser viewport",
     "drag": "Drag the identified browser element",
     "fill": "Fill the identified browser field",
     "type_text": "Type into the focused browser field",
@@ -166,13 +167,16 @@ def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
 def extract_image_attachments(tool_name: str, tool_output: str) -> list[dict]:
     if tool_name.startswith("mcp__"):
         return _extract_mcp_image_attachments(tool_output)
-    if tool_name != "computer_functions_get_window_state":
+    if tool_name not in {"computer_functions_get_window_state", "computer_functions_act"}:
         return []
     payload = parse_tool_json(tool_output)
-    screenshot = payload.get("screenshot") if isinstance(payload.get("screenshot"), dict) else {}
+    observation = payload
+    if tool_name == "computer_functions_act":
+        observation = payload.get("after_state") if isinstance(payload.get("after_state"), dict) else {}
+    screenshot = observation.get("screenshot") if isinstance(observation.get("screenshot"), dict) else {}
     path = str(
-        payload.get("screenshot_path")
-        or payload.get("path")
+        observation.get("screenshot_path")
+        or observation.get("path")
         or screenshot.get("screenshot_path")
         or screenshot.get("path")
         or ""

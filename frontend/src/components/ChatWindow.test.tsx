@@ -195,4 +195,61 @@ describe('ChatWindow', () => {
       expect(screen.getByText('Transcript message 54')).toBeInTheDocument()
     })
   })
+
+  it('shows Jump to latest when scrolled up, scrolls cleanly on click, and restores focus', () => {
+    render(<ChatWindow messages={makeMessages(6)} />)
+    const transcript = screen.getByLabelText('Chat transcript')
+    const scrollTo = vi.fn(({ top }: ScrollToOptions) => {
+      if (typeof top === 'number') transcript.scrollTop = top
+    })
+    Object.defineProperties(transcript, {
+      clientHeight: { configurable: true, value: 200 },
+      scrollHeight: { configurable: true, value: 1000, writable: true },
+      scrollTop: { configurable: true, value: 200, writable: true },
+      scrollTo: { configurable: true, value: scrollTo },
+    })
+
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument()
+
+    fireEvent.scroll(transcript)
+    const jumpBtn = screen.getByRole('button', { name: 'Jump to latest' })
+    jumpBtn.focus()
+    expect(jumpBtn).toHaveFocus()
+
+    fireEvent.click(jumpBtn)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: 'smooth' })
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument()
+    expect(transcript).toHaveFocus()
+  })
+
+  it('restores focus and uses instant scroll under reduced motion when Jump to latest hides', () => {
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
+    render(<ChatWindow messages={makeMessages(6)} />)
+    const transcript = screen.getByLabelText('Chat transcript')
+    const scrollTo = vi.fn()
+    Object.defineProperties(transcript, {
+      clientHeight: { configurable: true, value: 200 },
+      scrollHeight: { configurable: true, value: 1000, writable: true },
+      scrollTop: { configurable: true, value: 100, writable: true },
+      scrollTo: { configurable: true, value: scrollTo },
+    })
+
+    fireEvent.scroll(transcript)
+    const jumpBtn = screen.getByRole('button', { name: 'Jump to latest' })
+    jumpBtn.focus()
+    expect(jumpBtn).toHaveFocus()
+
+    // Scrolling back near the bottom hides the control and returns focus to the transcript scroller.
+    transcript.scrollTop = 760
+    fireEvent.scroll(transcript)
+    expect(screen.queryByRole('button', { name: 'Jump to latest' })).not.toBeInTheDocument()
+    expect(transcript).toHaveFocus()
+
+    // Scrolling up again and clicking under prefers-reduced-motion sets scrollTop directly.
+    transcript.scrollTop = 100
+    fireEvent.scroll(transcript)
+    fireEvent.click(screen.getByRole('button', { name: 'Jump to latest' }))
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(transcript.scrollTop).toBe(1000)
+  })
 })

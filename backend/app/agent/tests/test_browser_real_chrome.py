@@ -11,6 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 import pytest
 import websockets
 from app.skills.browser_use.extension.session import ToolError
@@ -112,6 +113,7 @@ class RealCDPBridge:
     connected = True
     def __init__(self,socket):
         self.socket,self.pending,self.listeners,self.counter,self.url,self.calls=socket,{},[],0,'about:blank',[]
+        self.phantom = False
         self.navigation_events = []
         self.reader=asyncio.create_task(self._read())
     def add_listener(self,callback):
@@ -141,7 +143,7 @@ class RealCDPBridge:
     async def request(self,method,params=None,*,timeout=30):
         params=params or {}
         if method=='tabs.list':
-            return [{'id':7,'url':self.url,'title':'Fixture','active':True,'focusedWindow':True}]
+            return [{'id':7,'url':self.url,'title':'Fixture','active':True,'focusedWindow':True,'phantom':self.phantom}]
         if method=='tabs.activate':
             return await self.cdp('Page.bringToFront',{},timeout)
         assert method=='cdp',method
@@ -180,6 +182,11 @@ async def _workflow(socket_url,url):
         assert bridge.url == url, navigation.lines
         snapshot=await tools.call('take_snapshot',{'pageId': 1})
         session=tools.pages.session(7)
+        resolved=await tools.call('resolve_locator',{'pageId':1,'cssSelector':'#email'})
+        assert resolved.structured_content['resolved_locator']['url']==url
+        page_info=await tools.call('get_page_info',{'pageId':tools.pages.page_id_for(7)})
+        assert page_info.structured_content['url']==url
+        assert page_info.structured_content['origin']==urlsplit(url).scheme+'://'+urlsplit(url).netloc
         uid=lambda name:next(n.uid for n in session.nodes.values() if n.name==name)
         assert any(n.name=='Frame action' for n in session.nodes.values()), (session.frames, snapshot.lines)
         assert any(n.name=='Srcdoc action' for n in session.nodes.values()), (session.frames, snapshot.lines[0])
@@ -189,7 +196,46 @@ async def _workflow(socket_url,url):
         context=(await tools.call('__monaw_action_context',{'tool_name':'inspect_element','arguments':{'pageId': 1, 'selector':'#email'}})).structured_content['browser_action_context']
         assert context['frame_origins'] and all(origin.startswith('http://127.0.0.1:') for origin in context['frame_origins'])
         assert context['unsupported_frames']
-        result=await tools.call('click',{'pageId': 1, 'uid':uid('Srcdoc action'),'expected_effect':{'type':'element_appeared','selector':'body[data-srcdoc="clicked"]'}})
+        origin_parts = urlsplit(url)
+        origin = f"{origin_parts.scheme}://{origin_parts.netloc}"
+        tools.require_authorization=True
+        semantic_fill={"pageOrigin":origin,
+            "locator":{"cssSelector":"#email", "origin":origin},
+            "value":"semantic@example.test", "includeSnapshot":False}
+        fill_context=(await tools.call('__monaw_action_context',{
+            'tool_name':'fill','arguments':semantic_fill})).structured_content['browser_action_context']
+        result=await tools.call('fill',{**semantic_fill,'__monaw_authorization':fill_context})
+        assert result.action_outcome['status']=='verified', result.action_outcome
+        assert result.structured_content['page_origin']==origin
+        assert result.structured_content['target_locators'][0]['origin']==origin
+        assert await bridge.evaluate("document.querySelector('#email').value")=="semantic@example.test"
+        no_effect_locator={"pageOrigin":origin,
+            "locator":{"role":"button", "name":"No effect", "origin":origin},
+            "includeSnapshot":False,
+            "expected_effect":{"type":"element_appeared", "selector":"#never", "timeout":0}}
+        click_context=(await tools.call('__monaw_action_context',{
+            'tool_name':'click','arguments':no_effect_locator})).structured_content['browser_action_context']
+        result=await tools.call('click',{**no_effect_locator,'__monaw_authorization':click_context})
+        assert result.action_outcome['action_executed'] is True
+        assert result.structured_content['target_locators'][0]['role']=='button'
+        presses=lambda:sum(m=='Input.dispatchMouseEvent' and p['type']=='mousePressed' for m,p in bridge.calls)
+        count=presses()
+        duplicate_locator={"pageOrigin":origin,
+            "locator":{"role":"button", "name":"Duplicate", "origin":origin}, "includeSnapshot":False}
+        with pytest.raises(ToolError,match='multiple'):
+            await tools.call('click',duplicate_locator)
+        wrong_origin={"pageOrigin":origin,
+            "locator":{"role":"button", "name":"No effect", "origin":"https://wrong.example"},
+            "includeSnapshot":False}
+        with pytest.raises(ToolError,match='origin'):
+            await tools.call('click',wrong_origin)
+        wrong_page_origin={"pageId":1, "pageOrigin":"https://wrong.example",
+            "locator":{"role":"button", "name":"No effect", "origin":origin}, "includeSnapshot":False}
+        with pytest.raises(ToolError,match='pageOrigin'):
+            await tools.call('click',wrong_page_origin)
+        assert presses()==count
+        tools.require_authorization=False
+        result=await tools.call('click',{'pageId':1,'uid':uid('Srcdoc action'),'expected_effect':{'type':'element_appeared','selector':'body[data-srcdoc="clicked"]'}})
         assert result.action_outcome['status']=='verified'
         result=await tools.call('click',{'pageId': 1, 'uid':uid('Frame action'),'expected_effect':{'type':'element_appeared','selector':'#frameclicked'}})
         assert result.action_outcome['status']=='verified'
@@ -301,3 +347,138 @@ async def _workflow(socket_url,url):
 def test_real_chrome_main_workflow_and_exact_runtime_binding(tmp_path):
     with isolated_chrome(tmp_path) as (socket_url,url):
         asyncio.run(_workflow(socket_url,url))
+
+
+def test_real_chrome_live_frame_is_memory_only_and_phantom_scoped(tmp_path):
+    async def capture(socket_url, url):
+        async with websockets.connect(socket_url, origin='http://localhost') as socket:
+            bridge = RealCDPBridge(socket)
+            bridge.phantom = True
+            tools = BrowserTools(bridge)
+            await tools.call('navigate_page', {'pageId': 1, 'url': url, 'includeSnapshot': False})
+            tools.require_authorization = True
+            page_id = tools.pages.page_id_for(7)
+            args = {'pageId': page_id}
+            context = (await tools.call('__monaw_action_context', {
+                'tool_name': 'capture_live_frame', 'arguments': args,
+            })).structured_content['browser_action_context']
+            output = await tools.call('capture_live_frame', {**args, '__monaw_authorization': {
+                **context, 'action_id': 'live-frame-test'}})
+            image = output.structured_content['image_base64']
+            assert output.structured_content['page_id'] == page_id
+            parts = urlsplit(url)
+            assert output.structured_content['page_origin'] == parts.scheme + '://' + parts.netloc
+            assert output.structured_content['mime_type'] == 'image/jpeg'
+            assert image and len(image) > 100
+            assert not any(method == 'tabs.activate' for method, _ in bridge.calls)
+            assert not any(method == 'Page.bringToFront' for method, _ in bridge.calls)
+            bridge.reader.cancel()
+            await asyncio.gather(bridge.reader, return_exceptions=True)
+
+    with isolated_chrome(tmp_path) as (socket_url, url):
+        asyncio.run(capture(socket_url, url))
+
+
+def test_real_chrome_phantom_wheel_scrolls_without_window_activation(tmp_path):
+    async def scroll(socket_url, url):
+        async with websockets.connect(socket_url, origin='http://localhost') as socket:
+            bridge = RealCDPBridge(socket)
+            bridge.phantom = True
+            tools = BrowserTools(bridge)
+            await tools.call('navigate_page', {'pageId': 1, 'url': url, 'includeSnapshot': False})
+            await bridge.evaluate("document.body.style.height='5000px'")
+            tools.require_authorization = True
+            args = {'pageId': 1, 'deltaY': 600, 'includeSnapshot': False}
+            context = (await tools.call('__monaw_action_context', {'tool_name': 'scroll', 'arguments': args})).structured_content['browser_action_context']
+            assert context['side_effect'] == 'unknown'
+            output = await tools.call('scroll', {**args, '__monaw_authorization': {**context, 'action_id': 'wheel-test'}})
+            assert output.action_outcome['action_executed'] is True
+            for _ in range(20):
+                if await bridge.evaluate('window.scrollY') > 0:
+                    break
+                await asyncio.sleep(.05)
+            assert await bridge.evaluate('window.scrollY') > 0
+            wheel = [args for method, args in bridge.calls if method == 'Input.dispatchMouseEvent' and args.get('type') == 'mouseWheel']
+            assert len(wheel) == 1 and wheel[0]['deltaY'] == 600
+            assert not any(method in {'tabs.activate', 'Page.bringToFront'} for method, _ in bridge.calls)
+            bridge.reader.cancel()
+            await asyncio.gather(bridge.reader, return_exceptions=True)
+    with isolated_chrome(tmp_path) as (socket_url, url):
+        asyncio.run(scroll(socket_url, url))
+
+
+def test_real_chrome_live_frame_callback_uses_registry_and_executor(tmp_path, monkeypatch):
+    async def capture(socket_url, url):
+        from types import SimpleNamespace
+        from app.agent.tests.test_browser_playbook_real_chrome import _ChromeExtensionBridge, _browser_websocket
+        from app.agent.harness.tool_runner import ToolBatchRunner
+        from app.agent.harness.tool_executor import ToolExecutor
+        from app.agent.harness.tool_policy import ToolPolicy
+        from app.agent.iteration_budget import IterationBudget
+        from app.agent.tool_registry import ToolRegistry
+        from app.agent.settings_store import MCPServerConfig
+        from app.skills.mcp_bridge.registry import build_tool_entries
+        from app.skills.browser_use.extension.tools_schema import TOOL_DEFINITIONS
+
+        async with websockets.connect(_browser_websocket(socket_url), origin='http://localhost') as socket:
+            bridge = _ChromeExtensionBridge(socket)
+            bridge.calls = []
+            original_send = bridge._send
+            async def tracked_send(method, *args, **kwargs):
+                bridge.calls.append(method)
+                return await original_send(method, *args, **kwargs)
+            bridge._send = tracked_send
+            tools = BrowserTools(bridge)
+            opened = await tools.call('new_page', {'url': url, 'phantom': True, 'includeSnapshot': False})
+            loop = asyncio.get_running_loop()
+
+            class Manager:
+                cfg = MCPServerConfig(name='chrome-devtools', command='isolated-fixture')
+                def call_tool_sync(self, name, arguments):
+                    future = asyncio.run_coroutine_threadsafe(tools.call(name, arguments), loop)
+                    output = future.result(timeout=20)
+                    structured = dict(output.structured_content)
+                    if output.action_outcome is not None:
+                        structured['action_outcome'] = output.action_outcome
+                    return json.dumps({'status':'ok', 'structured_content':structured, 'is_error':output.is_error})
+
+            manager = Manager()
+            definition = next(item for item in TOOL_DEFINITIONS if item['name'] == 'capture_live_frame')
+            entries = build_tool_entries(manager.cfg, manager, [SimpleNamespace(
+                name='capture_live_frame', description=definition['description'], inputSchema=definition['inputSchema'],
+                annotations=SimpleNamespace(readOnlyHint=True),
+            )])
+            assert entries[0]['visible_to_model'] is False
+            runner = object.__new__(ToolBatchRunner)
+            runner.lifecycle = SimpleNamespace(outcome=None, pause_requested=False,
+                durable_run=SimpleNamespace(run_id='run-browser-preview'))
+            runner._browser_capture_lock = asyncio.Lock()
+            runner.registry = ToolRegistry(entries)
+            runner.policy = ToolPolicy(max_identical_calls=20)
+            runner.executor = ToolExecutor()
+            runner.budget = IterationBudget(10)
+            operation_args = []
+            monkeypatch.setattr('app.agent.durable.operation_execution.prepare_tool_operation',
+                                lambda *_a, **kw: operation_args.append(kw) or None)
+            try:
+                runner._register_browser_live_capture(opened.structured_content['page_id'],
+                    opened.structured_content['page_origin'], 'run-browser-preview')
+                frame = await runner.lifecycle.capture_browser_frame()
+                assert frame['available'] is True
+                assert frame['capture_mode'] == 'browser_live'
+                assert frame['freshness'] == 'live'
+                assert frame['image_base64'] and frame['mime_type'] == 'image/jpeg'
+                assert opened.structured_content['page_origin'] in frame['activity']
+                assert 'Page.bringToFront' not in bridge.calls
+                assert operation_args[0]['trusted_builtin'] is True
+                from app.agent.durable.operation_policy import classify_tool
+                name = 'mcp__chrome-devtools__capture_live_frame'
+                assert classify_tool(name, trusted_builtin=True).effect_class == 'read_only'
+                assert classify_tool(name, trusted_builtin=False).effect_class == 'opaque_effect'
+            finally:
+                runner.executor.shutdown()
+                bridge.reader.cancel()
+                await asyncio.gather(bridge.reader, return_exceptions=True)
+
+    with isolated_chrome(tmp_path) as (socket_url, url):
+        asyncio.run(capture(socket_url, url))

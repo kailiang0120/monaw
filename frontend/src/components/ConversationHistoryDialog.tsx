@@ -74,8 +74,22 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
     <dialog
       ref={dialogRef}
       onClose={onClose}
+      onClick={(event) => {
+        if ('closedBy' in HTMLDialogElement.prototype) return
+        const dialog = dialogRef.current
+        if (!dialog || event.target !== dialog) return
+        const rect = dialog.getBoundingClientRect()
+        const insideContent = (
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width
+        )
+        if (!insideContent) dialog.close()
+      }}
+      {...({ closedby: 'any' } as Record<string, string>)}
       aria-labelledby="chat-history-title"
-      className="settings-shell m-auto w-[min(36rem,90vw)] rounded-2xl p-4 backdrop:bg-black/60"
+      className="settings-shell st-dialog-backdrop m-auto w-[min(36rem,90vw)] rounded-2xl p-4"
     >
       <div className="mb-3 flex items-center justify-between">
         <h2 id="chat-history-title" className="st-title">Chat history</h2>
@@ -115,7 +129,7 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="py-2 text-sm text-red-300">{error}</p>}
+      {error && <p role="alert" className="py-2 text-sm text-st-danger">{error}</p>}
       {!loading && !error && chats.length === 0 && <p className="st-desc py-3">No chats found.</p>}
       {(hasMore || error) && (
         <button type="button" className="st-btn st-btn-ghost mt-2 min-h-9 w-full" disabled={loading} onClick={() => void load(query, chats[chats.length - 1])}>

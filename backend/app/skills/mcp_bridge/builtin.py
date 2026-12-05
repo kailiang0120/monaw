@@ -53,14 +53,18 @@ def _act(action: ActionType, reason: str = "builtin_browser_interaction") -> Bui
 BUILTIN_TOOL_POLICIES: dict[str, dict[str, BuiltinToolPolicy]] = {
     CHROME_DEVTOOLS_SERVER: {
         "list_pages": _read(),
+        "get_page_info": _read(),
         "select_page": _read(),
+        "resolve_locator": _read(),
         "take_snapshot": _read(),
         "inspect_element": _read(),
         "take_screenshot": _read(),
+        "capture_live_frame": _read(),
         "wait_for": _read(),
         "list_console_messages": _read(),
         "get_console_message": _read(),
         "click": _act(ActionType.CLICK),
+        "scroll": _act(ActionType.CLICK),
         "hover": _act(ActionType.CLICK),
         "drag": _act(ActionType.CLICK),
         "handle_dialog": _act(ActionType.CLICK),

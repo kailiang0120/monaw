@@ -80,20 +80,12 @@ describe('conversation history from the keyboard', () => {
     await waitFor(() => expect(historyRow()).toHaveFocus())
   })
 
-  it('asks before deleting, starting on Cancel, and Escape keeps the conversation', () => {
+  it('deletes directly from the keyboard-accessible trash button', () => {
     const props = renderSidebar()
     fireEvent.click(screen.getByRole('button', { name: 'Delete Quarterly report' }))
 
-    const prompt = screen.getByRole('group', { name: 'Delete "Quarterly report"?' })
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
-    fireEvent.keyDown(prompt, { key: 'Escape' })
-
-    expect(props.onDelete).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Delete Quarterly report' })).toHaveFocus()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Quarterly report' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(props.onDelete).toHaveBeenCalledWith('c1')
+    expect(props.onDelete).toHaveBeenCalledExactlyOnceWith('c1')
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
   })
 })
 

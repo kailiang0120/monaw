@@ -95,6 +95,71 @@ def _headers(
     return headers
 
 
+def test_live_view_requires_run_owner_and_original_session(runs_api_context, monkeypatch):
+    from app.agent import live_view
+    from app.agent.run_context import current_conversation_id, current_control_session_id, current_execution_source, current_principal_id
+    from app.agent.conversation_workspace import selected_workspace_dir
+    from app.api.routes import runs
+
+    seen_contexts = []
+    monkeypatch.setattr(runs, "get_active_lifecycle", lambda _run_id: object())
+    def refresh(_run_id):
+        seen_contexts.append((current_control_session_id(), current_conversation_id(), current_execution_source(), current_principal_id(), selected_workspace_dir()))
+        return {"available": True, "image_base64": "frame", "freshness": "live"}
+    monkeypatch.setattr(live_view, "refresh_desktop_frame", refresh)
+    client = runs_api_context["client"]
+    url = "/api/runs/run-api-desktop/live-view"
+    assert client.get(url, headers=_headers(session_id=OLD_SESSION_ID)).json()["available"] is True
+    assert seen_contexts == [(OLD_SESSION_ID, "chat-runs-api", "desktop", PROFILE_ID, str(runs_api_context["workspace"]))]
+    assert client.get(url, headers=_headers(session_id=NEW_SESSION_ID)).json() == {"available": False}
+    assert client.get(url, headers=_headers(profile_id="other-profile")).status_code == 404
+
+
+def test_live_view_discards_capture_if_run_finishes_during_refresh(runs_api_context, monkeypatch):
+    from app.agent import live_view
+    from app.api.routes import runs
+
+    state = {"active": True}
+    monkeypatch.setattr(runs, "get_active_lifecycle", lambda _run_id: object() if state["active"] else None)
+    def refresh(_run_id):
+        state["active"] = False
+        return {"available": True, "image_base64": "captured"}
+    monkeypatch.setattr(live_view, "refresh_desktop_frame", refresh)
+    response = runs_api_context["client"].get("/api/runs/run-api-desktop/live-view", headers=_headers(session_id=OLD_SESSION_ID))
+    assert response.json() == {"available": False}
+
+
+def test_live_view_prefers_run_owned_browser_callback_inside_authenticated_context(runs_api_context, monkeypatch):
+    from types import SimpleNamespace
+    from app.agent.run_context import current_control_session_id, current_conversation_id, current_execution_source, current_principal_id
+    from app.agent.conversation_workspace import selected_workspace_dir
+    from app.api.routes import runs
+
+    seen_contexts = []
+    async def capture_browser_frame():
+        seen_contexts.append((current_control_session_id(), current_conversation_id(), current_execution_source(), current_principal_id(), selected_workspace_dir()))
+        return {"available": True, "image_base64": "fresh-browser", "mime_type": "image/jpeg", "captured_at": "2026-11-12T12:00:00Z", "capture_mode": "browser_live", "freshness": "live"}
+    lifecycle = SimpleNamespace(capture_browser_frame=capture_browser_frame)
+    monkeypatch.setattr(runs, "get_active_lifecycle", lambda _run_id: lifecycle)
+    response = runs_api_context["client"].get("/api/runs/run-api-desktop/live-view", headers=_headers(session_id=OLD_SESSION_ID))
+    assert response.json()["capture_mode"] == "browser_live"
+    assert seen_contexts == [(OLD_SESSION_ID, "chat-runs-api", "desktop", PROFILE_ID, str(runs_api_context["workspace"]))]
+
+
+def test_live_view_browser_callback_failure_does_not_return_cached_frame(runs_api_context, monkeypatch):
+    from types import SimpleNamespace
+    from app.agent import live_view
+    from app.api.routes import runs
+
+    live_view._FRAMES["run-api-desktop"] = (time.monotonic(), {"available": True, "image_base64": "old-frame"})
+    async def capture_browser_frame():
+        return {"available": False}
+    monkeypatch.setattr(runs, "get_active_lifecycle", lambda _run_id: SimpleNamespace(capture_browser_frame=capture_browser_frame))
+    response = runs_api_context["client"].get("/api/runs/run-api-desktop/live-view", headers=_headers(session_id=OLD_SESSION_ID))
+    assert response.json() == {"available": False}
+    assert live_view.latest_frame("run-api-desktop") == {"available": False}
+
+
 def _create_run(
     context,
     *,

@@ -848,6 +848,7 @@ def api_settings_payload(base_settings, agent_settings: AgentSettings) -> dict[s
             "has_openai_key": bool(base_settings.openai_api_key),
             "has_google_key": bool(base_settings.google_api_key),
             "has_tavily_key": bool(base_settings.tavily_api_key),
+            "has_keenable_key": bool(getattr(base_settings, "keenable_api_key", "")),
             "has_telegram_bot_token": bool(getattr(base_settings, "telegram_bot_token", "")),
             "has_telegram_allowlist": bool(
                 getattr(base_settings, "telegram_allowed_user_ids", "")

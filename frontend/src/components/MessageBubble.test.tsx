@@ -33,6 +33,29 @@ describe('MessageBubble', () => {
     vi.restoreAllMocks()
   })
 
+  it('shows human-readable step numbers when replay needs review', () => {
+    render(<MessageBubble message={{ id: 'playbook-status', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', name: 'Report', status: 'needs_review', failedStep: 2,
+      healedSteps: [{ step: 0, version: 2 }],
+    } }} />)
+    expect(screen.getByText('Playbook needs review: Report at step 3')).toBeInTheDocument()
+    expect(screen.getByText('Repaired steps: 1 (version 2)')).toBeInTheDocument()
+  })
+
+  it('identifies a playbook selected by the model', () => {
+    render(<MessageBubble message={{ id: 'playbook-meaning', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', name: 'Report', status: 'running', match: 'semantic', healedSteps: [],
+    } }} />)
+    expect(screen.getByText('Matched by meaning using the model.')).toBeInTheDocument()
+  })
+
+  it('explains when a playbook stops for a new instruction', () => {
+    render(<MessageBubble message={{ id: 'playbook-interrupted', role: 'assistant', content: '', playbookRun: {
+      playbookId: 'p1', status: 'cancelled', healedSteps: [],
+    } }} />)
+    expect(screen.getByText('Playbook stopped for a new instruction')).toBeInTheDocument()
+  })
+
   it('renders assistant content without evidence cards', () => {
     render(
       <MessageBubble
@@ -780,6 +803,65 @@ const answer = 42
 
     expect(screen.getByText('Checking the result.').closest('article')).toBe(article)
     expect(screen.getByText('Worked for 1.2s')).toBeInTheDocument()
+  })
+
+  it('shows Copy response on completed replies only and copies via Electron bridge without leaking errors', async () => {
+    const browserWrite = vi.fn().mockResolvedValue(undefined)
+    const desktopWrite = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Clipboard blocked'))
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: browserWrite } })
+    Object.defineProperty(window, 'electronAPI', {
+      configurable: true,
+      value: { writeClipboardText: desktopWrite },
+    })
+
+    try {
+      const { rerender } = render(
+        <MessageBubble message={{ id: 'copy-msg', role: 'assistant', content: 'Final answer.', streaming: true }} />,
+      )
+      expect(screen.queryByRole('button', { name: 'Copy response' })).not.toBeInTheDocument()
+
+      rerender(
+        <MessageBubble message={{ id: 'copy-msg', role: 'assistant', content: 'Final answer.', streaming: false }} />,
+      )
+      const copyButton = screen.getByRole('button', { name: 'Copy response' })
+      fireEvent.click(copyButton)
+
+      expect(desktopWrite).toHaveBeenCalledWith('Final answer.')
+      expect(browserWrite).not.toHaveBeenCalled()
+      expect(await screen.findByText('Copied')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Copied' }))
+      expect(await screen.findByText('Copy failed')).toBeInTheDocument()
+    } finally {
+      delete (window as { electronAPI?: unknown }).electronAPI
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('adds a Copy code button on fenced code blocks and strips the trailing newline', async () => {
+    const browserWrite = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: browserWrite } })
+
+    try {
+      render(
+        <MessageBubble
+          message={{
+            id: 'copy-code-msg',
+            role: 'assistant',
+            content: '```ts\nconst total = 1 + 2\n```',
+          }}
+        />,
+      )
+
+      const codeNode = screen.getByText('const total = 1 + 2')
+      expect(codeNode.closest('pre')).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+      expect(browserWrite).toHaveBeenCalledWith('const total = 1 + 2')
+      expect(await screen.findByText('Copied')).toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
 })

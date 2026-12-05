@@ -1,6 +1,12 @@
 # Connector foundation
 
-This is the shared runtime for GitHub and the categorized Composio app catalog. It implements account management, encrypted credential persistence, token refresh, tool registration, approval replay, and management API routes. GitHub uses native browser sign-in; email, calendar, file, note, messaging, and task connectors use a user-owned Composio Platform project behind the same account and policy contracts. Monaw automatically creates managed authentication configurations after the user saves a project key. Manage them through `/connector` or Settings → Tools → Connectors. See [GitHub setup](github-connector.md), [Composio setup and attribution](composio.md). Model connections, MCP configurations, and imported skills continue to use their existing paths.
+This is the shared runtime for GitHub and the categorized Composio app catalog. It implements account management, encrypted credential persistence, token refresh, tool registration, approval replay, and management API routes. GitHub uses native browser sign-in; email, calendar, file, note, messaging, and task connectors use a user-owned Composio Platform project behind the same account and policy contracts. Monaw automatically creates managed authentication configurations after the user saves a project key. Manage them through Settings → Tools → Connectors. See [GitHub setup](github-connector.md), [Composio setup and attribution](composio.md). Model connections, MCP configurations, and imported skills continue to use their existing paths.
+
+## Use a connected app in chat
+
+Type `/` in the composer to list connected, enabled apps with available capabilities. Each service has its own row, icon, and connected-account labels. Filter by typing its name, then choose a row with the pointer or the arrow keys and Enter/Tab. The selection becomes a removable chip beside the task text; choosing an app does not send a message or open setup. You can select multiple apps. Remove a chip with its × button, or press Backspace while the task text is empty.
+
+Type your task beside the chip and send it. Monaw passes an explicit request to use the selected connector through ordinary tool discovery and account-scoped permissions. A connector chip does not grant additional provider access. `/connector` is no longer a setup command; use Settings for connection management.
 
 ## Architecture
 

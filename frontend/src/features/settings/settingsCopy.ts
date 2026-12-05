@@ -29,7 +29,7 @@ export const PAGE_COPY = {
   apiKeys: {
     label: 'Connections',
     blurb: 'Connect a ChatGPT account or save API keys and tokens for outside services.',
-    keywords: 'api key token secret credential openai google tavily telegram search',
+    keywords: 'api key token secret credential openai google tavily keenable telegram search',
   },
   identity: {
     label: 'Identity',
@@ -179,65 +179,6 @@ export const PERMISSION_MODE_COPY = {
     description: 'Edit permissions.custom_profile in the config file for action approvals, folder rules and app rules. There are no setup switches here.',
     recommendation: 'Advanced',
     rules: ['Uses the rules in permissions.custom_profile.', 'Edit approvals, folder access and app access in the config file.', 'Save the file; subsequent tool calls use the new rules.'],
-  },
-} as const
-
-export const CONFIRMATION_COPY: Record<string, { label: string; description: string }> = {
-  mutate: {
-    label: 'Creating or editing files',
-    description: 'Ask before the agent writes to a file or changes its contents.',
-  },
-  delete: {
-    label: 'Deleting files',
-    description: 'Ask before the agent removes anything. Deletion is not undoable.',
-  },
-  launch_app: {
-    label: 'Opening applications',
-    description: 'Ask before the agent starts a program on your computer.',
-  },
-  click: {
-    label: 'Clicking on screen',
-    description: 'Ask before the agent clicks buttons in other applications.',
-  },
-  type: {
-    label: 'Typing on screen',
-    description: 'Ask before the agent types into other applications.',
-  },
-}
-
-export const RISK_COPY = {
-  allowDelete: {
-    label: 'Allow deleting files at all',
-    description: 'When off, all deletion is blocked, even with approval.',
-  },
-  dangerous: {
-    label: 'Always confirm high-risk actions',
-    description: 'Overrides other rules for actions such as wiping folders or changing system settings.',
-  },
-  screenFallback: {
-    label: 'Allow screen-pixel control',
-    description: 'Used when app controls cannot be read. Coordinates can be less reliable.',
-  },
-} as const
-
-export const OVERRIDE_COPY = {
-  paths: 'Overrides the approval profile for these folders.',
-  blockedRoots: 'Always blocked, regardless of other rules.',
-  apps: 'Matches apps by executable path.',
-  pathFlags: {
-    read: 'Read files in this folder',
-    write: 'Create and edit files here',
-    delete: 'Delete files here',
-    launch: 'Run programs from here',
-    require_confirmation: 'Ask me first, every time',
-    enabled: 'Rule is active',
-  },
-  appFlags: {
-    launch_allowed: 'Start this app',
-    uia_allowed: 'Read and control its window',
-    screen_fallback_allowed: 'Click by pixel if needed',
-    require_confirmation: 'Ask me first, every time',
-    enabled: 'Rule is active',
   },
 } as const
 

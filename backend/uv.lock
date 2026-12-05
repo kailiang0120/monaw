@@ -1181,7 +1181,7 @@ wheels = [
 
 [[package]]
 name = "monaw-backend"
-version = "1.2.0"
+version = "1.2.1"
 source = { virtual = "." }
 dependencies = [
     { name = "aiosqlite" },
@@ -1212,6 +1212,7 @@ dependencies = [
     { name = "pywinauto", marker = "sys_platform == 'win32'" },
     { name = "pyyaml" },
     { name = "referencing" },
+    { name = "regex" },
     { name = "scrapling" },
     { name = "sse-starlette" },
     { name = "tavily-python" },
@@ -1261,6 +1262,7 @@ requires-dist = [
     { name = "pywinauto", marker = "sys_platform == 'win32'", specifier = ">=0.6.8" },
     { name = "pyyaml", specifier = ">=6.0.0" },
     { name = "referencing", specifier = ">=0.30.0" },
+    { name = "regex", specifier = ">=2024.11.6" },
     { name = "scrapling", specifier = ">=0.4.8,<0.5.0" },
     { name = "sse-starlette", specifier = ">=2.1.0" },
     { name = "tavily-python", specifier = ">=0.5.0" },

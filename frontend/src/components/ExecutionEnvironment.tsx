@@ -21,11 +21,11 @@ export function ExecutionEnvironment({ environment }: { environment?: Environmen
   const onHost = runsOnHost(environment)
   return (
     <div
-      className={`my-2 space-y-1 rounded-lg border p-2 text-[11px] leading-relaxed text-neutral-300 ${onHost ? 'border-amber-400/30 bg-amber-400/[0.06]' : 'border-white/10'}`}
+      className={`my-2 space-y-1 rounded-lg border p-2 text-[11px] leading-relaxed text-st-text-muted ${onHost ? 'border-st-warn-border bg-st-warn-soft' : 'border-st-border'}`}
       aria-label="Execution environment"
     >
-      <p className={`flex items-start gap-1.5 font-semibold ${onHost ? 'text-amber-200' : ''}`}>
-        {onHost && <AlertTriangle size={12} className="mt-0.5 shrink-0 text-amber-300" aria-hidden />}
+      <p className={`flex items-start gap-1.5 font-semibold ${onHost ? 'text-st-warn' : ''}`}>
+        {onHost && <AlertTriangle size={12} className="mt-0.5 shrink-0 text-st-warn" aria-hidden />}
         <span>{environment.summary}</span>
       </p>
       <p>Backend: {environment.backend}{environment.shell ? ` · ${environment.shell}` : ''}</p>
@@ -35,9 +35,9 @@ export function ExecutionEnvironment({ environment }: { environment?: Environmen
       <p>{environment.filesystem}</p>
       <p>{environment.network}</p>
       <p>{environment.writes}</p>
-      <p className={environment.always_ask || environment.user_review_only ? 'text-amber-200' : ''}>{approvalText(environment)}</p>
+      <p className={environment.always_ask || environment.user_review_only ? 'text-st-warn' : ''}>{approvalText(environment)}</p>
       {environment.reason && <p>{environment.reason}</p>}
-      <p className="text-neutral-400">{environment.scope}</p>
+      <p className="text-st-text-muted">{environment.scope}</p>
     </div>
   )
 }

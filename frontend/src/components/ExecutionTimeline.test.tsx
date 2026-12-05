@@ -229,4 +229,15 @@ describe('ExecutionTimeline', () => {
     expect(screen.getByText('op-file-write')).toBeInTheDocument()
     expect(screen.queryByText('unrelated-operation')).not.toBeInTheDocument()
   })
+
+  it('renders an error indicator rather than a checkmark for failed runs', () => {
+    const { container } = render(
+      <ExecutionTimeline
+        snapshot={{ ...runningSnapshot, status: 'failed' }}
+        operations={[{ ...verifiedOperation, status: 'failed' }]}
+      />,
+    )
+    expect(container.querySelector('.lucide-check-circle-2')).toBeNull()
+    expect(container.querySelectorAll('.lucide-circle-x').length).toBeGreaterThan(0)
+  })
 })

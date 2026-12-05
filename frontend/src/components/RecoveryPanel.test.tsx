@@ -100,7 +100,7 @@ describe('RecoveryPanel Undo controls', () => {
     const review = await screen.findByRole('button', { name: 'Undo' })
     expect(screen.getAllByText(/Verified/)).toHaveLength(1)
     fireEvent.click(review)
-    const confirmation = await screen.findByRole('group', { name: 'Undo confirmation preview' })
+    await screen.findByRole('group', { name: 'Undo confirmation preview' })
     expect(screen.getByText('C:/workspace/report.txt')).toBeInTheDocument()
     expect(screen.getByLabelText('Undo text diff for C:/workspace/report.txt')).toHaveTextContent('+ before')
     expect(screen.getByText(/expires in 5 minutes/)).toBeInTheDocument()

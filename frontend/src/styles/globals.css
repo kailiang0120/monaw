@@ -97,6 +97,33 @@ button.context-usage-ring:focus-visible {
   rotate: 90deg;
 }
 
+.bg-accent .message-fold-label::before {
+  background-color: currentColor;
+}
+
+.user-bubble-chip {
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--st-on-accent);
+}
+
+.user-bubble-chip:hover {
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.user-bubble-media {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.16);
+  color: var(--st-on-accent);
+}
+
+.user-bubble-media:hover {
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.user-bubble-media-frame {
+  background: rgba(0, 0, 0, 0.24);
+}
+
 /* ============================================================================
    Design tokens
    ----------------------------------------------------------------------------
@@ -107,6 +134,7 @@ button.context-usage-ring:focus-visible {
 
 @layer base {
   :root {
+    --st-font-sans: 'Geist Sans', 'Inter', system-ui, sans-serif;
     --control-height: 2.125rem;
     /* Preserve brand artwork on a neutral tile in either theme. */
     --st-brand-surface: #ffffff;
@@ -116,7 +144,7 @@ button.context-usage-ring:focus-visible {
   .theme-dark {
     --st-bg: #262624;
     --st-bg-nav: #1e1d1b;
-    /* Must match TITLE_BAR_OVERLAY.dark in electron/main.js. */
+    /* Must match APP_THEME_COLORS.dark in electron/main.js. */
     --st-appbar: #1a1917;
     --st-surface: #2f2e2b;
     --st-surface-hover: #37352f;
@@ -124,7 +152,7 @@ button.context-usage-ring:focus-visible {
     --st-surface-sunken: #1b1a18;
 
     --st-border: rgba(255, 255, 255, 0.08);
-    --st-border-strong: rgba(255, 255, 255, 0.17);
+    --st-border-strong: rgba(255, 255, 255, 0.14);
 
     --st-text: #f2f0ea;
     --st-text-muted: #b2afa5;
@@ -140,6 +168,10 @@ button.context-usage-ring:focus-visible {
     --st-ok: #83cc6d;
     --st-ok-soft: rgba(110, 200, 100, 0.14);
     --st-ok-border: rgba(110, 200, 100, 0.32);
+
+    --st-info: #7ab3f5;
+    --st-info-soft: rgba(96, 165, 250, 0.14);
+    --st-info-border: rgba(96, 165, 250, 0.34);
 
     --st-warn: #e6b665;
     --st-warn-soft: rgba(220, 160, 70, 0.14);
@@ -159,30 +191,34 @@ button.context-usage-ring:focus-visible {
   .theme-light {
     --st-bg: #faf9f5;
     --st-bg-nav: #f0eee6;
-    /* Must match TITLE_BAR_OVERLAY.light in electron/main.js. */
+    /* Must match APP_THEME_COLORS.light in electron/main.js. */
     --st-appbar: #ecebe3;
     --st-surface: #ffffff;
     --st-surface-hover: #f4f2ea;
     --st-surface-muted: #f4f2ea;
     --st-surface-sunken: #f2f0e8;
 
-    --st-border: rgba(30, 28, 24, 0.1);
-    --st-border-strong: rgba(30, 28, 24, 0.2);
+    --st-border: rgba(30, 28, 24, 0.14);
+    --st-border-strong: rgba(30, 28, 24, 0.24);
 
     --st-text: #1f1e1b;
     --st-text-muted: #5f5d56;
-    --st-text-faint: #85827a;
+    --st-text-faint: #6e6b63;
 
     --st-accent: #4f7a2b;
     --st-accent-hover: #416523;
     --st-accent-text: #3a5f1e;
-    --st-accent-soft: rgba(79, 122, 43, 0.11);
-    --st-accent-border: rgba(79, 122, 43, 0.3);
+    --st-accent-soft: rgba(79, 122, 43, 0.13);
+    --st-accent-border: rgba(79, 122, 43, 0.36);
     --st-on-accent: #ffffff;
 
     --st-ok: #2f6b1d;
     --st-ok-soft: rgba(79, 122, 43, 0.12);
     --st-ok-border: rgba(79, 122, 43, 0.3);
+
+    --st-info: #1d5fa7;
+    --st-info-soft: rgba(29, 95, 167, 0.1);
+    --st-info-border: rgba(29, 95, 167, 0.32);
 
     --st-warn: #8a5a12;
     --st-warn-soft: rgba(190, 130, 30, 0.13);
@@ -207,6 +243,10 @@ button.context-usage-ring:focus-visible {
 
   * {
     box-sizing: border-box;
+  }
+
+  *, ::before, ::after {
+    border-color: var(--st-border);
   }
 
   html, body, #root {
@@ -236,6 +276,11 @@ button.context-usage-ring:focus-visible {
     color: var(--st-text-faint) !important;
   }
 
+  .theme-dark input[type="checkbox"],
+  .theme-light input[type="checkbox"] {
+    accent-color: var(--st-accent);
+  }
+
 }
 
 @layer components {
@@ -257,20 +302,6 @@ button.context-usage-ring:focus-visible {
     box-shadow: var(--st-shadow);
   }
 
-  .panel-muted {
-    background: var(--st-surface-muted);
-    border: 1px solid var(--st-border);
-  }
-
-  .live-surface {
-    background: var(--st-surface-muted);
-    border: 1px solid var(--st-border);
-  }
-
-  .context-ring-hole {
-    background: var(--st-surface);
-  }
-
   .chat-surface {
     --chat-background: var(--st-bg-nav);
     background: var(--chat-background);
@@ -284,20 +315,6 @@ button.context-usage-ring:focus-visible {
       color-mix(in srgb, var(--chat-background) 34%, transparent) 72%,
       transparent 100%
     );
-  }
-
-  .live-shimmer {
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      var(--st-accent-soft) 50%,
-      transparent 100%
-    );
-  }
-
-  .narration-accent {
-    background: linear-gradient(180deg, var(--st-accent-text) 0%, var(--st-accent) 100%);
-    box-shadow: 0 0 8px var(--st-accent-soft);
   }
 
   /* -------------------------------------------------------------- controls --- */
@@ -317,6 +334,8 @@ button.context-usage-ring:focus-visible {
 
   .chat-composer-input {
     color: var(--st-text);
+    field-sizing: content;
+    max-block-size: 180px;
   }
 
   .chat-composer-input::placeholder {
@@ -352,16 +371,6 @@ button.context-usage-ring:focus-visible {
     outline: none;
     border-color: var(--st-accent-border);
     box-shadow: 0 0 0 3px var(--st-focus);
-  }
-
-  .runtime-limit-input {
-    appearance: textfield;
-  }
-
-  .runtime-limit-input::-webkit-inner-spin-button,
-  .runtime-limit-input::-webkit-outer-spin-button {
-    margin: 0;
-    appearance: none;
   }
 
   .ghost-button {
@@ -403,172 +412,6 @@ button.context-usage-ring:focus-visible {
   .section-label {
     color: var(--st-text-faint);
     @apply text-[10px] font-semibold uppercase tracking-[0.12em];
-  }
-
-  /* --------------------------------------------------------------- scroll --- */
-
-  .settings-scroll-area {
-    scrollbar-gutter: stable;
-  }
-
-  /* ============================================================================
-     Utility-class remapping
-     ----------------------------------------------------------------------------
-     Components across the app style themselves with Tailwind's neutral/white
-     utilities. Rather than rewrite every call site, the theme re-points those
-     utilities at the token ramp above. Keep this list in sync with the tokens,
-     not with individual components.
-     ========================================================================== */
-
-  .theme-dark [class*="bg-[#11100f]"],
-  .theme-dark [class*="bg-[#121110]"],
-  .theme-dark [class*="bg-[#141312]"],
-  .theme-light [class*="bg-[#11100f]"],
-  .theme-light [class*="bg-[#121110]"],
-  .theme-light [class*="bg-[#141312]"] {
-    background-color: var(--st-bg-nav) !important;
-  }
-
-  .theme-dark [class*="bg-[#171615]"],
-  .theme-light [class*="bg-[#171615]"] {
-    background-color: var(--st-surface) !important;
-  }
-
-  .theme-dark [class*="bg-white/"],
-  .theme-dark [class*="bg-white\\["],
-  .theme-light [class*="bg-white/"],
-  .theme-light [class*="bg-white\\["] {
-    background-color: var(--st-surface-sunken) !important;
-  }
-
-  .theme-dark [class*="bg-black/"],
-  .theme-dark [class*="bg-black\\["],
-  .theme-light [class*="bg-black/"],
-  .theme-light [class*="bg-black\\["] {
-    background-color: var(--st-surface-sunken) !important;
-  }
-
-  .theme-dark [class*="border-white/"],
-  .theme-dark [class*="border-white\\["],
-  .theme-light [class*="border-white/"],
-  .theme-light [class*="border-white\\["] {
-    border-color: var(--st-border) !important;
-  }
-
-  .theme-dark [class*="divide-white/"] > * + *,
-  .theme-light [class*="divide-white/"] > * + * {
-    border-color: var(--st-border) !important;
-  }
-
-  .theme-dark [class*="text-neutral-100"],
-  .theme-dark [class*="text-neutral-200"],
-  .theme-light [class*="text-neutral-100"],
-  .theme-light [class*="text-neutral-200"] {
-    color: var(--st-text) !important;
-  }
-
-  .theme-dark [class*="text-neutral-300"],
-  .theme-dark [class*="text-neutral-400"],
-  .theme-light [class*="text-neutral-300"],
-  .theme-light [class*="text-neutral-400"] {
-    color: var(--st-text-muted) !important;
-  }
-
-  .theme-dark [class*="text-neutral-500"],
-  .theme-dark [class*="text-neutral-600"],
-  .theme-dark [class*="text-neutral-700"],
-  .theme-dark [class*="text-neutral-800"],
-  .theme-light [class*="text-neutral-500"],
-  .theme-light [class*="text-neutral-600"],
-  .theme-light [class*="text-neutral-700"],
-  .theme-light [class*="text-neutral-800"] {
-    color: var(--st-text-faint) !important;
-  }
-
-  .theme-dark [class*="text-accent-light"],
-  .theme-light [class*="text-accent-light"] {
-    color: var(--st-accent-text) !important;
-  }
-
-  .theme-dark [class*="border-accent"],
-  .theme-light [class*="border-accent"] {
-    border-color: var(--st-accent-border) !important;
-  }
-
-  .theme-dark [class*="bg-accent/"],
-  .theme-light [class*="bg-accent/"] {
-    background-color: var(--st-accent-soft) !important;
-  }
-
-  .theme-dark .bg-accent:not([class*="bg-accent/"]),
-  .theme-light .bg-accent:not([class*="bg-accent/"]) {
-    background-color: var(--st-accent) !important;
-    color: var(--st-on-accent) !important;
-  }
-
-  .theme-dark input[type="checkbox"],
-  .theme-light input[type="checkbox"] {
-    accent-color: var(--st-accent);
-  }
-
-  /* ---------------------------------------------------------- semantic ---- */
-
-  .status-pill[class*="border-emerald"],
-  .status-pill[class*="border-green"] {
-    background-color: var(--st-ok-soft) !important;
-    border-color: var(--st-ok-border) !important;
-    color: var(--st-ok) !important;
-  }
-
-  [class*="text-emerald-200"],
-  [class*="text-emerald-300"],
-  [class*="text-emerald-400"],
-  [class*="text-green-400"] {
-    color: var(--st-ok) !important;
-  }
-
-  [class*="bg-emerald-400/"],
-  [class*="bg-emerald-500/"],
-  [class*="bg-green-900/"] {
-    background-color: var(--st-ok-soft) !important;
-  }
-
-  [class*="border-emerald-400/"],
-  [class*="border-emerald-500/"],
-  [class*="border-green-700/"] {
-    border-color: var(--st-ok-border) !important;
-  }
-
-  [class*="text-amber-200"],
-  [class*="text-amber-300"],
-  [class*="text-amber-400"] {
-    color: var(--st-warn) !important;
-  }
-
-  [class*="bg-amber-400/"],
-  [class*="bg-amber-500/"] {
-    background-color: var(--st-warn-soft) !important;
-  }
-
-  [class*="border-amber-400/"],
-  [class*="border-amber-500/"] {
-    border-color: var(--st-warn-border) !important;
-  }
-
-  [class*="text-red-200"],
-  [class*="text-red-300"],
-  [class*="text-red-400"] {
-    color: var(--st-danger) !important;
-  }
-
-  [class*="bg-red-400/"],
-  [class*="bg-red-500/"] {
-    background-color: var(--st-danger-soft) !important;
-  }
-
-  [class*="border-red-400/"],
-  [class*="border-red-500/"] {
-    border-color: var(--st-danger-border) !important;
   }
 
   /* ----------------------------------------------------------- markdown --- */
@@ -666,10 +509,6 @@ button.context-usage-ring:focus-visible {
     border-left: 3px solid var(--st-accent-border);
     padding-left: 0.875rem;
     color: var(--st-text-muted);
-  }
-
-  .thinking-trace {
-    color: var(--st-text-faint) !important;
   }
 
   .code-token {
@@ -782,9 +621,9 @@ button.context-usage-ring:focus-visible {
     min-width: 0;
     align-items: center;
     gap: 0.625rem;
-    padding: 0 0.3125rem 0 0.75rem;
+    padding: 0 0.25rem 0 0.625rem;
     border: 1px solid var(--st-border);
-    border-radius: 999px;
+    border-radius: 0.5rem;
     background: var(--st-surface-muted);
     box-shadow: inset 0 1px 0 color-mix(in srgb, var(--st-text) 4%, transparent);
   }
@@ -880,7 +719,7 @@ button.context-usage-ring:focus-visible {
     gap: 0.3125rem;
     padding: 0 0.5625rem;
     border: 1px solid var(--st-border);
-    border-radius: 999px;
+    border-radius: 0.375rem;
     background: var(--st-surface-sunken);
     color: var(--st-text-muted);
     font-size: 11px;
@@ -889,19 +728,31 @@ button.context-usage-ring:focus-visible {
   }
 
   .app-bar-mode:hover {
-    border-color: var(--st-border-strong);
-    color: var(--st-text);
+    filter: brightness(1.08);
   }
 
   .app-bar-mode--default {
     border-color: var(--st-ok-border);
+    background: var(--st-ok-soft);
     color: var(--st-ok);
   }
 
-  .app-bar-mode--full_access {
+  .app-bar-mode--auto_review {
+    border-color: var(--st-info-border);
+    background: var(--st-info-soft);
+    color: var(--st-info);
+  }
+
+  .app-bar-mode--custom {
     border-color: var(--st-warn-border);
     background: var(--st-warn-soft);
     color: var(--st-warn);
+  }
+
+  .app-bar-mode--full_access {
+    border-color: var(--st-danger-border);
+    background: var(--st-danger-soft);
+    color: var(--st-danger);
   }
 
   .app-bar-actions {
@@ -950,10 +801,16 @@ button.context-usage-ring:focus-visible {
 
   @media (prefers-reduced-motion: reduce) {
     .app-bar,
+    .sidebar-surface,
     .app-bar[data-status='working'] .app-bar-status-dot::after,
     .app-bar[data-status='starting'] .app-bar-status-dot {
       animation: none;
       transition: none;
+    }
+
+    .animate-slide-up,
+    .animate-slide-in-panel {
+      animation: none;
     }
   }
 

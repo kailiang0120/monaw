@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Loader2 } from 'lucide-react'
+import { ArrowDown, Loader2 } from 'lucide-react'
 import { MessageBubble } from './MessageBubble'
 import type { Message } from '../hooks/useChat'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../lib/identity'
@@ -47,10 +47,8 @@ interface Props {
   isLoadingOlderHistory?: boolean
   hasMoreHistory?: boolean
   conversationId?: string | null
-  isStreaming?: boolean
   agentName?: string
   onLoadOlderMessages?: () => void
-  onPromptSelect?: (prompt: string) => void // kept for API compat
   /** Shown in an empty chat in place of the idle line, e.g. the first-run guide. */
   emptyState?: ReactNode
   afterMessages?: ReactNode
@@ -69,8 +67,10 @@ export function ChatWindow({
 }: Props) {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const jumpButtonRef = useRef<HTMLButtonElement>(null)
   const scrollFrameRef = useRef<number | null>(null)
   const followLatestRef = useRef(true)
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false)
   const [transcriptViewport, setTranscriptViewport] = useState({
     scrollTop: 0,
     height: VIRTUAL_VIEWPORT_FALLBACK_PX,
@@ -105,11 +105,35 @@ export function ChatWindow({
         : next
     ))
   }, [])
+  const hideJumpToLatest = useCallback((container: HTMLDivElement | null = scrollContainerRef.current) => {
+    if (jumpButtonRef.current && document.activeElement === jumpButtonRef.current) {
+      container?.focus({ preventScroll: true })
+    }
+    setShowJumpToLatest(false)
+  }, [])
   const handleTranscriptScroll = useCallback((container: HTMLDivElement) => {
     const distanceToBottom = container.scrollHeight - container.clientHeight - container.scrollTop
-    followLatestRef.current = distanceToBottom <= 80
+    const isNearBottom = distanceToBottom <= 80
+    followLatestRef.current = isNearBottom
+    if (isNearBottom) hideJumpToLatest(container)
+    else setShowJumpToLatest(true)
     updateTranscriptViewport(container)
-  }, [updateTranscriptViewport])
+  }, [hideJumpToLatest, updateTranscriptViewport])
+
+  const jumpToLatest = useCallback(() => {
+    const container = scrollContainerRef.current
+    if (!container) return
+    followLatestRef.current = true
+    hideJumpToLatest(container)
+    const prefersReducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!prefersReducedMotion && typeof container.scrollTo === 'function') {
+      container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' })
+    } else {
+      container.scrollTop = container.scrollHeight
+    }
+    container.focus({ preventScroll: true })
+  }, [hideJumpToLatest])
 
   useLayoutEffect(() => {
     const container = scrollContainerRef.current
@@ -122,14 +146,22 @@ export function ChatWindow({
   }, [updateTranscriptViewport])
 
   useEffect(() => {
-    if (latestMessageStartsTurn) followLatestRef.current = true
+    if (latestMessageStartsTurn) {
+      followLatestRef.current = true
+      hideJumpToLatest()
+    }
     scheduleFollowLatest()
-  }, [latestMessageId, latestMessageStartsTurn, scheduleFollowLatest])
+  }, [hideJumpToLatest, latestMessageId, latestMessageStartsTurn, scheduleFollowLatest])
 
   useEffect(() => {
     followLatestRef.current = true
+    hideJumpToLatest()
     scheduleFollowLatest()
-  }, [conversationId, scheduleFollowLatest])
+  }, [conversationId, hideJumpToLatest, scheduleFollowLatest])
+
+  useEffect(() => {
+    if (messages.length === 0) hideJumpToLatest()
+  }, [hideJumpToLatest, messages.length])
 
   useEffect(() => {
     const content = contentRef.current
@@ -155,8 +187,8 @@ export function ChatWindow({
       <div className="chat-title-fade pointer-events-none absolute inset-x-0 top-0 z-20 h-8" aria-hidden="true" />
 
       {isLoadingHistory && messages.length === 0 ? (
-        <div className="flex flex-1 select-none flex-col items-center justify-center gap-3 text-neutral-500">
-          <Loader2 size={24} className="animate-spin text-neutral-500" />
+        <div className="flex flex-1 select-none flex-col items-center justify-center gap-3 text-st-text-faint">
+          <Loader2 size={24} className="animate-spin text-st-text-faint" />
           <p className="text-sm font-medium">Loading conversation</p>
         </div>
       ) : messages.length === 0 ? (
@@ -173,8 +205,8 @@ export function ChatWindow({
               />
             </picture>
             <div className="text-center">
-              <p className="text-base font-medium tracking-tight text-neutral-400">{assistantLabel}</p>
-              {!emptyState && <p className="mt-0.5 text-[13px] text-neutral-600">Ready.</p>}
+              <p className="text-base font-medium tracking-tight text-st-text-muted">{assistantLabel}</p>
+              {!emptyState && <p className="mt-0.5 text-[13px] text-st-text-faint">Ready.</p>}
             </div>
             {emptyState}
           </div>
@@ -182,6 +214,7 @@ export function ChatWindow({
       ) : (
         <div
           ref={scrollContainerRef}
+          tabIndex={-1}
           aria-label="Chat transcript"
           onClickCapture={(event) => {
             // Keep the reading position when the user opens or closes older content.
@@ -190,7 +223,7 @@ export function ChatWindow({
             }
           }}
           onScroll={(event) => handleTranscriptScroll(event.currentTarget)}
-          className="flex-1 overflow-y-auto px-4 pb-6 pt-8"
+          className="flex-1 overflow-y-auto px-4 pb-14 pt-8 focus:outline-none"
         >
           <div ref={contentRef} className="mx-auto max-w-3xl">
             {hasMoreHistory && (
@@ -199,7 +232,7 @@ export function ChatWindow({
                   type="button"
                   onClick={onLoadOlderMessages}
                   disabled={isLoadingOlderHistory}
-                  className="inline-flex items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.035] px-3 py-1.5 text-xs font-medium text-neutral-400 transition-colors hover:bg-white/[0.06] hover:text-neutral-200 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-full border border-st-border bg-st-sunken px-3 py-1.5 text-xs font-medium text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isLoadingOlderHistory && <Loader2 size={13} className="animate-spin" />}
                   {isLoadingOlderHistory ? 'Loading earlier' : 'Load earlier messages'}
@@ -214,6 +247,20 @@ export function ChatWindow({
             />
             {afterMessages}
           </div>
+        </div>
+      )}
+
+      {messages.length > 0 && showJumpToLatest && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+          <button
+            ref={jumpButtonRef}
+            type="button"
+            onClick={jumpToLatest}
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-st-border-strong bg-st-surface px-3 py-1.5 text-xs font-medium text-st-text shadow-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+          >
+            <ArrowDown size={13} aria-hidden="true" />
+            Jump to latest
+          </button>
         </div>
       )}
 

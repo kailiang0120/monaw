@@ -46,7 +46,7 @@ jobs:
           MONAW_REQUIRE_BROWSER_TESTS: "1"
           MONAW_HOME: ${{ runner.temp }}/monaw-contract-data
           AGENT_WORKSPACE_DIR: ${{ runner.temp }}/monaw-contract-workspace
-        run: uv run --locked pytest app/agent/tests/test_browser_real_chrome.py app/agent/tests/test_browser_adversarial_submission.py app/agent/tests/test_provider_contracts.py --junitxml=test-results/contracts.xml
+        run: uv run --locked pytest app/agent/tests/test_browser_real_chrome.py app/agent/tests/test_browser_playbook_real_chrome.py app/agent/tests/test_browser_adversarial_submission.py app/agent/tests/test_provider_contracts.py --junitxml=test-results/contracts.xml
       - name: Upload contract report
         if: always()
         uses: actions/upload-artifact@v4

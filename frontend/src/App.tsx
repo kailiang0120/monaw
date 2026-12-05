@@ -9,6 +9,10 @@ import { AccessGrantCard } from './components/AccessGrantCard'
 import { ExecutionDetails } from './components/ExecutionTimeline'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
+import { BookOpen } from 'lucide-react'
+import { PhantomLiveView } from './components/PhantomLiveView'
+import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
+import { CompilePlaybookAction } from './components/CompilePlaybookAction'
 import type { RunAction } from './components/ExecutionTimeline'
 import { useChat } from './hooks/useChat'
 import { useRunController } from './hooks/useRunController'
@@ -106,6 +110,7 @@ export default function App() {
   const [savingWorkspace, setSavingWorkspace] = useState(false)
   const workspaceGenerationRef = useRef(0)
   const [showSettings, setShowSettings] = useState(false)
+  const [showPlaybooks, setShowPlaybooks] = useState(false)
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | undefined>(undefined)
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
   const [scheduledTasksLoaded, setScheduledTasksLoaded] = useState(false)
@@ -123,7 +128,6 @@ export default function App() {
     provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
   })
   const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
-  const [hasGoogleKey, setHasGoogleKey] = useState(false)
   const [savingModelSelection, setSavingModelSelection] = useState(false)
   const [modelSelectionError, setModelSelectionError] = useState('')
   const [composerFocusRequestKey, setComposerFocusRequestKey] = useState(0)
@@ -295,7 +299,6 @@ export default function App() {
         model_name: settings.llm.model_name,
         reasoning_effort: settings.llm.reasoning_effort,
       })
-      setHasGoogleKey(settings.api_keys.has_google_key)
       setAgentName(resolveAgentName(settings.identity?.agent_name))
       setSettingsLoaded(true)
       return true
@@ -513,7 +516,7 @@ export default function App() {
     }
   }
 
-  const handleSend = (text: string, attachments: UploadedAttachment[] = []) => {
+  const handleSend = (text: string, attachments: UploadedAttachment[] = [], playbookId?: string, playbookParameters?: Record<string, unknown>) => {
     if (savingWorkspace) return
     const generation = workspaceGenerationRef.current
     sendMessage(text, attachments, (newConvId) => {
@@ -522,7 +525,7 @@ export default function App() {
       activeConvIdRef.current = newConvId
       setActiveConvId(newConvId)
       loadConversations()
-    }, activeConvId ? undefined : draftWorkspaceDir || undefined)
+    }, activeConvId ? undefined : draftWorkspaceDir || undefined, undefined, playbookId ? { id: playbookId, parameters: playbookParameters } : undefined)
   }
 
   // A new chat gets its id from the server while its first reply runs.
@@ -683,7 +686,7 @@ export default function App() {
         status={!isBackendReady ? 'starting' : isStreaming ? 'working' : 'ready'}
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
-        actions={activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
+        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-secondary st-btn-sm mr-2" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
           legacyUndo={(() => {
                 const run = runController.snapshot
                 const lastMessage = messages[messages.length - 1]
@@ -693,14 +696,14 @@ export default function App() {
                 if (!run || run.status !== 'completed' || isStreaming || lastMessage?.role !== 'assistant'
                     || (lastMessage.runId !== run.run_id && String(run.assistant_message_id ?? '') !== lastMessage.id) || !hasUndo) return null
                 return (
-                  <details className="mb-4 text-xs text-neutral-400">
-                    <summary className="inline-flex cursor-pointer rounded-md border border-white/[0.08] px-2 py-1 hover:text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">Review individual file changes</summary>
-                    <p className="mt-2 text-[11px] text-neutral-500">These controls undo individual supported file operations. They do not restore the entire Run.</p>
+                  <details className="mb-4 text-xs text-st-text-muted">
+                    <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
+                    <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
                     <div className="mt-2"><RecoveryPanel snapshot={run} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
                   </details>
                 )
               })()}
-        />}
+        />}</>}
       />
       <div className="chat-interface relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
@@ -732,26 +735,15 @@ export default function App() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col">
             <ChatWindow
               messages={messages}
               isLoadingHistory={isLoadingHistory}
               isLoadingOlderHistory={isLoadingOlderHistory}
               hasMoreHistory={hasMoreHistory}
               conversationId={activeConvId}
-              isStreaming={isStreaming}
               agentName={agentName}
               onLoadOlderMessages={loadOlderMessages}
-              onPromptSelect={handleSend}
-              afterMessages={executionDetail !== 'simple' ? (
-                <ExecutionDetails
-                  runs={runController.runs} snapshot={runController.snapshot} operations={runController.operations}
-                  events={runController.events} recovery={runController.recovery} detailMode={executionDetail}
-                  loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
-                  busy={runController.refreshing} onSelectRun={runController.selectRun} onAction={handleRunAction}
-                  onResolveOperation={handleOperationResolution} onUndo={handleUndoOperation} onRefresh={runController.refreshRun}
-                />
-              ) : undefined}
               emptyState={showGuide ? (
                 <FirstRunGuide
                   required={readiness.required}
@@ -763,11 +755,30 @@ export default function App() {
                   onDismiss={readiness.modelReady ? dismissGuide : undefined}
                 />
               ) : undefined}
+              afterMessages={<>
+                {executionDetail !== 'simple' && <ExecutionDetails
+                  runs={runController.runs} snapshot={runController.snapshot} operations={runController.operations}
+                  events={runController.events} recovery={runController.recovery} detailMode={executionDetail}
+                  loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
+                  busy={runController.refreshing} onSelectRun={runController.selectRun} onAction={handleRunAction}
+                  onResolveOperation={handleOperationResolution} onUndo={handleUndoOperation} onRefresh={runController.refreshRun}
+                />}
+                {(() => {
+                  const latest = messages[messages.length - 1]
+                  const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
+                  const snapshot = runController.snapshot
+                  const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
+                    && !isStreaming && (latest.runId === snapshot.run_id
+                      || String(snapshot.assistant_message_id ?? '') === latest.id))
+                  if (!matchesRun || !snapshot || !sourcePrompt) return null
+                  return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
+                })()}
+              </>}
             />
             {executionDetail !== 'developer' && runController.snapshot
               && ['interrupted', 'needs_review'].includes(runController.snapshot.status) && (
-              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-amber-200">
-                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40">Review interrupted action</summary>
+              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
+                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
                 <div className="max-h-48 overflow-y-auto pt-2">
                   <RecoveryPanel snapshot={runController.snapshot} operations={runController.operations} recovery={runController.recovery}
                     onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
@@ -810,7 +821,6 @@ export default function App() {
               modelOptions={modelOptions}
               modelCatalogLoading={!isBackendReady || modelCatalogStatus === 'loading'}
               onRetryModelCatalog={() => { void refreshModelCatalog(true) }}
-              hasGoogleKey={hasGoogleKey}
               modelSelectionDisabled={savingModelSelection}
               modelSelectionError={modelSelectionError}
               onModelSelectionChange={handleModelSelectionChange}
@@ -843,6 +853,9 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      <PhantomLiveView run={runController.snapshot} />
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>

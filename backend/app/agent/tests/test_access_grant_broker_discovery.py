@@ -63,6 +63,31 @@ def test_discover_exe_for_alias_finds_docker_desktop_in_known_location(monkeypat
     assert _discover_exe_for_alias("docker desktop") == docker_exe
 
 
+def test_discover_exe_for_alias_does_not_use_docker_for_calculator(monkeypatch):
+    docker_exe = r"C:\Program Files\Docker\Docker\Docker Desktop.exe"
+
+    monkeypatch.setenv("ProgramFiles", r"C:\Program Files")
+    monkeypatch.setenv("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    monkeypatch.setenv("LocalAppData", r"C:\Users\Test\AppData\Local")
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(glob, "glob", lambda *_args, **_kwargs: [])
+    monkeypatch.setitem(__import__("sys").modules, "winreg", None)
+
+    monkeypatch.setattr(os.path, "isfile", lambda path: path == docker_exe)
+
+    assert _discover_exe_for_alias("calculator") is None
+
+
+def test_discover_exe_for_alias_resolves_calculator_to_system_calc(monkeypatch):
+    calc_exe = r"C:\Windows\System32\calc.exe"
+
+    monkeypatch.setenv("SystemRoot", r"C:\Windows")
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(os.path, "isfile", lambda path: path == calc_exe)
+
+    assert _discover_exe_for_alias("calculator") == calc_exe
+
+
 def test_create_grant_ticket_inherits_current_conversation_context():
     token = set_current_conversation_id("conv-grant")
     try:

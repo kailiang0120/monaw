@@ -41,6 +41,7 @@ test('migrates plaintext credentials and never returns them in status', () => {
     openai: true,
     google: false,
     tavily: false,
+    keenable: false,
     telegramBot: true,
   })
   assert.ok(deletedLegacy.includes('openai_api_key'))
@@ -63,6 +64,19 @@ test('fails closed when OS encryption is unavailable', () => {
 
   assert.throws(() => vault.setCredential('openai', 'secret'), /unavailable/)
   assert.throws(() => vault.migrate(), /unavailable/)
+})
+
+test('stores, replaces, and clears Keenable without exposing the key in status', () => {
+  const { values, vault } = harness()
+  vault.setCredential('keenable', 'kn-first')
+  assert.match(values.get('keenable_api_key'), new RegExp(`^${ENCRYPTED_PREFIX}`))
+  assert.equal(vault.status().keenable, true)
+  assert.doesNotMatch(JSON.stringify(vault.status()), /kn-first/)
+  vault.setCredential('keenable', 'kn-replaced')
+  assert.equal(vault.backendPayload().keenable_api_key, 'kn-replaced')
+  vault.deleteCredential('keenable')
+  assert.equal(vault.status().keenable, false)
+  assert.equal(vault.backendPayload().keenable_api_key, undefined)
 })
 
 test('rejects unknown credential ids', () => {

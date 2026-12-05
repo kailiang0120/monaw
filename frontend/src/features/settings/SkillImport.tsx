@@ -1,8 +1,8 @@
 import { useId, useRef, useState } from 'react'
-import { Download, FolderOpen, Loader2, X } from 'lucide-react'
+import { Download, Loader2, X } from 'lucide-react'
 import { inspectSkills, installSkills, type SkillImportPreview } from '../../lib/api/skills'
 import type { AgentSettings } from '../../lib/api/types'
-import { SettingsCard } from '../../components/ui/Panel'
+import { FolderInput, SettingsCard } from '../../components/ui/Panel'
 
 /** Preview and install portable skills without submitting unrelated settings edits. */
 export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSettings, names: string[]) => void }) {
@@ -113,21 +113,23 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
           <form aria-label="Skill source" method="post" onSubmit={(event) => { event.preventDefault(); void inspect() }}>
             <div className="st-row-stacked">
               <label htmlFor={`${fieldId}-source`} className="st-label mb-2 block">GitHub URL or local folder</label>
-              <div className="flex items-center gap-2">
-                <input id={`${fieldId}-source`} name="source" className="st-input min-w-0 flex-1"
-                  value={source} disabled={busy} placeholder="owner/repo or GitHub skill folder URL"
-                  autoCapitalize="none" spellCheck={false} onChange={(event) => {
-                    resetPreview()
-                    setSource(event.target.value)
-                    setFile(null)
-                    if (fileRef.current) fileRef.current.value = ''
-                  }} />
-                {window.electronAPI?.selectDirectory && (
-                  <button type="button" className="st-btn st-btn-secondary shrink-0" disabled={busy} onClick={() => void browse()}>
-                    <FolderOpen size={14} aria-hidden="true" />Browse
-                  </button>
-                )}
-              </div>
+              <FolderInput
+                id={`${fieldId}-source`}
+                name="source"
+                value={source}
+                disabled={busy}
+                mono={false}
+                placeholder="owner/repo or GitHub skill folder URL"
+                autoCapitalize="none"
+                spellCheck={false}
+                onBrowse={window.electronAPI?.selectDirectory ? browse : undefined}
+                onChange={(next) => {
+                  resetPreview()
+                  setSource(next)
+                  setFile(null)
+                  if (fileRef.current) fileRef.current.value = ''
+                }}
+              />
             </div>
             <div className="st-row-stacked">
               <label htmlFor={`${fieldId}-file`} className="st-label mb-2 block">Or import a ZIP or SKILL.md file</label>
@@ -138,7 +140,7 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
                   setSource('')
                 }} />
             </div>
-            <div className="st-skill-import-actions">
+            <div className="st-card-foot flex justify-end">
               <button type="submit" className="st-btn st-btn-primary" disabled={busy}>
                 {busy && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
                 Check source

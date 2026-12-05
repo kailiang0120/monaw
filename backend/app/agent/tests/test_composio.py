@@ -465,19 +465,19 @@ def test_new_provider_identity_isolation_and_key_removal(composio, monkeypatch):
     assert all(item.state == "disconnected" for item in service.store.list())
 
 
-def test_gmail_managed_read_scope_block_is_reported_before_creating_a_session(composio):
-    """Do not launch a consent flow the upstream provider has confirmed cannot succeed."""
+def test_gmail_sign_in_can_be_retried_with_the_registered_manifest(composio):
+    """Let the provider report current authorization availability during sign-in."""
     service, accounts, gateway = composio
     gmail = next(manifest for manifest in MANIFESTS if manifest.id == "gmail")
     service.providers.get("gmail").manifest = gmail
     accounts.save_key("private-project-key")
-    before = list(gateway.calls)
-    with pytest.raises(ConnectorError, match="provider_unavailable"):
-        accounts.start("owner", "gmail")
-    assert gateway.calls == before
-    assert "not approved" in gmail.setup_notice
+    started = accounts.start("owner", "gmail")
+    assert not gmail.setup_notice
+    assert started["authorization_url"] == "https://connect.composio.dev/link/test"
+    assert ("auth", "gmail") in gateway.calls
+    assert any(call[0] == "session" and call[2] == "gmail" for call in gateway.calls)
     assert all(
         manifest.setup_notice
         for manifest in MANIFESTS
-        if manifest.id in {"gmail", "googlecalendar", "googledrive"}
+        if manifest.id in {"googlecalendar", "googledrive"}
     )

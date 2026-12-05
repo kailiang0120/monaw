@@ -359,6 +359,7 @@ def _register_tool_search(registry: ToolRegistry) -> None:
             "execution_mode": "sync_stateless",
             "affinity_group": None,
             "metadata": {
+                "durable_builtin": True,
                 "parallel_safe": False,
                 "resource_locks": ["tool_registry"],
                 "mutates_state": True,

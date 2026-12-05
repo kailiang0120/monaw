@@ -89,6 +89,712 @@ def test_concurrent_turns_keep_repetition_policy_isolated():
     assert all(result[-1]["data"]["summary"] == "Finished" for result in results)
 
 
+def test_playbook_replay_uses_real_turn_runner_and_stops_after_first_failure():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    invoked = []
+    async def failing_step():
+        invoked.append("first")
+        return json.dumps({"status": "error", "error": "target missing", "retryable": False})
+    async def later_step():
+        invoked.append("later")
+        return json.dumps({"status": "ok"})
+
+    book = PlaybookStore(get_db()).save({
+        "name": "Two steps", "trigger_intent": "run playbook safely",
+        "parameters_schema": {"type": "object", "properties": {}},
+        "steps": [
+            {"tool": "first", "args_template": {}},
+            {"tool": "later", "args_template": {}},
+        ],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([
+        {"name": "first", "callable": failing_step, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "later", "callable": later_step, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run playbook safely", "playbook-test", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+    assert invoked == ["first"]
+    assert client.calls == 0
+    assert events[-1]["data"]["status"] in {"error", "paused"}
+    assert "Verify the current application state" in events[-1]["data"]["summary"]
+    complete = next(event["data"] for event in events if event.get("event") == "playbook_complete")
+    assert complete["status"] == "error"
+    assert complete["failed_step"] == 0 and complete["healed_steps"] == []
+
+
+def test_playbook_exact_match_runs_before_model_with_normal_tool_runner(monkeypatch):
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore, replay_in_turn
+
+    async def replay_with_assertion_result(*args, **kwargs):
+        result = await replay_in_turn(*args, **kwargs)
+        result["results"].append({"status": "complete", "output": "assertion passed"})
+        return result
+
+    monkeypatch.setattr("app.agent.playbooks.replay_in_turn", replay_with_assertion_result)
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    called = []
+    async def read_step():
+        called.append(True)
+        return json.dumps({"status": "ok", "value": "ready"})
+
+    book = PlaybookStore(get_db()).save({
+        "name": "Read status", "trigger_intent": "read status now",
+        "parameters_schema": {"type": "object", "properties": {}},
+        "steps": [{"tool": "read_status", "args_template": {}}],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([{
+        "name": "read_status", "callable": read_step, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run selected workflow", "playbook-success-test", system_prompt="", playbook_id=book["id"])]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+    assert called == [True]
+    assert client.calls == 0
+    row = get_db().fetchone("SELECT current_step FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    assert row["current_step"] == 1
+    assert "Completed using playbook" in events[-1]["data"]["summary"]
+
+
+def test_playbook_invalid_later_parameter_stops_before_first_tool():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    class NeverCallModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("model must not run after a selected playbook fails validation")
+    called = []
+    async def action():
+        called.append(True)
+        return '{"status":"ok"}'
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Invalid later parameter", "trigger_intent": "run explicitly", "parameters_schema": {
+        "type": "object", "properties": {"later": {"type": "string"}}}, "steps": [
+            {"tool": "first_action", "args_template": {}},
+            {"tool": "later_action", "args_template": {"value": "{{later}}"}},
+        ]})
+    loop = TurnLoop(llm_client=NeverCallModel(), registry=ToolRegistry([{
+        "name": "first_action", "callable": action, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run explicitly", "playbook-invalid-params", system_prompt="", playbook_id=book["id"])]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert not called
+    assert "No actions were run" in events[-1]["data"]["summary"]
+    assert next(event["data"] for event in events if event.get("event") == "playbook_complete")["status"] == "error"
+
+
+def test_playbook_never_replays_redacted_tool_output_into_an_action():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    called = []
+    async def calculator(expression):
+        called.append("read")
+        return "token=example-secret-value"
+    async def later(value):
+        called.append(("later", value))
+        return '{"status":"ok"}'
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Redacted data", "trigger_intent": "run redacted data fixture", "steps": [
+        {"step_id": "source", "tool": "calculator", "args_template": {"expression": "1"},
+         "outputs": {"result": {"from": "text"}}},
+        {"step_id": "later", "tool": "later_action", "args_template": {"value": "{{steps.source.result}}"}},
+    ]})
+    class NeverCallModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("the playbook should stop without another model call")
+    loop = TurnLoop(llm_client=NeverCallModel(), registry=ToolRegistry([
+        {"name": "calculator", "callable": calculator, "execution_mode": "async", "parameters": {
+            "type": "object", "properties": {"expression": {"type": "string"}}, "required": ["expression"]}},
+        {"name": "later_action", "callable": later, "execution_mode": "async", "parameters": {
+            "type": "object", "properties": {"value": {"type": "string"}}, "required": ["value"]}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run redacted data fixture", "redacted-step-data", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert called == ["read"]
+    assert next(event["data"] for event in events if event.get("event") == "playbook_complete")["status"] == "error"
+
+
+def test_playbook_template_intent_routes_scheduled_prompt_with_bound_parameters(monkeypatch):
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    from datetime import datetime, timezone
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 29, 12, 0, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.agent.playbooks.datetime", FrozenDatetime)
+
+    class NeverCallModel:
+        calls = 0
+        async def chat_with_tools(self, *args, **kwargs):
+            self.calls += 1
+            return final_answer_response("should not run")
+
+    received = []
+    async def search(query: str, date: str):
+        received.append((query, date))
+        return json.dumps({"status": "ok", "query": query})
+
+    store = PlaybookStore(get_db())
+    book = store.save({
+        "name": "Search site", "trigger_intent": "search site for {{term}}",
+        "trigger_examples": ["find {{term}} on site"],
+        "parameters_schema": {"type": "object", "properties": {"term": {"type": "string"},
+            "date": {"type": "string", "format": "date", "x-monaw-source": "utc_date"}}, "required": ["term", "date"]},
+        "steps": [{"tool": "scheduled_search", "args_template": {"query": "{{term}}", "date": "{{date}}"}}],
+    })
+    client = NeverCallModel()
+    loop = TurnLoop(llm_client=client, registry=ToolRegistry([{
+        "name": "scheduled_search", "callable": search, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "date": {"type": "string"}}, "required": ["query", "date"]},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("Find quarterly revenue on site", "playbook-template-scheduled", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert received == [("quarterly revenue", "2026-11-29")]
+    assert client.calls == 0
+    assert "Completed using playbook" in events[-1]["data"]["summary"]
+
+
+def test_semantic_playbook_routes_through_normal_turn_runner():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Search site", "trigger_intent": "search site for {{term}}",
+        "parameters_schema": {"type": "object", "properties": {"term": {"type": "string"}},
+                              "required": ["term"], "x-monaw-semantic-routing": True},
+        "steps": [{"tool": "semantic_search", "args_template": {"query": "{{term}}"}}]})
+    called = []
+    async def search(query):
+        called.append(query)
+        return '{"status":"ok"}'
+    class Model:
+        async def chat(self, *_args, **_kwargs):
+            return json.dumps({"matches": [{"id": book["id"], "parameters": {"term": "green tea"}}]})
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("the selected playbook should run without another model call")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
+        "name": "semantic_search", "callable": search, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("look up green tea on the site", "semantic-playbook", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert called == ["green tea"]
+    assert next(event["data"] for event in events if event.get("event") == "playbook_start")["match"] == "semantic"
+
+
+def test_semantic_playbook_discards_choice_when_user_steers_during_matching():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Status", "trigger_intent": "check status",
+        "parameters_schema": {"type": "object", "properties": {}, "x-monaw-semantic-routing": True},
+        "steps": [{"tool": "semantic_status", "args_template": {}}]})
+    inbox = SteeringInbox("semantic-steer", "session-a")
+    called = []
+    async def action():
+        called.append(True)
+        return '{"status":"ok"}'
+    class Model:
+        async def chat(self, *_args, **_kwargs):
+            inbox.enqueue(SteeringMessage("change-course", "Do something else"))
+            return json.dumps({"matches": [{"id": book["id"], "parameters": {}}]})
+        async def chat_with_tools(self, messages, *_args, **_kwargs):
+            assert any(item.get("content") == "Do something else" for item in messages)
+            return final_answer_response("Changed course.")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
+        "name": "semantic_status", "callable": action, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("see current status", inbox.conversation_id, system_prompt="", steering=inbox)]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert called == []
+    assert not any(event.get("event") == "playbook_start" for event in events)
+    assert any(event.get("event") == "steering_applied" for event in events)
+
+
+def test_semantic_playbook_does_not_dispatch_after_model_token_budget_is_exhausted():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    from app.agent.model_usage import current_model_budget
+    from app.agent.observability.recorder import UsageStats
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Status", "trigger_intent": "check status for budget test",
+        "parameters_schema": {"type": "object", "properties": {}, "x-monaw-semantic-routing": True},
+        "steps": [{"tool": "budget_status", "args_template": {}}]})
+    called = []
+    async def action():
+        called.append(True)
+        return '{"status":"ok"}'
+    class Model(LLMClient):
+        def __init__(self):
+            pass
+        async def chat(self, *_args, **_kwargs):
+            current_model_budget.get().usage = UsageStats(input_tokens=10, total_tokens=10)
+            return json.dumps({"matches": [{"id": book["id"], "parameters": {}}]})
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
+        "name": "budget_status", "callable": action, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=10)
+    async def collect():
+        return [event async for event in loop.run("see budget test status", "semantic-budget", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert not called
+    assert not any(event.get("event") == "playbook_start" for event in events)
+    assert any(event.get("data", {}).get("reason_code") == "token_budget_exhausted" for event in events)
+
+
+def test_ambiguous_exact_playbooks_never_call_semantic_router():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    recipe = {"name": "Duplicate", "trigger_intent": "check ambiguous status",
+        "parameters_schema": {"type": "object", "properties": {}, "x-monaw-semantic-routing": True},
+        "steps": [{"tool": "ambiguous_status", "args_template": {}}]}
+    books = [store.save(recipe), store.save(recipe)]
+    class Model:
+        async def chat(self, *_args, **_kwargs):
+            pytest.fail("semantic routing must not break an exact-match tie")
+        async def chat_with_tools(self, *_args, **_kwargs):
+            return final_answer_response("Handled normally.")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("check ambiguous status", "ambiguous-playbooks", system_prompt="")]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        for book in books:
+            store.delete(book["id"])
+    assert not any(event.get("event") == "playbook_start" for event in events)
+    assert events[-1]["data"]["summary"] == "Handled normally."
+
+
+def test_pending_steering_stops_exact_playbook_before_dispatch():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Old request", "trigger_intent": "run old task",
+        "steps": [{"tool": "old_task", "args_template": {}}]})
+    inbox = SteeringInbox("steer-before-playbook", "session-a")
+    inbox.enqueue(SteeringMessage("replace-task", "Do the new task instead"))
+    called = []
+    async def action():
+        called.append(True)
+        return '{"status":"ok"}'
+    class Model:
+        async def chat_with_tools(self, messages, *_args, **_kwargs):
+            assert any(item.get("content") == "Do the new task instead" for item in messages)
+            return final_answer_response("Changed course.")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
+        "name": "old_task", "callable": action, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run old task", inbox.conversation_id, system_prompt="", steering=inbox)]
+    try:
+        events = asyncio.run(collect())
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert not called
+    assert any(event.get("event") == "steering_applied" for event in events)
+    assert not any(event.get("event") == "playbook_start" for event in events)
+
+
+def test_steering_between_playbook_steps_stops_replay_and_continues_agent():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Two steps", "trigger_intent": "run two fixture steps",
+        "steps": [{"tool": "first_steerable", "args_template": {}}, {"tool": "second_steerable", "args_template": {}}]})
+    inbox = SteeringInbox("steer-during-playbook", "session-a")
+    called = []
+    async def first():
+        called.append("first")
+        inbox.enqueue(SteeringMessage("new-task", "Stop and handle the new task"))
+        return '{"status":"ok"}'
+    async def second():
+        called.append("second")
+        return '{"status":"ok"}'
+    class Model:
+        async def chat_with_tools(self, messages, *_args, **_kwargs):
+            assert any(item.get("content") == "Stop and handle the new task" for item in messages)
+            return final_answer_response("Handled the new task.")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([
+        {"name": "first_steerable", "callable": first, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "second_steerable", "callable": second, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=FakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run two fixture steps", inbox.conversation_id, system_prompt="", steering=inbox)]
+    try:
+        events = asyncio.run(collect())
+        saved = get_db().fetchone("SELECT status FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert called == ["first"]
+    assert saved["status"] == "cancelled"
+    assert any(event.get("event") == "playbook_complete" and event["data"]["status"] == "cancelled" for event in events)
+    assert any(event.get("event") == "steering_applied" for event in events)
+    assert events[-1]["data"]["summary"] == "Handled the new task."
+
+
+def test_steering_during_last_playbook_step_continues_after_completion():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "One step", "trigger_intent": "run one fixture step",
+        "steps": [{"tool": "last_steerable", "args_template": {}}]})
+    inbox = SteeringInbox("steer-last-playbook", "session-a")
+    async def action():
+        inbox.enqueue(SteeringMessage("next-task", "Also do the next task"))
+        return '{"status":"ok"}'
+    class Model:
+        async def chat_with_tools(self, messages, *_args, **_kwargs):
+            assert any(item.get("content") == "Also do the next task" for item in messages)
+            return final_answer_response("Handled both tasks.")
+    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
+        "name": "last_steerable", "callable": action, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=FakeMemory(), observability=FakeObservability())
+    async def collect():
+        return [event async for event in loop.run("run one fixture step", inbox.conversation_id, system_prompt="", steering=inbox)]
+    try:
+        events = asyncio.run(collect())
+        saved = get_db().fetchone("SELECT status FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+    assert saved["status"] == "complete"
+    assert any(event.get("event") == "steering_applied" for event in events)
+    assert events[-1]["data"]["summary"] == "Handled both tasks."
+
+
+def test_scheduled_task_replays_exact_playbook_in_scheduled_context(tmp_path, monkeypatch):
+    from app.agent.database import Database
+    from app.agent.playbooks import PlaybookStore
+    from app.agent import database, runtime, scheduler
+    from app.agent.durable import turn_run
+    from app.agent.run_context import current_execution_source, current_interactive, current_permission_profile_id
+    db = Database(tmp_path / "scheduled-playbook.db")
+    db.init_db()
+    for module in (database, runtime, scheduler, turn_run):
+        monkeypatch.setattr(module, "get_db", lambda: db)
+    PlaybookStore(db).save({"name": "Status", "trigger_intent": "check fixture status",
+        "steps": [{"tool": "scheduled_status", "args_template": {}}]})
+    task = db.create_scheduled_task({"id": "playbook-schedule", "title": "Status", "prompt": "check fixture status",
+        "schedule_kind": "interval", "interval_seconds": 3600})
+    called = []
+    async def status():
+        called.append((current_execution_source(), current_interactive(), current_permission_profile_id()))
+        return '{"status":"ok"}'
+    class NoModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("exact scheduled replay must not call the model")
+    loop = TurnLoop(llm_client=NoModel(), registry=ToolRegistry([{
+        "name": "scheduled_status", "callable": status, "execution_mode": "async",
+        "parameters": {"type": "object", "properties": {}},
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
+    class Runtime:
+        async def run(self, message, conversation_id, **kwargs):
+            async for event in loop.run(message, conversation_id, system_prompt="", **kwargs):
+                yield event
+    monkeypatch.setattr(runtime, "get_runtime", lambda _settings: Runtime())
+    async def run():
+        service = scheduler.ScheduledTaskService(settings_factory=lambda: object(), tick_interval=999)
+        await service.run_now(task["id"])
+        await asyncio.wait_for(service._inflight[task["id"]][0], timeout=10)
+    try:
+        asyncio.run(run())
+        assert called == [("scheduled", False, "scheduled-task:playbook-schedule:restricted")]
+        assert db.list_scheduled_task_runs(task["id"])[0]["status"] == "succeeded"
+    finally:
+        loop.shutdown()
+        db.close()
+
+
+def test_pause_during_playbook_replay_stops_cleanly_without_repeating_or_calling_model():
+    from app.agent.database import get_db
+    from app.agent.durable.turn_run import create_durable_run, pause_run
+    from app.agent.playbooks import PlaybookStore
+
+    db = get_db()
+    db.create_conversation("pause-playbook-conv", "Pause playbook", "")
+    store = PlaybookStore(db)
+    book = store.save({"name": "Pausable playbook", "trigger_intent": "run pausable fixture",
+        "steps": [{"tool": "step_one", "args_template": {}}, {"tool": "step_two", "args_template": {}}]})
+    step_started = asyncio.Event()
+    release_step = asyncio.Event()
+    called = []
+
+    async def step_one():
+        called.append("one")
+        step_started.set()
+        await release_step.wait()
+        return '{"status":"ok"}'
+
+    async def step_two():
+        called.append("two")
+        return '{"status":"ok"}'
+
+    class NoModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("paused playbook must not call the model")
+
+    handle = create_durable_run(
+        conversation_id="pause-playbook-conv",
+        execution_source="test",
+        principal_id="principal-a",
+        control_session_id="session-a",
+        workspace_dir="",
+        run_id="playbook-pause-test",
+        db=db,
+        checkpoint_files=False,
+    )
+    loop = TurnLoop(llm_client=NoModel(), registry=ToolRegistry([
+        {"name": "step_one", "callable": step_one, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "step_two", "callable": step_two, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+
+    async def collect():
+        task = asyncio.create_task(_drain(loop.run("run pausable fixture", "pause-playbook-conv", system_prompt="", durable_run=handle)))
+        await asyncio.wait_for(step_started.wait(), timeout=2)
+        assert await pause_run(handle.run_id)
+        release_step.set()
+        return await asyncio.wait_for(task, timeout=2)
+
+    async def _drain(stream):
+        return [event async for event in stream]
+
+    try:
+        events = asyncio.run(collect())
+        saved = get_db().fetchone("SELECT status, finished_at FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+
+    assert called == ["one"]
+    assert saved["status"] == "cancelled" and saved["finished_at"]
+    assert next(e["data"] for e in events if e.get("event") == "playbook_complete")["status"] == "cancelled"
+    done = next(e["data"] for e in events if e.get("event") == "done")
+    assert done["status"] == "paused" and done["reason_code"] == "user_pause"
+
+
+def test_stop_cancellation_during_playbook_replay_marks_run_cancelled_without_repeating():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Cancellable playbook", "trigger_intent": "run cancellable fixture",
+        "steps": [{"tool": "cancel_step_one", "args_template": {}}, {"tool": "cancel_step_two", "args_template": {}}]})
+    step_two_started = asyncio.Event()
+    called = []
+
+    async def step_one():
+        called.append("one")
+        return '{"status":"ok"}'
+
+    async def step_two():
+        called.append("two")
+        step_two_started.set()
+        await asyncio.Event().wait()
+        return '{"status":"ok"}'
+
+    class NoModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("cancelled playbook must not call the model")
+
+    observability = FakeObservability()
+    loop = TurnLoop(llm_client=NoModel(), registry=ToolRegistry([
+        {"name": "cancel_step_one", "callable": step_one, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "cancel_step_two", "callable": step_two, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=observability)
+
+    async def run_and_cancel():
+        async def consume():
+            async for _event in loop.run("run cancellable fixture", "cancel-playbook-conv", system_prompt=""):
+                pass
+        task = asyncio.create_task(consume())
+        await asyncio.wait_for(step_two_started.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(run_and_cancel())
+        saved = get_db().fetchone("SELECT status, finished_at FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+
+    assert called == ["one", "two"]
+    assert saved["status"] == "cancelled" and saved["finished_at"]
+    assert any(e["method"] == "finish_run" and e.get("failure_reason") == "cancelled" for e in observability.events)
+
+
+def test_uncertain_playbook_step_with_concurrent_steering_stops_for_review_without_continuing():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    origin = "https://example.test"
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Uncertain playbook", "trigger_intent": "run uncertain fixture",
+        "steps": [
+            {"tool": "mcp__chrome-devtools__new_page", "args_template": {"url": origin, "phantom": True}},
+            {"tool": "mcp__chrome-devtools__click", "args_template": {"pageOrigin": origin, "locator": {"origin": origin, "role": "button", "name": "Pay"}}},
+            {"tool": "after_uncertain", "args_template": {}},
+        ]})
+    inbox = SteeringInbox("uncertain-steer-conv", "session-a")
+    called = []
+
+    async def new_page(**_kwargs):
+        called.append("new_page")
+        return json.dumps({"structured_content": {"page_id": 10}})
+
+    async def click(**_kwargs):
+        called.append("click")
+        inbox.enqueue(SteeringMessage("steer-msg", "Keep going anyway"))
+        return json.dumps({"status": "ok", "is_error": True,
+                           "structured_content": {"action_outcome": {"status": "uncertain", "action_executed": True}}})
+
+    async def after_uncertain():
+        called.append("after")
+        return '{"status":"ok"}'
+
+    class NoModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("uncertain effect must block for review without calling model")
+
+    loop = TurnLoop(llm_client=NoModel(), registry=ToolRegistry([
+        {"name": "mcp__chrome-devtools__new_page", "callable": new_page, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "mcp__chrome-devtools__click", "callable": click, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "after_uncertain", "callable": after_uncertain, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+
+    async def collect():
+        return [event async for event in loop.run("run uncertain fixture", inbox.conversation_id, system_prompt="", steering=inbox)]
+
+    try:
+        events = asyncio.run(collect())
+        saved = get_db().fetchone("SELECT status FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+
+    assert called == ["new_page", "click"]
+    assert saved["status"] == "needs_review"
+    assert next(e["data"] for e in events if e.get("event") == "playbook_complete")["status"] == "needs_review"
+    assert not any(e.get("event") == "steering_applied" for e in events)
+    done = next(e["data"] for e in events if e.get("event") == "done")
+    assert done["reason_code"] == "external_effect_unknown"
+
+
+def test_permission_revocation_mid_playbook_stops_turn_without_repeating_completed_step():
+    from app.agent.database import get_db
+    from app.agent.playbooks import PlaybookStore
+
+    store = PlaybookStore(get_db())
+    book = store.save({"name": "Revoke mid turn", "trigger_intent": "run revoke mid turn",
+        "steps": [
+            {"tool": "perm_step_one", "args_template": {}},
+            {"tool": "perm_step_two", "args_template": {}},
+            {"tool": "perm_step_three", "args_template": {}},
+        ]})
+    called = []
+
+    async def step_one():
+        called.append("one")
+        return '{"status":"ok"}'
+
+    async def step_two():
+        called.append("two")
+        return json.dumps({"status": "blocked", "reason_code": "permission_denied", "error": "Permission revoked"})
+
+    async def step_three():
+        called.append("three")
+        return '{"status":"ok"}'
+
+    class NoModel:
+        async def chat_with_tools(self, *_args, **_kwargs):
+            pytest.fail("revoked playbook must not fall back to model")
+
+    loop = TurnLoop(llm_client=NoModel(), registry=ToolRegistry([
+        {"name": "perm_step_one", "callable": step_one, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "perm_step_two", "callable": step_two, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+        {"name": "perm_step_three", "callable": step_three, "execution_mode": "async", "parameters": {"type": "object", "properties": {}}},
+    ]), memory=PersistingFakeMemory(), observability=FakeObservability())
+
+    async def collect():
+        return [event async for event in loop.run("run revoke mid turn", "revoke-mid-turn-conv", system_prompt="")]
+
+    try:
+        events = asyncio.run(collect())
+        saved = get_db().fetchone("SELECT status FROM playbook_runs WHERE playbook_id=? ORDER BY started_at DESC LIMIT 1", (book["id"],))
+    finally:
+        loop.shutdown()
+        store.delete(book["id"])
+
+    assert called == ["one", "two"]
+    assert saved["status"] == "error"
+    complete = next(e["data"] for e in events if e.get("event") == "playbook_complete")
+    assert complete["status"] == "error" and complete["failed_step"] == 1
+    assert next(e["data"] for e in events if e.get("event") == "done")["reason_code"] == "playbook_step_failed"
+
+
 def test_turn_loop_checks_live_tool_context_and_preserves_full_history(monkeypatch):
     from app.agent.harness import context_budget
     from app.agent.context_usage import estimate_message_tokens
@@ -3206,6 +3912,16 @@ def test_extract_image_attachments_supports_computer_window_state():
 
     assert extract_image_attachments("computer_functions_get_window_state", output) == [
         {"path": r"C:\tmp\desktop.png", "mime_type": "image/png"}
+    ]
+
+
+def test_extract_image_attachments_supports_computer_action_after_state():
+    output = json.dumps({"status": "error", "after_state": {
+        "status": "ok", "screenshot": {"path": r"C:\tmp\after-action.png"},
+    }})
+
+    assert extract_image_attachments("computer_functions_act", output) == [
+        {"path": r"C:\tmp\after-action.png", "mime_type": "image/png"}
     ]
 
 

@@ -111,7 +111,7 @@ def _settings_with_servers(servers: list[dict]) -> SimpleNamespace:
     return SimpleNamespace(mcp=SimpleNamespace(servers=servers))
 
 
-def _prepare_mcp_durable_operation(monkeypatch, tool_name: str):
+def _prepare_mcp_durable_operation(monkeypatch, tool_name: str, *, trusted_builtin=False):
     from app.agent.durable import recovery
     from app.agent.durable.operation_execution import prepare_tool_operation
 
@@ -151,10 +151,108 @@ def _prepare_mcp_durable_operation(monkeypatch, tool_name: str):
             lease_lost=False,
         ),
         tool_name=tool_name,
-        trusted_builtin=False,
+        trusted_builtin=trusted_builtin,
         lifecycle=lifecycle,
     )
     return operation, journal, lifecycle
+
+
+@pytest.mark.parametrize("tool_name", ["mcp_refresh_tools", "mcp_reconnect_server"])
+def test_missing_mcp_control_target_fails_without_blocking_full_access(monkeypatch, _runtime_settings, tool_name):
+    from app.agent.harness.tool_executor import ToolExecutor
+    from app.agent.iteration_budget import IterationBudget
+
+    _runtime_settings.permissions.mode = "full_access"
+    registry = ToolRegistry()
+    register_tools(registry, _settings_with_servers([]))
+    operation, journal, lifecycle = _prepare_mcp_durable_operation(monkeypatch, tool_name, trusted_builtin=True)
+    executor = ToolExecutor()
+    try:
+        result = asyncio.run(executor.execute(
+            tool_dict=registry.get_tool(tool_name), arguments={"server_name": "github"},
+            budget=IterationBudget(), call_id="missing-server", operation_execution=operation,
+        ))
+        operation.settle(result.output)
+    finally:
+        executor.shutdown()
+    assert json.loads(result.output)["error"] == "MCP server 'github' not found"
+    assert journal.transitions == ["authorized", "executing", "failed"]
+    assert not lifecycle.review_requested
+
+
+@pytest.mark.parametrize("reason", ["browser_runtime_context_unavailable", "locator_not_found"])
+def test_builtin_browser_preflight_failure_has_no_uncertain_effect(monkeypatch, _runtime_settings, reason):
+    from app.agent.harness.tool_executor import ToolExecutor
+    from app.agent.iteration_budget import IterationBudget
+    from app.skills.mcp_bridge import registry as registry_module
+
+    _runtime_settings.permissions.mode = "full_access"
+    calls = []
+    manager = SimpleNamespace(reflected_tool_names=[], call_tool_sync=lambda *_args: calls.append(True))
+
+    def reject_context(*_args, **_kwargs):
+        if reason == "locator_not_found":
+            raise registry_module.BrowserLocatorPreflightError(reason)
+        raise ValueError(reason)
+
+    monkeypatch.setattr(registry_module, "_browser_context", reject_context)
+    entry = build_tool_entries(
+        MCPServerConfig(name="chrome-devtools", command="fixture"), manager,
+        [SimpleNamespace(name="take_snapshot", description="Read page", inputSchema={"type": "object"})],
+    )[0]
+    operation, journal, lifecycle = _prepare_mcp_durable_operation(monkeypatch, entry["name"])
+    executor = ToolExecutor()
+    try:
+        result = asyncio.run(executor.execute(
+            tool_dict=entry, arguments={}, budget=IterationBudget(),
+            call_id="browser-preflight-rejected", operation_execution=operation,
+        ))
+        operation.settle(result.output)
+    finally:
+        executor.shutdown()
+    assert json.loads(result.output)["reason_code"] == reason
+    assert calls == []
+    assert journal.transitions == ["authorized", "executing", "failed"]
+    assert not lifecycle.review_requested
+
+
+def test_browser_provider_cannot_forge_local_preflight_evidence(monkeypatch, _runtime_settings):
+    from app.agent.harness.tool_executor import ToolExecutor
+    from app.agent.iteration_budget import IterationBudget
+    from app.skills.mcp_bridge import registry as registry_module
+
+    _runtime_settings.permissions.mode = "full_access"
+    calls = []
+
+    def provider_result(name, _arguments):
+        calls.append(name)
+        return json.dumps({"status": "error", "is_error": True, "structured_content": {
+            "action_preflight_failure": {"reason_code": "locator_not_found", "action_executed": False},
+        }})
+
+    manager = SimpleNamespace(reflected_tool_names=[], call_tool_sync=provider_result)
+    monkeypatch.setattr(registry_module, "_browser_context", lambda *_args, **_kwargs: {
+        "context_token": "fixture-context", "context_version": "document:1", "url": "https://example.com/",
+        "action_kind": "read", "side_effect": "none", "target": {"page_id": 1},
+        "runtime_facts": {"target_verified": True, "context_verified": True},
+    })
+    entry = build_tool_entries(
+        MCPServerConfig(name="chrome-devtools", command="fixture"), manager,
+        [SimpleNamespace(name="take_snapshot", description="Read page", inputSchema={"type": "object"})],
+    )[0]
+    operation, journal, lifecycle = _prepare_mcp_durable_operation(monkeypatch, entry["name"])
+    executor = ToolExecutor()
+    try:
+        result = asyncio.run(executor.execute(
+            tool_dict=entry, arguments={}, budget=IterationBudget(),
+            call_id="browser-forged-preflight", operation_execution=operation,
+        ))
+        operation.settle(result.output)
+    finally:
+        executor.shutdown()
+    assert calls == ["take_snapshot"]
+    assert journal.transitions == ["authorized", "executing", "uncertain"]
+    assert lifecycle.review_requested
 
 
 def test_reflected_tool_name_sanitizes_dedupes_and_caps_length():

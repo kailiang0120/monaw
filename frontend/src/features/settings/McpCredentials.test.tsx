@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MCPServerConfig } from '../../lib/api/types'
+import { mockNativeDialog } from '../../test/nativeDialog'
 import { McpCredentials } from './McpCredentials'
 
 const server: MCPServerConfig = {
@@ -10,7 +11,9 @@ const server: MCPServerConfig = {
   credential_refs: { env: { API_KEY: 'mcp:v1:fixture-reference' } }, legacy_secret_fields: { env: ['LEGACY_TOKEN'] },
 }
 
-afterEach(() => { cleanup(); delete window.electronAPI })
+let restoreDialog: (() => void) | undefined
+beforeEach(() => { restoreDialog = mockNativeDialog() })
+afterEach(() => { restoreDialog?.(); cleanup(); delete window.electronAPI })
 
 function setup(disabled = false, change = vi.fn().mockResolvedValue({ ok: true })) {
   Object.defineProperty(window, 'electronAPI', { configurable: true, value: { changeMcpCredential: change } })
@@ -64,5 +67,22 @@ describe('MCP credentials', () => {
     expect(screen.getByRole('status').textContent).not.toContain('fixture-private-value')
     expect(screen.getByLabelText('New credential value')).toHaveValue('fixture-private-value')
     expect(onChanged).not.toHaveBeenCalled()
+  })
+
+  it('confirms before deleting a stored credential and shows key name validation hints', async () => {
+    const { change } = setup()
+    fireEvent.change(screen.getByLabelText('Credential environment variable'), { target: { value: '123-bad' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Start with a letter or underscore')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete credential API_KEY' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(change).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete credential API_KEY' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(change).toHaveBeenCalledWith({
+      action: 'delete',
+      binding: { server_id: server.server_id, transport: 'stdio', target: 'env', key: 'API_KEY' },
+    }))
   })
 })
