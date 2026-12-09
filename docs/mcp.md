@@ -105,6 +105,27 @@ Prefer the Settings UI over manual JSON edits.
 
 For the HTTP example, save the server and add `Authorization` with its complete value through **Encrypted credentials**. It is resolved only into that connection's HTTP state.
 
+Example `streamable_http` server (Floo):
+
+Floo is a platform that runs agents' web apps in production: hosting, Postgres, sign-in for people and agents, scheduled jobs, file storage, secrets, and logs, managed through its remote MCP server. See the [Floo MCP guide](https://getfloo.com/docs/guides/mcp) for details.
+
+```json
+{
+  "name": "floo",
+  "enabled": true,
+  "transport": "streamable_http",
+  "url": "https://api.getfloo.com/mcp",
+  "headers": {},
+  "startup_timeout_ms": 8000,
+  "call_timeout_ms": 30000,
+  "reconnect_on_unhealthy": true,
+  "allow_list": [],
+  "description": "Floo - build and run production web apps with your agent: hosting, Postgres, auth, scheduled jobs and storage, managed through MCP."
+}
+```
+
+Save the server, then add `Authorization` with the value `Bearer <your Floo API key>` (your `FLOO_KEY`) through **Encrypted credentials**, the same way as the HTTP example above. Do not put the key in `headers`, the URL, or any other plain field. Once connected, Monaw can use Floo tools such as `list_apps`, `create_app`, `plan_deploy`, and `get_logs` to build and run production web apps.
+
 ## Runtime Lifecycle
 
 When MCP is enabled, Monaw starts enabled servers and lists their tools. For `stdio`, Monaw starts the configured command. For `streamable_http`, Monaw connects to the configured URL.
