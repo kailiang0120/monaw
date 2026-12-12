@@ -2154,6 +2154,178 @@ def test_turn_loop_applies_steering_before_dispatching_a_stale_model_response():
     assert inbox.closed
 
 
+class _QuestionLLM:
+    provider = "openai"
+    model_name = "question-fixture"
+
+    def __init__(self, *questions):
+        self.questions = questions
+        self.requests = []
+
+    async def chat_with_tools(self, messages, tools, system_prompt="", stream_callback=None):
+        index = len(self.requests)
+        self.requests.append((messages, {tool["name"] for tool in tools}, system_prompt))
+        if index == len(self.questions):
+            return LLMResponse(content="Finished.", finish_reason="stop")
+        await stream_callback("Provisional text")
+        return LLMResponse(content="Provisional text", finish_reason="tool_calls", tool_calls=[
+            ToolCallRequest("sibling", "echo_tool", {"text": "stale"}),
+            ToolCallRequest("ask", "request_user_input", self.questions[index]),
+        ])
+
+
+def test_user_input_waits_for_each_answer_and_saves_the_dialogue_once():
+    from app.agent.memory_manager import MemoryManager
+
+    inbox = SteeringInbox("questions", "session")
+    questions = [{"kind": "answer", "question": "Which site?"},
+                 {"kind": "handoff", "question": "Please sign in directly in Chrome."}]
+    llm = _QuestionLLM(*questions)
+    memory = MemoryManager(llm)
+    executed = []
+    registry = ToolRegistry([{"name": "echo_tool", "callable": lambda text: executed.append(text)}])
+    loop = TurnLoop(llm, registry, memory, observability=FakeObservability())
+    answers = ["Example", "Done in Chrome"]
+    request_ids = []
+    events = []
+
+    async def collect():
+        async for event in loop.run("Help me", inbox.conversation_id, system_prompt="", steering=inbox):
+            events.append(event)
+            if event["event"] != "user_input_required":
+                continue
+            index = len(request_ids)
+            assert events[-2] == {"event": "response_preview", "data": {"content": "", "reset": True}}
+            assert inbox.input_request_id and inbox.input_request_id not in request_ids
+            assert event["data"] == {"request_id": inbox.input_request_id, **questions[index]}
+            await asyncio.sleep(0.02)
+            assert len(llm.requests) == index + 1 and not executed
+            if request_ids:
+                with pytest.raises(ValueError, match="no longer waiting"):
+                    inbox.enqueue(SteeringMessage("late", "stale", input_request_id=request_ids[0]))
+            request_ids.append(inbox.input_request_id)
+            reply = SteeringMessage(f"reply-{index}", answers[index], input_request_id=inbox.input_request_id)
+            inbox.enqueue(reply)
+            assert inbox.enqueue(reply) is reply
+            with pytest.raises(ValueError, match="no longer waiting"):
+                inbox.enqueue(SteeringMessage("duplicate", "stale", input_request_id=inbox.input_request_id))
+
+    try:
+        asyncio.run(asyncio.wait_for(collect(), timeout=5))
+    finally:
+        loop.shutdown()
+    assert len(llm.requests) == 3 and not executed and inbox.input_request_id is None
+    assert registry.get_tool("request_user_input") is None
+    assert all("request_user_input" in tools and "request_user_input" in prompt for _, tools, prompt in llm.requests)
+    assert [item["event"] for item in events if item["event"] in {"user_input_required", "steering_applied", "done"}] == [
+        "user_input_required", "steering_applied", "user_input_required", "steering_applied", "done",
+    ]
+    assert events[-1]["data"]["status"] == "complete"
+    for index, (messages, _, _) in enumerate(llm.requests[1:]):
+        assert messages[-1] == {"role": "user", "content": answers[index]}
+        assert {m["call_id"]: json.loads(m["output"])["status"] for m in messages[-3:-1]} == {
+            "ask": "ok", "sibling": "cancelled",
+        }
+    assert [(row["role"], row["content"]) for row in memory._db.get_messages(inbox.conversation_id)] == [
+        ("user", "Help me"), ("assistant", questions[0]["question"]), ("user", "Example"),
+        ("assistant", questions[1]["question"]), ("user", "Done in Chrome"), ("assistant", "Finished."),
+    ]
+
+
+@pytest.mark.parametrize("question", [
+    "What is your pin code?", "Paste the code sent to your phone.", "请输入验证码。", "Masukkan kata laluan.",
+])
+def test_private_step_does_not_request_a_chat_answer(question):
+    from app.agent.harness.user_input import user_input_prompt
+
+    text, kind = user_input_prompt({"kind": "answer", "question": question})
+    assert kind == "handoff"
+    assert question not in text and "Chrome" in text
+
+
+@pytest.mark.parametrize("end", ["stop", "pause", "timeout"])
+def test_pending_user_input_releases_wait_and_preserves_question(end):
+    from types import SimpleNamespace
+    from app.agent.durable.turn_run import pause_run
+
+    inbox = SteeringInbox("waiting", "session")
+    llm = _QuestionLLM({"kind": "answer", "question": "Paste your password here."})
+    memory = FakeMemory()
+    loop = TurnLoop(llm, ToolRegistry([]), memory, max_turn_seconds=0.3 if end == "timeout" else 30,
+                    observability=FakeObservability())
+    run = SimpleNamespace(run_id=inbox.run_id, begin_pause=lambda: None, renew_lease=lambda: None,
+                          finalize=lambda *_: True)
+    events = []
+
+    async def collect():
+        stream = loop.run("Sign in", inbox.conversation_id, system_prompt="", steering=inbox, durable_run=run)
+        async for event in stream:
+            events.append(event)
+            if event["event"] == "user_input_required":
+                if end == "stop":
+                    await stream.aclose()
+                    return
+                if end == "pause":
+                    assert await pause_run(inbox.run_id)
+
+    try:
+        asyncio.run(asyncio.wait_for(collect(), timeout=3))
+    finally:
+        loop.shutdown()
+    assert len(llm.requests) == 1 and inbox.input_request_id is None and inbox.closed
+    [request] = [event["data"] for event in events if event["event"] == "user_input_required"]
+    assert request["kind"] == "handoff" and "Chrome" in request["question"] and "Paste" not in request["question"]
+    assert memory.added_messages[-1][1].count(request["question"]) == 1
+    if end != "stop":
+        assert events[-1]["data"]["status"] == "paused"
+        assert events[-1]["data"]["reason_code"] == ("user_pause" if end == "pause" else "turn_timeout")
+
+
+@pytest.mark.parametrize("source,interactive,has_inbox", [
+    ("telegram", True, True), ("scheduled", False, True), ("desktop", False, True), ("desktop", True, False),
+])
+def test_user_input_hidden_outside_interactive_desktop(source, interactive, has_inbox):
+    from app.agent import run_context
+
+    llm = _QuestionLLM({"kind": "answer", "question": "Which file?"})
+    loop = TurnLoop(llm, ToolRegistry([]), FakeMemory(), observability=FakeObservability())
+    inbox = SteeringInbox("unattended", "session") if has_inbox else None
+
+    async def collect():
+        return [event async for event in loop.run("Inspect", "unattended", system_prompt="", steering=inbox)]
+
+    source_token = run_context.set_current_execution_source(source)
+    interactive_token = run_context.set_current_interactive(interactive)
+    try:
+        events = asyncio.run(asyncio.wait_for(collect(), timeout=3))
+    finally:
+        run_context.reset_current_interactive(interactive_token)
+        run_context.reset_current_execution_source(source_token)
+        loop.shutdown()
+    assert "request_user_input" not in llm.requests[0][1] and "request_user_input" not in llm.requests[0][2]
+    assert not any(event["event"] in {"user_input_required", "tool_start"} for event in events)
+    assert events[-1]["data"]["reason_code"] == "user_input_unavailable"
+
+
+def test_user_input_skips_wait_when_no_round_remains_to_use_the_answer():
+    inbox = SteeringInbox("input-budget", "session")
+    llm = _QuestionLLM({"kind": "answer", "question": "Which file?"})
+    loop = TurnLoop(llm, ToolRegistry([]), FakeMemory(), max_iterations=1, observability=FakeObservability())
+
+    async def collect():
+        return [event async for event in loop.run("Inspect", inbox.conversation_id, system_prompt="", steering=inbox)]
+
+    try:
+        events = asyncio.run(asyncio.wait_for(collect(), timeout=3))
+    finally:
+        loop.shutdown()
+    assert len(llm.requests) == 2
+    assert "request_user_input" in llm.requests[0][1]
+    assert not llm.requests[1][1] and "request_user_input" not in llm.requests[1][2]
+    assert not any(event["event"] == "user_input_required" for event in events)
+    assert events[-1]["data"]["reason_code"] == "iteration_limit_reached_before_more_tools"
+
+
 def test_turn_loop_does_not_save_a_steering_message_that_arrived_too_late():
     inbox = SteeringInbox("conv-steer-late", "session-a")
 

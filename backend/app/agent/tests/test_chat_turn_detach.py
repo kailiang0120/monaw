@@ -10,7 +10,7 @@ import pytest
 
 from app.agent.steering import RunStream, _inboxes, conversation_is_running, sse_chunk
 from app.api.routes import chat as chat_routes
-from app.schemas import ChatRequest, ChatStopRequest
+from app.schemas import ChatRequest, ChatSteerRequest, ChatStopRequest
 from app.security.control_plane import ALL_SCOPES, TOKEN_ISSUER, ControlSession
 
 
@@ -82,6 +82,75 @@ def test_conversation_changes_identify_the_streamed_run(turn, monkeypatch):
         {"conversation_id": "chat-a", "run_id": "run-a", "action": action}
         for action in ("run_started", "messages_changed", "run_finished")
     ]
+
+
+def test_input_reply_is_scoped_to_its_question_and_can_be_retried(turn):
+    from fastapi import HTTPException
+
+    async def scenario():
+        await chat_routes.chat(ChatRequest(message="hi", conversation_id="chat-a", run_id="run-a"), _request())
+        inbox = _inboxes["run-a"]
+        inbox.input_request_id = "question-1"
+        body = ChatSteerRequest(run_id="run-a", message_id="answer-1", input_request_id="question-1", message="Paris")
+        try:
+            with pytest.raises(HTTPException) as wrong_session:
+                await chat_routes.steer_chat(body, _request("someone-else"))
+            assert wrong_session.value.status_code == 409
+            assert not inbox.pending
+            assert (await chat_routes.steer_chat(body, _request()))["status"] == "queued"
+            second = body.model_copy(update={"message_id": "answer-2"})
+            with pytest.raises(HTTPException) as taken:
+                await chat_routes.steer_chat(second, _request())
+            assert taken.value.status_code == 409
+            assert [item.message for item in inbox.drain()] == ["Paris"]
+            inbox.input_request_id = "question-2"
+            assert (await chat_routes.steer_chat(body, _request()))["status"] == "applied"
+            with pytest.raises(HTTPException) as stale:
+                await chat_routes.steer_chat(second, _request())
+            assert stale.value.status_code == 409
+            assert not inbox.pending
+        finally:
+            turn.release.set()
+            await inbox.task
+
+    asyncio.run(scenario())
+
+
+def test_steering_cannot_skip_a_question_or_send_private_handoff_data(turn, monkeypatch):
+    from fastapi import HTTPException
+    from app.schemas import AttachmentRef
+
+    async def scenario():
+        await chat_routes.chat(ChatRequest(message="hi", conversation_id="chat-a", run_id="run-a"), _request())
+        inbox = _inboxes["run-a"]
+        generic = ChatSteerRequest(run_id="run-a", message_id="earlier", message="Earlier instruction")
+        try:
+            assert (await chat_routes.steer_chat(generic, _request()))["status"] == "queued"
+            inbox.drain()
+            inbox.input_request_id = "q1"
+            inbox.input_request_kind = "answer"
+            assert (await chat_routes.steer_chat(generic, _request()))["status"] == "applied"
+            with pytest.raises(HTTPException) as missing:
+                await chat_routes.steer_chat(generic.model_copy(update={"message_id": "late"}), _request())
+            assert missing.value.status_code == 422 and "question" in missing.value.detail
+            inbox.input_request_kind = "handoff"
+            ack = ChatSteerRequest(run_id="run-a", message_id="ack", input_request_id="q1", message="Done in Chrome")
+            with monkeypatch.context() as patch:
+                patch.setattr(chat_routes, "_runtime_attachments", lambda *a, **kw: pytest.fail("unexpected file binding"))
+                for update in ({"input_request_id": None}, {"message": "other text"},
+                               {"attachments": [AttachmentRef(id="private", name="private.png")]}):
+                    with pytest.raises(HTTPException) as blocked:
+                        await chat_routes.steer_chat(ack.model_copy(update=update), _request())
+                    assert blocked.value.status_code == 422
+                    assert not inbox.pending
+            assert (await chat_routes.steer_chat(ack, _request()))["status"] == "queued"
+            assert (await chat_routes.steer_chat(ack, _request()))["status"] == "queued"
+            assert [item.message for item in inbox.drain()] == ["Done in Chrome"]
+        finally:
+            turn.release.set()
+            await inbox.task
+
+    asyncio.run(scenario())
 
 
 def test_closing_the_stream_leaves_the_turn_running(turn):

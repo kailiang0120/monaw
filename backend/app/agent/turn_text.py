@@ -27,7 +27,7 @@ def conversation_title_from_prompt(message: str) -> str:
     return f"{shortened or first_line[:48].rstrip()}…"
 
 
-def completion_protocol_prompt(system_prompt: str) -> str:
+def completion_protocol_prompt(system_prompt: str, *, can_request_input: bool = False) -> str:
     protocol_lines = [
         "## Completion Protocol",
         "- When the task is complete, reply to the user directly. A normal assistant answer finishes the turn.",
@@ -38,6 +38,13 @@ def completion_protocol_prompt(system_prompt: str) -> str:
         "- Do not try to inspect, expand, collapse, click, or control the chat UI, reasoning trace, progress messages, message bubbles, or tool cards. Those are frontend display surfaces, not part of the task.",
         "- Do not claim that you already answered a fresh user question unless the persisted conversation history shows that exact answer.",
     ]
+    if can_request_input:
+        protocol_lines.extend([
+            "- Finish independent steps first. If a necessary decision or fact cannot be obtained from the available context or tools, call request_user_input alone with kind=answer and one specific question. Wait for the user's reply in this run.",
+            "- For sign-in, verification codes, CAPTCHA, or other private steps, use request_user_input with kind=handoff. Tell the user what to do directly in Chrome. Never ask them to paste passwords, codes, or recovery secrets into chat.",
+            "- A question in a normal answer ends the run. Use request_user_input for a blocker that a reply can resolve. Do not use it for routine confirmations, tool approvals, or optional follow-up suggestions.",
+            "- After the user replies, resume the original task. Recheck the current state and continue from verified progress. A reply does not replace an approval or prove that an external action succeeded.",
+        ])
     protocol = "\n".join(protocol_lines)
     return f"{system_prompt}\n\n{protocol}" if system_prompt else protocol
 
@@ -45,7 +52,7 @@ def completion_protocol_prompt(system_prompt: str) -> str:
 TOOL_REPROMPT_MESSAGE = (
     "Your last message described an action you intend to take, but did not call a tool. "
     "Call the next real task tool now. If no action is needed, give the user your final answer directly. "
-    "If you need information or permission from the user, ask for it directly instead of calling an unrelated tool."
+    "For genuinely missing user input, call request_user_input if available. Respect tool approval requirements."
 )
 
 

@@ -50,6 +50,7 @@ class AttachmentRef(BaseModel):
 class ChatSteerRequest(BaseModel):
     run_id: str = Field(..., min_length=1, max_length=64)
     message_id: str = Field(..., min_length=1, max_length=64)
+    input_request_id: str | None = Field(default=None, min_length=1, max_length=64)
     message: str = Field(..., min_length=1, max_length=20000)
     attachments: list[AttachmentRef] = Field(default_factory=list, max_length=8)
 
@@ -68,6 +69,7 @@ class ChatRunOut(BaseModel):
     attachments: list[dict] = Field(default_factory=list)
     started_at: float
     continuation: bool = False
+    user_message_id: int | None = None
 
 
 class ChatSteerResponse(BaseModel):

@@ -520,6 +520,7 @@ class MemoryManager:
         response_duration_ms: int | None = None,
         response_attachments: list[dict] | None = None,
         steering_messages: list[str] | None = None,
+        steering_questions: list[str] | None = None,
         user_attachments: list[dict] | None = None,
         steering_attachments: list[list[dict]] | None = None,
         steering_tool_call_indexes: list[int] | None = None,
@@ -543,11 +544,13 @@ class MemoryManager:
         # before it go in an assistant message above it, the rest in the reply below.
         tool_calls_saved = 0
         for index, steering_message in enumerate(steering_messages or []):
+            question = steering_questions[index] if steering_questions and index < len(steering_questions) else ""
+            cut = tool_calls_saved
             if steering_tool_call_indexes and index < len(steering_tool_call_indexes):
                 cut = min(max(steering_tool_call_indexes[index], tool_calls_saved), len(tool_calls))
-                if cut > tool_calls_saved:
-                    records.append({"role": "assistant", "content": "", "tool_calls": tool_calls[tool_calls_saved:cut]})
-                    tool_calls_saved = cut
+            if question or cut > tool_calls_saved:
+                records.append({"role": "assistant", "content": question, "tool_calls": tool_calls[tool_calls_saved:cut]})
+                tool_calls_saved = cut
             attached = steering_attachments[index] if steering_attachments and index < len(steering_attachments) else []
             records.append({"role": "user", "content": steering_message, "attachments": attached})
         records.append({

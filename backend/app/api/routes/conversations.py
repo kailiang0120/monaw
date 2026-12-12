@@ -295,7 +295,10 @@ async def get_context_usage(conv_id: str):
     runtime_settings = build_runtime_namespace(settings, load_agent_settings(settings))
     runtime = get_runtime(runtime_settings)
     visible_tools = runtime.tool_registry.get_all_tools(visible_only=True)
-    model_tools = visible_tools
+    from app.agent.harness.user_input import USER_INPUT_TOOL
+    from app.agent.runtime import current_autonomy_prompt
+    # Estimate the next interactive desktop request, including its turn-local control.
+    model_tools = [*visible_tools, USER_INPUT_TOOL]
     all_tools = runtime.tool_registry.get_all_tools(visible_only=False)
     visible_names = {str(tool.get("name", "")) for tool in visible_tools}
     hidden_tools = [tool for tool in all_tools if str(tool.get("name", "")) not in visible_names]
@@ -313,12 +316,13 @@ async def get_context_usage(conv_id: str):
     runtime_prompt_text = "\n\n".join(
         part
         for part in [
+            build_identity_prompt(runtime_settings),
             skill_sections.get("runtime_rules", ""),
             skill_sections.get("browser_policy", ""),
             skill_sections.get("computer_use_policy", ""),
-            build_identity_prompt(runtime_settings),
             workspace_prompt,
-            completion_protocol_prompt(""),
+            current_autonomy_prompt(),
+            completion_protocol_prompt("", can_request_input=True),
         ]
         if part
     )

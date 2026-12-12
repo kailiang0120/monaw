@@ -482,11 +482,20 @@ class ToolBatchRunner:
         preview = {"page_id": str(page_id), "origin": page_origin}
 
         async def capture() -> dict:
+            inbox = getattr(self, "steering", None)
+            input_generation = inbox.input_generation if inbox is not None else None
+
+            def input_interrupted_capture() -> bool:
+                return inbox is not None and (
+                    inbox.input_request_id is not None or inbox.input_generation != input_generation
+                )
+
             if (self.lifecycle.outcome is not None or self.lifecycle.pause_requested
+                    or input_interrupted_capture()
                     or str(getattr(getattr(self.lifecycle, "durable_run", None), "run_id", "") or "") != run_id):
                 return {"available": False}
             async with self._browser_capture_lock:
-                if self.lifecycle.outcome is not None or self.lifecycle.pause_requested:
+                if self.lifecycle.outcome is not None or self.lifecycle.pause_requested or input_interrupted_capture():
                     return {"available": False}
                 step_id = "live-frame-" + str(int(time.monotonic() * 1000))
                 tool_name = "mcp__chrome-devtools__capture_live_frame"
@@ -518,7 +527,7 @@ class ToolBatchRunner:
                     )
                     if operation is not None:
                         operation.settle(result.output)
-                if result.status != "ok":
+                if result.status != "ok" or input_interrupted_capture():
                     return {"available": False}
                 try:
                     structured = _browser_preview_content(result.output)

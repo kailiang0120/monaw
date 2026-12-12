@@ -16,8 +16,8 @@ Existing outcomes can be updated using only id, status, evidence_ids, and reason
 Correct an unfinished outcome's mistaken kind with a reason, preserving its criteria and targets.
 Existing work cannot become an answer-only outcome. Add a separate answer outcome for final delivery.
 Reuse recorded evidence. Never repeat or alter completed file edits just to fix task bookkeeping.
-Use status=waiting_user or blocked with a specific reason when information or permission is missing,
-then explain it to the user. Continue preserves the existing task and its criteria.
+Use status=waiting_user or blocked with a specific reason only when work cannot continue in this run.
+Continue preserves the existing task and its criteria.
 Only set new_task=true when the user has explicitly replaced the task with a new request.
 """
 

@@ -28,6 +28,7 @@ from app.agent.observability.ports import ObservabilityPort
 from app.agent.response_attachments import collect_response_attachments, public_runtime_attachments
 from app.agent.run_events import RunEventPublisher
 from app.agent.run_context import (
+    current_execution_source,
     current_interactive,
     reset_current_conversation_id,
     set_current_conversation_id,
@@ -50,6 +51,7 @@ from app.agent.harness.turn_transcript import TurnTranscript
 from app.agent.harness.tool_protocol import ToolCallResult
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.harness.response_policy import TurnResponsePolicy
+from app.agent.harness.user_input import REQUEST_USER_INPUT, USER_INPUT_TOOL, user_input_prompt
 from app.agent.harness.task_tools import TASK_PROTOCOL, TaskToolRegistry
 from app.agent.harness.context_budget import ContextBudgetExceeded
 from app.agent.durable.turn_run import register_active_lifecycle, unregister_active_lifecycle
@@ -80,12 +82,8 @@ def conversation_lock(conversation_id: str) -> asyncio.Lock:
     return _SESSION_LOCKS[conversation_id]
 
 
-async def _model_request_or_pause(request, lifecycle):
-    """Await a model request, or cancel it and return None once a pause is requested.
-
-    A model call has no side effects, so Pause need not wait out a long
-    reasoning call before it reaches a safe point.
-    """
+async def _await_or_pause(request, lifecycle):
+    """Cancel a side-effect-free model request or input wait when paused."""
     request_task = asyncio.ensure_future(request)
     pause_event = getattr(lifecycle, "pause_event", None)
     if not isinstance(pause_event, asyncio.Event):
@@ -93,18 +91,11 @@ async def _model_request_or_pause(request, lifecycle):
     pause_task = asyncio.ensure_future(pause_event.wait())
     try:
         await asyncio.wait({request_task, pause_task}, return_when=asyncio.FIRST_COMPLETED)
-    except asyncio.CancelledError:
+        return request_task.result() if request_task.done() else None
+    finally:
         request_task.cancel()
         pause_task.cancel()
         await asyncio.gather(request_task, pause_task, return_exceptions=True)
-        raise
-    pause_task.cancel()
-    await asyncio.gather(pause_task, return_exceptions=True)
-    if request_task.done():
-        return request_task.result()
-    request_task.cancel()
-    await asyncio.gather(request_task, return_exceptions=True)
-    return None
 
 
 class TurnLoop:
@@ -191,6 +182,7 @@ class TurnLoop:
         _transition = lifecycle.transition
 
         final_text = ""
+        pending_question = ""
         final_attachment_paths: list[str] = []
         streamed_answer_text = ""
         latest_progress_text = ""
@@ -269,6 +261,8 @@ class TurnLoop:
                 emit_progress_message(_put, content)
 
         def _assistant_message_on_cancel() -> str:
+            if pending_question:
+                return pending_question
             if final_text.strip():
                 return final_text.strip()
             partial_answer = streamed_answer_text or model_runner.answer_text
@@ -306,11 +300,13 @@ class TurnLoop:
             # queues it as the next turn, so it is not saved with this one.
             applied_steering = [item for item in steering.messages if item.applied] if steering is not None else []
             steering_messages = [item.message for item in applied_steering]
-            attachment_kwargs = {}
+            message_kwargs = {}
             if attachments:
-                attachment_kwargs["user_attachments"] = public_runtime_attachments(attachments)
+                message_kwargs["user_attachments"] = public_runtime_attachments(attachments)
             if any(item.attachments for item in applied_steering):
-                attachment_kwargs["steering_attachments"] = [public_runtime_attachments(item.attachments) for item in applied_steering]
+                message_kwargs["steering_attachments"] = [public_runtime_attachments(item.attachments) for item in applied_steering]
+            if any(item.question for item in applied_steering):
+                message_kwargs["steering_questions"] = [item.question for item in applied_steering]
             response_duration_ms = _response_duration_ms()
             persist_turn = getattr(self.memory, "persist_turn", None)
             if callable(persist_turn):
@@ -340,7 +336,7 @@ class TurnLoop:
                         "steering_messages": steering_messages,
                         "steering_tool_call_indexes": [item.tool_call_index for item in applied_steering],
                     } if steering_messages else {}),
-                    **attachment_kwargs,
+                    **message_kwargs,
                     **continuation_kwargs,
                     **provider_history_kwargs,
                     **({"task_progress": task_progress} if task_progress is not None and outcome.status == "complete" else {}),
@@ -354,8 +350,10 @@ class TurnLoop:
                 await self.memory.add_message_and_maybe_summarize(
                     conversation_id, "user", message
                 )
-                for steering_message in steering_messages:
-                    await self.memory.add_message_and_maybe_summarize(conversation_id, "user", steering_message)
+                for item in applied_steering:
+                    if item.question:
+                        await self.memory.add_message_and_maybe_summarize(conversation_id, "assistant", item.question)
+                    await self.memory.add_message_and_maybe_summarize(conversation_id, "user", item.message)
                 await self.memory.add_message_and_maybe_summarize(
                     conversation_id, "assistant", outcome.summary
                 )
@@ -405,7 +403,19 @@ class TurnLoop:
 
             tool_runner.initialize_review_history()
 
-            def _current_system_prompt() -> str:
+            def _can_request_input() -> bool:
+                return (steering is not None and steering.can_receive
+                        and current_interactive() and current_execution_source() == "desktop")
+
+            def _visible_tools() -> list[dict]:
+                # The shared registry must never dispatch this turn-local control.
+                tools = [tool for tool in tool_runner.registry.get_all_tools(visible_only=True)
+                         if tool["name"] != REQUEST_USER_INPUT]
+                if _can_request_input():
+                    tools.append(USER_INPUT_TOOL)
+                return tools
+
+            def _current_system_prompt(*, wrap_up: bool = False) -> str:
                 base_prompt = system_prompt() if callable(system_prompt) else system_prompt
                 if long_term_context:
                     base_prompt = f"{base_prompt}\n\n{long_term_context}" if base_prompt else long_term_context
@@ -415,9 +425,9 @@ class TurnLoop:
                     base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
                     base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
-                return completion_protocol_prompt(base_prompt)
+                return completion_protocol_prompt(base_prompt, can_request_input=not wrap_up and _can_request_input())
 
-            initial_visible_tools = tool_runner.registry.get_all_tools(visible_only=True)
+            initial_visible_tools = _visible_tools()
             await self.memory.ensure_context_fits(
                 conversation_id,
                 _current_system_prompt(),
@@ -434,11 +444,13 @@ class TurnLoop:
             durable_run = lifecycle.durable_run
             persist_recovery_input = getattr(durable_run, "persist_recovery_input", None)
             if durable_run is not None and not lifecycle.is_continuation and callable(persist_recovery_input):
-                persist_recovery_input(
+                checkpoint_ids = persist_recovery_input(
                     conversation_id,
                     message,
                     attachments=public_runtime_attachments(attachments) if attachments else None,
                 )
+                if steering is not None and checkpoint_ids:
+                    steering.user_message_id = checkpoint_ids[0]
             initial_message = {"role": "user", "content": message}
             initial_images = attachment_image_payloads(attachments)
             if initial_images:
@@ -447,9 +459,11 @@ class TurnLoop:
             transcript.append(initial_message)
             transcript.latest_round_start = len(transcript.messages) - 1
 
-            def _apply_steering() -> bool:
+            def _apply_steering(question: str = "") -> bool:
                 nonlocal streamed_answer_text
                 pending = steering.drain() if steering is not None else []
+                if pending and question:
+                    pending[0].question = question
                 for item in pending:
                     item.tool_call_index = len(tool_runner.history)
                     entry = {"role": "user", "content": item.message}
@@ -683,8 +697,8 @@ class TurnLoop:
 
                 streamed_answer_text = ""
                 try:
-                    visible_tools = tool_runner.registry.get_all_tools(visible_only=True)
-                    model_result = await _model_request_or_pause(model_runner.request(transcript.snapshot(
+                    visible_tools = _visible_tools()
+                    model_result = await _await_or_pause(model_runner.request(transcript.snapshot(
                         tools=visible_tools, system_prompt=_current_system_prompt(),
                         metadata={"iteration": iteration_index + 1, "consumed": budget.consumed},
                     )), lifecycle)
@@ -771,7 +785,8 @@ class TurnLoop:
                                 "result": decision.text if decision.action == "final" else "Complete the remaining work before the final answer.",
                             }),
                         ))
-                if decision.progress:
+                input_call = next((call for call in decision.calls if call["name"] == REQUEST_USER_INPUT), None)
+                if decision.progress and input_call is None:
                     _emit_agent_progress(decision.progress)
                 if decision.action == "reprompt":
                     transcript.close_unanswered_calls(
@@ -841,6 +856,50 @@ class TurnLoop:
                     incomplete_reason_code = "user_pause"
                     final_text = "Paused at a safe point. Continue to resume from the saved conversation."
                     break
+                if input_call is not None:
+                    # The reply may invalidate every action in this batch.
+                    # Discard sibling calls and let the model decide again.
+                    streamed_answer_text = model_runner.answer_text = ""
+                    _put({"event": "response_preview", "data": {"content": "", "reset": True}})
+                    prompt = user_input_prompt(input_call["arguments"])
+                    if prompt is None or steering is None or not _can_request_input():
+                        stop_requested = True
+                        incomplete_reason_code = "user_input_unavailable"
+                        final_text = prompt[0] if prompt else "Paused because the model requested input without a valid question."
+                        transcript.close_unanswered_calls(incomplete_reason_code)
+                        break
+                    pending_question, kind = prompt
+                    steering.input_generation += 1
+                    steering.input_request_id = uuid.uuid4().hex
+                    steering.input_request_kind = kind
+                    try:
+                        from app.agent.live_view import clear_run_view
+                        clear_run_view(steering.run_id)
+                        _put({"event": "user_input_required", "data": {
+                            "request_id": steering.input_request_id, "question": pending_question, "kind": kind,
+                        }})
+                        await _await_or_pause(steering.wait_for_message(), lifecycle)
+                    finally:
+                        steering.input_request_id = None
+                        steering.input_request_kind = None
+                    if lifecycle.pause_requested:
+                        transcript.close_unanswered_calls("user_pause")
+                        stop_requested = True
+                        break
+                    transcript.add_tool_result(ToolCallResult.from_output(
+                        call_id=input_call["call_id"], name=REQUEST_USER_INPUT,
+                        output=json.dumps({
+                            "status": "ok", "question": pending_question,
+                            "result": "The user's message follows. Reassess the task before continuing.",
+                        }, ensure_ascii=False),
+                    ))
+                    transcript.close_unanswered_calls(
+                        "user_input_requested", explanation="Not run: the user's reply may change the next action.",
+                    )
+                    _apply_steering(pending_question)
+                    pending_question = ""
+                    response_policy.steered()
+                    continue
                 batch_outcome = await tool_runner.execute(call_dicts)
                 if lifecycle.review_requested:
                     stop_requested = True
@@ -930,8 +989,8 @@ class TurnLoop:
                 streamed_answer_text = ""
 
                 try:
-                    wrap_up_result = await _model_request_or_pause(model_runner.request(transcript.snapshot(
-                        tools=[], system_prompt=_current_system_prompt(), tool_choice="none",
+                    wrap_up_result = await _await_or_pause(model_runner.request(transcript.snapshot(
+                        tools=[], system_prompt=_current_system_prompt(wrap_up=True), tool_choice="none",
                         stream_reasoning=False, stream_answer=False,
                         metadata={"wrap_up": True, "reason_code": incomplete_reason_code},
                     )), lifecycle)
@@ -960,7 +1019,7 @@ class TurnLoop:
             if lifecycle.pause_requested and not completed_normally:
                 stop_requested = True
                 incomplete_reason_code = "user_pause"
-                final_text = "Paused at a safe point. Continue to resume from the saved conversation."
+                final_text = pending_question or "Paused at a safe point. Continue to resume from the saved conversation."
                 pause_error_event = None
             # The batch's review outcome can replace its pause. Keep Chrome's
             # explanation from recovery while preserving the review fence.

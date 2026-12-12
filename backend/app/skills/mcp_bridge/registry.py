@@ -338,7 +338,7 @@ def _url_guard(server_name: str, tool_name: str, arguments: dict[str, Any]) -> t
     if arguments.get("initScript"):
         return arguments, _blocked(
             "init_script_not_allowed",
-            "navigate_page initScript runs page JavaScript; use evaluate_script, which asks for approval.",
+            "navigate_page initScript runs page JavaScript. Use evaluate_script under the current permission policy.",
         )
     raw_url = arguments.get("url")
     raw_text = str(raw_url or "").strip()

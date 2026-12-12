@@ -49,6 +49,7 @@ def test_browser_preview_matches_registered_page_and_never_reuses_stale_pixels(m
     from app.agent.harness.tool_protocol import ToolCallResult
     from app.agent.harness.tool_runner import PreparedToolCall, ToolBatchRunner
     from app.agent.run_events import RunEventPublisher
+    from app.agent.steering import SteeringInbox
     from app.agent.tool_registry import ToolRegistry
 
     run_id = "preview-run"
@@ -63,9 +64,10 @@ def test_browser_preview_matches_registered_page_and_never_reuses_stale_pixels(m
         "parameters": {"type": "object", "properties": {"pageId": {"type": "integer"}}},
     }])
     executor = AsyncMock()
+    inbox = SteeringInbox("preview-chat", "session", run_id=run_id)
     runner = ToolBatchRunner(
         registry=registry, executor=executor, execution_gate=Mock(), memory=Mock(), client=Mock(), budget=Mock(),
-        transcript=Mock(), lifecycle=lifecycle, observer=Mock(), steering=None, user_request=lambda: "open page",
+        transcript=Mock(), lifecycle=lifecycle, observer=Mock(), steering=inbox, user_request=lambda: "open page",
         progress=str, max_parallel=1, max_identical_calls=10, stuck_rounds_limit=3, guard_blocks_limit=3,
     )
     monkeypatch.setattr("app.agent.durable.operation_execution.prepare_tool_operation", lambda *a, **kw: None)
@@ -99,6 +101,10 @@ def test_browser_preview_matches_registered_page_and_never_reuses_stale_pixels(m
         assert "browser_preview" not in await finish(content={**page, "page_origin": "https://example.test/private"})
         assert "browser_preview" not in await finish(status="error")
         assert "browser_preview" not in await finish(is_error=True)
+        inbox.input_request_id = "waiting"
+        assert await capture() == {"available": False}
+        executor.execute.assert_not_awaited()
+        inbox.input_request_id = None
         frame = await capture()
         assert frame["browser_preview"] == preview
         assert frame["available"] and frame["capture_mode"] == "browser_live"
