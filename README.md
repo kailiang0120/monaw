@@ -5,8 +5,8 @@
 <h1 align="center">Monaw Agent</h1>
 
 <p align="center">
-  <strong>Your AI assistant for files, browsers, and Windows apps.</strong><br />
-  Work with your projects, automate everyday tasks, and connect your tools through one desktop chat.<br />
+  <strong>A Windows assistant for files, browsers, and desktop workflows.</strong><br />
+  Work on projects in chat, automate Windows apps, or try local inventory comparisons in the v1.3 beta.<br />
   Open source. Local storage. Your choice of model.
 </p>
 
@@ -19,18 +19,36 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/kailiang0120/monaw/releases/latest"><strong>Download for Windows (.exe)</strong></a> &middot;
+  <a href="https://github.com/kailiang0120/monaw/releases/tag/v1.2.2"><strong>Windows stable · v1.2.2</strong></a> &middot;
+  <a href="https://github.com/kailiang0120/monaw/releases/tag/v1.3.0-beta.1"><strong>Windows beta · v1.3.0-beta.1</strong></a> &middot;
   <a href="#getting-started">Getting started</a> &middot;
   <a href="#documentation">Documentation</a> &middot;
   <a href="#development">Development</a> &middot;
   <a href="https://github.com/kailiang0120/monaw/issues">Report an issue</a>
 </p>
 
-<p align="center">
-  <img src="docs/assets/use-cases/desktop-automation.png" alt="Illustration of the Monaw mascot connecting files, a browser, and a terminal" width="960" />
-  <br />
-  <sub>From project files to browser tasks and desktop workflows. Illustration of Monaw's capabilities.</sub>
-</p>
+## Install for Windows
+
+Choose a build for **Windows 10 or 11 (x64)**. Both installers include the backend. You can run Monaw without installing Python, Node.js, or Git.
+
+| Build | Download | What's included |
+| --- | --- | --- |
+| Stable **v1.2.2** | [Windows installer under Assets](https://github.com/kailiang0120/monaw/releases/tag/v1.2.2) | Chat, browser and Windows automation, desktop playbooks, and scheduled tasks. [Stable notes](docs/v1.2.2-release-notes.md) |
+| Prerelease **v1.3.0-beta.1** | [Download the x64 beta installer (.exe)](https://github.com/kailiang0120/monaw/releases/download/v1.3.0-beta.1/Monaw-Setup-1.3.0-beta.1-x64.exe) | Adds inventory comparisons and reusable report workflows. [Beta release and checksum](https://github.com/kailiang0120/monaw/releases/tag/v1.3.0-beta.1) · [Beta notes](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/v1.3.0-beta.1-release-notes.md) |
+
+**Install the beta manually.** The in-app updater checks for stable releases. Both builds share the same local profile by default. Close Monaw and [back up your data and workspaces](docs/installation.md#backup-before-changing-versions) before switching versions. The installers are unsigned. [Check the SHA-256 checksum](docs/installation.md#install) on the matching release page before running the file.
+
+## Compare inventory reports in the v1.3 beta
+
+Find items your shop still lists as available when the warehouse has run out. Monaw compares two local CSV or XLSX exports by SKU and location, shows the original rows, and flags uncertain matches for review. It leaves the input files and store inventory unchanged. No model key, store login, or browser extension is required.
+
+1. In a new chat, open **Compare reports**. Keep **Two-day sample** and **Day 1** selected, then click **Compare reports**.
+2. Expand **PEN-04**. The shop lists eight units while the warehouse has zero. For **TEA-06**, enter `6` units per case and choose **Remember rule**.
+3. Choose **Save as workflow** and save the first version. Select **Run day 2** to see **PEN-04** recover, **LIN-02** run out, and the saved conversion apply to three cases.
+
+Switch to **Local files** to try your own exports. **Verified CSV** means Monaw checked the saved file against the calculated result. Review any unresolved rows before acting on it. After verifying two distinct business dates with the same configuration, you can schedule that workflow version.
+
+[Report walkthrough, export history, and Undo](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/report-workflows.md) · [Two-day practice files and pilot guide (中文)](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/pilots/monaw-v1.3/README.md)
 
 ## Background workflows and playbooks
 
@@ -38,9 +56,16 @@ Monaw can open an unfocused Chrome window for a task. In an active browser task,
 
 In Windows apps, Monaw reads the UI Automation control tree first so it can use controls without moving the pointer. It takes a window screenshot when no usable controls are available or visual detail is needed. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.
 
+<details>
+<summary>Watch the background Chrome preview demo</summary>
+
 ![An isolated browser editor beside a Monaw reply with the browser preview expanded](docs/assets/phantom-demo.gif)
 
-This comparison captures the extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The frames are replayed in Monaw's chat component using a sample message. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+The demo replays frames from an isolated Chromium session in a sample Monaw reply while a script types in a separate window. It illustrates browser preview. The inventory workflow above reads local files directly.
+
+Recreate the demo with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+
+</details>
 
 ## What you can do
 
@@ -53,23 +78,11 @@ This comparison captures the extension working in an isolated, headless Chromium
 | **Connect and automate** | Add MCP tools, schedule tasks, and optionally send tasks through Telegram. [MCP](docs/mcp.md) · [Scheduling](docs/scheduling.md) · [Telegram](docs/telegram.md) |
 | **Control how actions run** | Choose Default, Full Access, Auto Review, or Custom permissions, with separate sandbox settings. [Permissions](docs/permissions.md) · [Sandboxing](docs/sandboxing.md) |
 
-Monaw runs on your PC. Chat history, settings, memory, and artifacts are stored locally; model requests go to your selected provider. The desktop app is available for Windows 10 and 11 (x64).
-
----
-
-## Install for Windows
-
-**[Download the latest Windows installer](https://github.com/kailiang0120/monaw/releases/latest)** — no Python, Node.js, Git, or source checkout required.
-
-1. Open the latest release and download `Monaw-Setup-<version>-x64.exe` from **Assets**.
-2. Check its SHA-256 checksum against the release notes, then run the installer. See the [installation guide](docs/installation.md#install) for the command and unsigned-installer instructions.
-3. Open **Monaw** from the Windows Start menu and follow [Getting started](#getting-started) below.
-
-You need Windows 10 or 11 (64-bit), an internet connection for model access, and a supported model connection. Google Chrome **125+** is needed for browser automation; Docker Desktop is optional for isolated shell execution.
-
-The installer is currently unsigned. Monaw checks for updates in the background; open **Settings > About** to check manually and restart to install an available update. See the [installation guide](docs/installation.md) for upgrades, backups, and uninstalling. macOS and Linux builds are not available.
+Monaw stores chat history, settings, memory, and artifacts locally. Model requests go to your selected provider. Browser automation needs Google Chrome **125+**. Docker Desktop is optional for isolated shell execution.
 
 ## Getting started
+
+Open **Monaw** from the Windows Start menu. For the [beta inventory sample](#compare-inventory-reports-in-the-v13-beta), you can skip model setup. For AI chat, follow the steps below.
 
 ### 1. Connect a model
 
@@ -97,8 +110,6 @@ While Monaw works, press **Enter** to steer the current task or **Tab** to queue
 
 To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
 
-See the [v1.2.2 release notes](docs/v1.2.2-release-notes.md) for the latest chat, browser, and Full Access changes.
-
 ### Optional integrations
 
 | Service | Used for | Configuration |
@@ -125,9 +136,10 @@ Use **Settings > Storage** to inspect and manage local data. See [operations](do
 | Problem | What to do |
 | --- | --- |
 | Windows warns about the installer | The installer is unsigned. Check the release checksum and follow the [installation guide](docs/installation.md#install). |
+| **Compare reports** is missing | Check **Settings > About**. The feature requires the [v1.3 beta](#install-for-windows). Open a new chat or go to **Playbooks > Report workflows**. |
 | The installed app does not start | Check `%USERPROFILE%\.monaw\runtime\backend.log` and the [startup troubleshooting guide](docs/installation.md#if-monaw-does-not-start). |
 | Browser automation cannot connect | Check the extension status in **Settings > Browser** and that it is enabled at `chrome://extensions`. See [browser automation](docs/browser-automation.md). |
-| You need to report a problem | Prepare a report under **Settings > Observability > Support report**, review it, and attach it to a [GitHub issue](https://github.com/kailiang0120/monaw/issues). |
+| You need to report a problem | Prepare a report under **Settings > Activity log > Support report**. Review it for sensitive data before attaching it to a [GitHub issue](https://github.com/kailiang0120/monaw/issues). |
 
 For source setup and launcher errors, see [development troubleshooting](#development-troubleshooting).
 
@@ -149,7 +161,9 @@ cd monaw
 .\setup.bat
 ```
 
-When setup completes, launch the development app:
+To use the exact beta source in a fresh checkout, replace the clone command above with `git clone --branch v1.3.0-beta.1 https://github.com/kailiang0120/monaw.git`. This checks out the release tag. The source app shares the installed app's profile by default. [Back up your data](docs/installation.md#backup-before-changing-versions) before switching versions.
+
+When setup completes, launch the development app.
 
 ```powershell
 .\start.bat
@@ -199,6 +213,7 @@ For a custom uv installation, set `AGENT_UV_PATH` to the full path of `uv.exe` b
 | Desktop | **Electron** hosts the application, manages the backend, and provides a restricted preload/IPC bridge. |
 | Interface | **React 18**, **TypeScript**, **Vite**, and **Tailwind CSS** provide chat, settings, workspace selection, and task controls. |
 | Backend | **Python 3.11**, **FastAPI**, **Uvicorn**, and **Pydantic** implement the local HTTP API, validation, and streamed events. |
+| Inventory reports (v1.3 beta) | Python's **csv** module and **openpyxl** read local exports. The backend applies saved rules and verifies the output without a model call. |
 | Agent orchestration | A **custom Python runtime and turn loop** assemble prompts, call models, authorize actions, execute tools, and process observations. Skills and the tool registry expose capabilities to the model. |
 | Model clients | **OpenAI Python SDK** (with an API key or a ChatGPT sign-in) and **Google GenAI SDK** provide the model connection routes. |
 | Browser and desktop automation | The **Monaw Chrome extension** controls the user's Chrome profile; **Scrapling** fetches pages. **pywinauto**, **pywin32**, and **mss** support Windows controls and screenshots. |
@@ -320,6 +335,8 @@ See [docs/development.md](docs/development.md) for the module map and implementa
 
 | Topic | Guide |
 | --- | --- |
+| Release notes | [v1.2.2 stable](docs/v1.2.2-release-notes.md) · [v1.3.0-beta.1](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/v1.3.0-beta.1-release-notes.md) |
+| Inventory comparison (v1.3 beta) | [Report workflows](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/report-workflows.md) · [Pilot kit (中文)](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/pilots/monaw-v1.3/README.md) |
 | Architecture, modules, and testing | [Development](docs/development.md) |
 | Source checkout: setup, startup, updates, and troubleshooting | [Windows source setup](docs/source-setup.md) |
 | Browser and Windows automation | [Browser automation](docs/browser-automation.md) / [Computer use](docs/computer-use.md) |
@@ -329,7 +346,7 @@ See [docs/development.md](docs/development.md) for the module map and implementa
 | Action approval and execution isolation | [Permissions](docs/permissions.md) / [Sandboxing](docs/sandboxing.md) |
 | Runtime operations and HTTP endpoints | [Operations](docs/operations.md) / [API reference](docs/api.md) |
 | Windows installer: install, upgrade, build | [Installation](docs/installation.md) / [Packaging](docs/packaging.md) |
-| Planned work | [Roadmap](docs/roadmap.md) |
+| Planned work | [Roadmap](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/roadmap.md) · [v1.3 实施计划](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/v1.3-implementation-plan.md) |
 
 This repository is intended for cloning, local use, and code review. External contributions are not being accepted yet.
 

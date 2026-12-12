@@ -1,51 +1,73 @@
 # Installing the Windows build
 
-The Windows installer runs Monaw without Python, uv, Node.js or Git. [Download the latest release](https://github.com/kailiang0120/monaw/releases/latest). To run Monaw from source instead, use the detailed [Windows source setup and startup guide](source-setup.md). To build the installer, see [packaging](packaging.md).
+The Windows x64 installer includes the local backend. You can run Monaw without installing Python, uv, Node.js or Git.
 
-The installer is published with each [release](https://github.com/kailiang0120/monaw/releases) together with its SHA-256 checksum. It is unsigned. See [What is not verified yet](#what-is-not-verified-yet) for the remaining verification limits.
+| Build | Download and checksum | Choose this build for |
+| --- | --- | --- |
+| **Stable v1.2.2** | [Windows installer and SHA-256](https://github.com/kailiang0120/monaw/releases/tag/v1.2.2) | Everyday chat, desktop and browser automation, and playbooks. [Stable release notes](v1.2.2-release-notes.md) |
+| **Prerelease v1.3.0-beta.1** | [Download the beta installer (.exe)](https://github.com/kailiang0120/monaw/releases/download/v1.3.0-beta.1/Monaw-Setup-1.3.0-beta.1-x64.exe) · [Beta release and SHA-256](https://github.com/kailiang0120/monaw/releases/tag/v1.3.0-beta.1) | Testing local CSV and XLSX inventory comparisons, saved rules, and scheduled report workflows. [Beta release notes](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/v1.3.0-beta.1-release-notes.md) |
 
-Jump to: [requirements](#requirements) · [install](#install) · [first launch](#first-launch) · [data locations](#where-your-data-lives) · [upgrade](#upgrade) · [backup](#backup-before-changing-versions) · [uninstall](#uninstall) · [startup problems](#if-monaw-does-not-start).
+**The beta requires a manual install.** The [latest stable release](https://github.com/kailiang0120/monaw/releases/latest) and the updater in **Settings > About** follow stable releases. The beta uses the same default profile as stable. If you already use Monaw, close the app and [back up the profile and workspaces](#backup-before-changing-versions) before installing the beta. Keep that backup for [returning to stable](#returning-to-stable).
+
+[Requirements](#requirements) · [Install](#install) · [First launch](#first-launch) · [Data locations](#where-your-data-lives) · [Upgrade](#upgrade) · [Backup](#backup-before-changing-versions) · [Uninstall](#uninstall) · [Startup problems](#if-monaw-does-not-start)
 
 ## Installer or source checkout?
 
 | Method | Initial setup | Daily launch | Updates |
 | --- | --- | --- | --- |
-| Windows installer | Run the downloaded `Monaw-Setup-<version>-x64.exe`. | Windows Start menu > Monaw. | Settings > About, or run a newer installer. |
+| Windows installer | Run the downloaded `Monaw-Setup-<version>-x64.exe`. | Windows Start menu > Monaw. | Settings > About for stable releases. Install beta releases manually. |
 | Source checkout | Clone the repository and run `setup.bat`. | Run `start.bat` from that checkout. | Update the Git checkout, rerun setup when needed, and restart. |
 
-The batch scripts belong to the source workflow. Do not run them inside the installed application folder. Source changes are not included in an already installed release until a new app build is installed.
+The batch scripts belong to the [Windows source workflow](source-setup.md). Do not run them inside the installed application folder. For instructions on building the installer, see [packaging](packaging.md).
 
 ## Requirements
 
 - Windows 10 or 11, 64-bit (x64). Arm devices and 32-bit Windows are not supported.
-- About 400 MB of disk space for the app, plus the Monaw home folder (`%USERPROFILE%\.monaw`).
-- An API key for OpenAI or Google, or an OpenAI account, to use a model.
-- Optional: Google Chrome 125 or later for browser control, and Docker Desktop for isolated shell commands.
-- Voice input sends recordings to OpenAI or Google and needs an API key for one of them; an OpenAI account sign-in does not cover it.
+- Allow disk space for the app, profile, workspaces, exports, and backups.
+- The beta inventory comparison runs locally without a model connection.
+- AI chat requires a ChatGPT sign-in or an OpenAI or Google API key.
+- Google Chrome 125 or later enables browser control. Docker Desktop is optional for isolated shell commands.
+- Voice input sends recordings to OpenAI or Google and needs an API key for one of them, even when chat uses a ChatGPT sign-in.
 
 Internet access is needed to download the installer and use remote models or integrations. The app stores your history locally; choosing a cloud model still sends the content needed for that request to the selected provider. Installing Monaw does not include model-provider access or external service subscriptions.
 
-The disk-space figure is for the installed application. Attachments, screenshots, histories, logs, workspaces, and optional Docker resources need additional space.
-
 ## Install
 
-1. Open the [latest release](https://github.com/kailiang0120/monaw/releases/latest), expand **Assets**, and download the versioned Windows x64 installer. Use the file ending in `.exe`, rather than a GitHub source-code ZIP, `.blockmap`, or updater metadata file.
-2. In PowerShell, go to the download folder and compare the download against the SHA-256 checksum published for that exact release. For version `1.2.2`, run the following command.
+1. Choose the stable or beta build above. Download its `Monaw-Setup-<version>-x64.exe` file. GitHub also lists source archives and updater files under **Assets**.
+2. Open PowerShell in the download folder. Run the command for the file you downloaded.
+
+   **Stable v1.2.2**
 
    ```powershell
    Get-FileHash .\Monaw-Setup-1.2.2-x64.exe -Algorithm SHA256
    ```
 
-   Replace the filename with the version you downloaded. Compare the full hash, not only its first few characters. A checksum detects a changed or incomplete download; it does not replace publisher signing.
+   **Beta v1.3.0-beta.1**
+
+   ```powershell
+   Get-FileHash .\Monaw-Setup-1.3.0-beta.1-x64.exe -Algorithm SHA256
+   ```
+
+   Compare the complete hash with the value for the same filename on the [stable release](https://github.com/kailiang0120/monaw/releases/tag/v1.2.2) or [beta release](https://github.com/kailiang0120/monaw/releases/tag/v1.3.0-beta.1) page. Stop if the values differ. The installers are unsigned. A checksum checks file integrity and cannot verify the publisher's identity.
 
 3. Run the installer. Because it is unsigned, Windows SmartScreen may warn that it is from an unknown publisher; choose **More info** > **Run anyway** only after checking that you obtained the expected release and its checksum matches.
 4. Follow the installer prompts. The installer is per-user by default and lets you change the application folder. A per-user install normally does not need administrator rights. The application folder is separate from your chat data folder.
 5. Open **Monaw** from the Windows Start menu. The installed app starts its included backend automatically. You do not need a terminal or a separately running Python service.
-6. Let the startup screen finish loading settings and chat history. On a first launch, the app may have no conversations yet; this is different from a backend startup error.
+6. Let the app finish loading settings and chat history. Open **Settings > About** and confirm that the installed version matches the build you selected.
 
 ## First launch
 
+### Try inventory comparison in the beta
+
+1. Open a new chat and choose **Compare reports**, or go to **Playbooks > Report workflows**.
+2. Keep **Two-day sample** and **Day 1** selected and click **Compare reports**. The fictional data should show one stockout, three questions, and one match. Expand **PEN-04** to compare the two source rows.
+3. Follow the [report walkthrough](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/report-workflows.md) to save a conversion rule and run day two. For practice with local files, use the [pilot guide and fictional CSVs (中文)](https://github.com/kailiang0120/monaw/blob/v1.3.0-beta.1/docs/pilots/monaw-v1.3/README.md).
+
+Scheduling requires local files and two verified business dates with the same configuration. Unattended runs need permission to read the inputs and write the export without prompting. If your permissions require confirmation, run the comparison manually.
+
 ### Connect a model
+
+Complete this step for AI chat. You can skip it for local inventory comparisons.
 
 Open **Settings > Connections** and configure one of the supported routes:
 
@@ -108,7 +130,9 @@ API keys in the desktop store are encrypted using Windows data protection for yo
 
 `MONAW_HOME` relocates the application data folder; `AGENT_HOME` is its legacy alternative. `AGENT_RUNTIME_DIR` changes backend runtime data but does not relocate every Electron file. Prefer `MONAW_HOME` when you need a complete separate profile. See the [environment and path reference](source-setup.md#paths-and-environment-overrides) for these overrides. Workspaces are backed up separately from the application data folder.
 
-Settings → Storage shows how much of this folder each kind of data uses and clears what is safe to clear. The activity log, logs and screenshots, command outputs and the app's own cache can be cleared without losing anything you made. Two leftovers from earlier versions appear only while they exist: the Chrome profile Monaw used to launch for the agent (`browserprofiles`, unused since Monaw drives your own Chrome through its extension) and the offline Whisper voice model (`models\faster-whisper`). Deleting all chats or uploaded files asks first and cannot be undone, and chats cannot be deleted while a reply is running. Memory, the ChatGPT sign-in runtime and the workspace are shown but not cleared here. After deleting chats or the activity log, Monaw compacts the database so the space returns to the disk.
+**Settings > Storage** shows disk usage and cleanup options. Deleting chats or uploaded files requires confirmation and cannot be undone. Memory, the ChatGPT sign-in runtime and the workspace are shown separately.
+
+In the beta, report history includes mapped values, source rows and file paths. Monaw retains these results locally for 30 days. **Settings > Activity log > Delete Data** clears report history while keeping saved workflows and exported files. Deleting an export chat removes its Undo records. Keep a separate copy of any inputs and output files you need.
 
 ## Upgrade
 
@@ -127,9 +151,16 @@ To upgrade manually:
 4. Run the newer installer. It replaces the app and leaves the Monaw home folder alone.
 5. Start Monaw and confirm the version under **Settings > About**. Check that your conversation list, settings, and imported skills are present before resuming work.
 
-A newer version may migrate the database when it starts. Older versions are not guaranteed to read a migrated database, so to go back, restore a backup instead of only reinstalling the older version. The current installer is unsigned: update downloads are checksum-verified, but publisher identity is not verified until code signing is configured.
-
 An update does not need you to run `setup.bat`, reinstall a system Python, or reinstall Node.js. Those steps are for the source workflow. If you use both workflows, remember they share the default Monaw home; avoid switching versions against the same migrated data without a backup.
+
+### Returning to stable
+
+A newer build may migrate the database. An older build may be unable to open it. The updater will not downgrade a beta installation.
+
+1. Disable any report schedules in the beta. Earlier versions cannot interpret those workflows. Close Monaw and save a separate copy of the beta profile and any new work or exports you want to keep. Preserve the original stable backup.
+2. Install the [stable version that matches your backup](https://github.com/kailiang0120/monaw/releases). Leave Monaw closed at the end of setup.
+3. Restore the pre-beta profile at its original path before opening stable. Changes made during the beta will be absent from that backup. See [backup and restore](operations.md#backup-and-restore).
+4. Start Monaw, check **Settings > About**, and confirm that your conversations, settings, and workspace files are available.
 
 ## Backup before changing versions
 
@@ -153,7 +184,7 @@ If you also want to delete local application data, close Monaw and back up anyth
 | "Port 8435 is already in use" | Another program uses the port Monaw needs. Monaw does not stop it. Close that program and start Monaw again. |
 | "The Monaw service stopped while starting" | The message names the log file. Check that `%USERPROFILE%\.monaw` is writable and not full, then start Monaw again. |
 | Starting Monaw again only brings back the open window | Monaw runs once per user. Use the existing window. |
-| Anything else | In Settings > Observability > Support report, prepare a report. Read it, then share it if you choose. It leaves out keys, file paths and setting values. Turn on support mode first if you want it to include the service log. |
+| Anything else | Open **Settings > Activity log > Support report** and prepare a report. Review it for sensitive information before sharing. Turn on support mode first if you want it to include the service log. |
 
 If no usable window opens, you can still inspect the backend log without opening Settings:
 
