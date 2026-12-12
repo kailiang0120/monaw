@@ -2244,20 +2244,34 @@ def test_private_step_does_not_request_a_chat_answer(question):
 
 
 @pytest.mark.parametrize("end", ["stop", "pause", "timeout"])
-def test_pending_user_input_releases_wait_and_preserves_question(end):
+def test_pending_user_input_releases_wait_and_preserves_question(end, monkeypatch):
     from types import SimpleNamespace
     from app.agent.durable.turn_run import pause_run
 
     inbox = SteeringInbox("waiting", "session")
     llm = _QuestionLLM({"kind": "answer", "question": "Paste your password here."})
     memory = FakeMemory()
-    loop = TurnLoop(llm, ToolRegistry([]), memory, max_turn_seconds=0.3 if end == "timeout" else 30,
+    loop = TurnLoop(llm, ToolRegistry([]), memory, max_turn_seconds=600,
                     observability=FakeObservability())
     run = SimpleNamespace(run_id=inbox.run_id, begin_pause=lambda: None, renew_lease=lambda: None,
                           finalize=lambda *_: True)
     events = []
 
     async def collect():
+        # Fire the real turn deadline after the question arrives. The time to
+        # prepare the first model request varies considerably on shared runners.
+        deadlines = []
+        if end == "timeout":
+            event_loop = asyncio.get_running_loop()
+            call_later = event_loop.call_later
+
+            def schedule(delay, callback, *args, **kwargs):
+                if delay == loop.max_turn_seconds:
+                    deadlines.append(callback)
+                return call_later(delay, callback, *args, **kwargs)
+
+            monkeypatch.setattr(event_loop, "call_later", schedule)
+
         stream = loop.run("Sign in", inbox.conversation_id, system_prompt="", steering=inbox, durable_run=run)
         async for event in stream:
             events.append(event)
@@ -2267,9 +2281,12 @@ def test_pending_user_input_releases_wait_and_preserves_question(end):
                     return
                 if end == "pause":
                     assert await pause_run(inbox.run_id)
+                if end == "timeout":
+                    [expire] = deadlines
+                    expire()
 
     try:
-        asyncio.run(asyncio.wait_for(collect(), timeout=3))
+        asyncio.run(asyncio.wait_for(collect(), timeout=10))
     finally:
         loop.shutdown()
     assert len(llm.requests) == 1 and inbox.input_request_id is None and inbox.closed
