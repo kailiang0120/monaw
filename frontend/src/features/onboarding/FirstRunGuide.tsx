@@ -24,9 +24,9 @@ interface Props {
 /** First-run checklist: reach one harmless successful task, then show what else is turned on. */
 export function FirstRunGuide({ required, optional, modelReady, exampleDisabled, onOpenSettings, onRunExample, onDismiss }: Props) {
   return (
-    <section aria-labelledby="first-run-title" className="w-full max-w-md select-text text-left">
+    <section aria-labelledby="first-run-title" className="w-full max-w-2xl select-text text-left">
       <div className="flex items-center justify-between gap-3">
-        <h2 id="first-run-title" className="text-sm font-medium text-st-text-muted">Get started</h2>
+        <h2 id="first-run-title" className="text-xs font-semibold uppercase tracking-[0.1em] text-st-text-faint">Get started</h2>
         {onDismiss && (
           <button type="button" onClick={onDismiss} className="rounded-md px-1.5 py-0.5 text-[11px] text-st-text-faint hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">
             Hide guide
@@ -34,9 +34,9 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
         )}
       </div>
 
-      <ol className="mt-2 space-y-1.5">
+      <ol className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
         {required.map((step) => <StepRow key={step.id} step={step} onOpenSettings={onOpenSettings} />)}
-        <li className="flex items-start gap-2.5 rounded-lg border border-st-border bg-st-sunken px-3 py-2">
+        <li className="flex items-start gap-2.5 rounded-xl border border-st-border bg-st-surface px-3 py-2">
           <Play size={14} className="mt-0.5 shrink-0 text-st-text-faint" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-st-text">Try a first task</p>
@@ -56,8 +56,8 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
 
       {optional.length > 0 && (
         <>
-          <h3 className="mt-4 text-[11px] font-medium uppercase tracking-[0.12em] text-st-text-faint">Turned on</h3>
-          <ul className="mt-1.5 space-y-1.5">
+          <h3 className="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-st-text-faint">Turned on</h3>
+          <ul className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
             {optional.map((step) => <StepRow key={step.id} step={step} onOpenSettings={onOpenSettings} />)}
           </ul>
         </>
@@ -69,7 +69,7 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
 function StepRow({ step, onOpenSettings }: { step: GuideStep; onOpenSettings: (page: SettingsPageId) => void }) {
   const { icon: Icon, className, label } = STATE_ICON[step.state]
   return (
-    <li className="flex items-start gap-2.5 rounded-lg border border-st-border bg-st-sunken px-3 py-2">
+    <li className="flex items-start gap-2.5 rounded-xl border border-st-border bg-st-surface px-3 py-2">
       <Icon size={14} className={`mt-0.5 shrink-0 ${className}`} aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <p className="text-[12px] font-medium text-st-text">

@@ -4,6 +4,7 @@ import type { ExecutionEnvironment } from '../lib/api/types'
 import { ApprovalToast } from './ApprovalToast'
 import { ExecutionEnvironment as ExecutionEnvironmentPanel } from './ExecutionEnvironment'
 import { MessageBubble } from './MessageBubble'
+import { ToolActivityGroup } from './chat/MessageToolActivity'
 
 const { pending } = vi.hoisted(() => ({ pending: vi.fn() }))
 vi.mock('../lib/api/approvals', () => ({
@@ -47,11 +48,11 @@ it('shows the same environment in a polled approval toast', async () => {
 })
 
 it('shows effective execution details when the tool result is opened', () => {
-  render(<MessageBubble message={{ id: '3', role: 'assistant', content: '', toolCalls: [{
+  render(<ToolActivityGroup messageId="3" toolCalls={[{
     tool: 'exec', input: '{"command":"echo hi"}', output: JSON.stringify({
       status: 'ok', sandbox: { execution_environment: environment },
     }),
-  }] }} />)
+  }]} />)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   expect(screen.getByText(environment.summary)).toBeInTheDocument()
@@ -59,27 +60,27 @@ it('shows effective execution details when the tool result is opened', () => {
 
 it('marks a host run on the collapsed group and its own row, not a Docker run', () => {
   const docker: ExecutionEnvironment = { ...environment, backend: 'docker', summary: 'Runs in Docker', on_host: false }
-  render(<MessageBubble message={{ id: '5', role: 'assistant', content: '', toolCalls: [
+  render(<ToolActivityGroup messageId="5" toolCalls={[
     { tool: 'exec', input: '{}', output: JSON.stringify({ status: 'ok', sandbox: { execution_environment: { ...environment, on_host: true } } }) },
     { tool: 'exec', input: '{}', output: JSON.stringify({ status: 'ok', sandbox: { execution_environment: docker } }) },
-  ] }} />)
+  ]} />)
   expect(screen.getAllByText('On your PC')).toHaveLength(1)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   expect(screen.getAllByText('On your PC')).toHaveLength(2)
 })
 
 it('keeps the host badge on a history preview too short to parse', () => {
-  render(<MessageBubble message={{ id: '7', role: 'assistant', content: '', toolCalls: [
+  render(<ToolActivityGroup messageId="7" toolCalls={[
     { tool: 'exec', input: '{}', output: '{"sandbox": {"backend": "local_dir\n\n[history preview truncated]', previewOnly: true, onHost: true },
-  ] }} />)
+  ]} />)
   expect(screen.getByText('On your PC')).toBeInTheDocument()
 })
 
 it('leaves the group unmarked when every command ran in Docker', () => {
   const docker: ExecutionEnvironment = { ...environment, backend: 'docker', summary: 'Runs in Docker', on_host: false }
-  render(<MessageBubble message={{ id: '6', role: 'assistant', content: '', toolCalls: [
+  render(<ToolActivityGroup messageId="6" toolCalls={[
     { tool: 'exec', input: '{}', output: JSON.stringify({ status: 'ok', sandbox: { execution_environment: docker } }) },
-  ] }} />)
+  ]} />)
   expect(screen.queryByText('On your PC')).not.toBeInTheDocument()
 })
 
@@ -91,9 +92,9 @@ it('says when a host run asks every time or needs the user rather than Auto Revi
 })
 
 it('keeps malformed tool output available without rendering an invalid disclosure', () => {
-  render(<MessageBubble message={{ id: '4', role: 'assistant', content: '', toolCalls: [{
+  render(<ToolActivityGroup messageId="4" toolCalls={[{
     tool: 'exec', input: '{}', output: JSON.stringify({ sandbox: { execution_environment: { summary: {} } } }),
-  }] }} />)
+  }]} />)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   expect(screen.queryByLabelText('Execution environment')).not.toBeInTheDocument()

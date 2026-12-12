@@ -1,15 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { fetchMessageToolCalls } from '../lib/api/conversations'
 import { approveTicket } from '../lib/api/approvals'
 import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
 import type { Message } from '../hooks/useChat'
 import { MessageBubble } from './MessageBubble'
 
-vi.mock('../lib/api/conversations', () => ({
-  fetchMessageToolCalls: vi.fn(),
-}))
 vi.mock('../lib/api/approvals', () => ({ approveTicket: vi.fn(), rejectTicket: vi.fn() }))
 
 vi.mock('../lib/api/files', () => ({
@@ -33,27 +29,23 @@ describe('MessageBubble', () => {
     vi.restoreAllMocks()
   })
 
-  it('shows human-readable step numbers when replay needs review', () => {
-    render(<MessageBubble message={{ id: 'playbook-status', role: 'assistant', content: '', playbookRun: {
-      playbookId: 'p1', name: 'Report', status: 'needs_review', failedStep: 2,
-      healedSteps: [{ step: 0, version: 2 }],
-    } }} />)
-    expect(screen.getByText('Playbook needs review: Report at step 3')).toBeInTheDocument()
-    expect(screen.getByText('Repaired steps: 1 (version 2)')).toBeInTheDocument()
-  })
-
-  it('identifies a playbook selected by the model', () => {
-    render(<MessageBubble message={{ id: 'playbook-meaning', role: 'assistant', content: '', playbookRun: {
-      playbookId: 'p1', name: 'Report', status: 'running', match: 'semantic', healedSteps: [],
-    } }} />)
-    expect(screen.getByText('Matched by meaning using the model.')).toBeInTheDocument()
-  })
-
-  it('explains when a playbook stops for a new instruction', () => {
-    render(<MessageBubble message={{ id: 'playbook-interrupted', role: 'assistant', content: '', playbookRun: {
-      playbookId: 'p1', status: 'cancelled', healedSteps: [],
-    } }} />)
-    expect(screen.getByText('Playbook stopped for a new instruction')).toBeInTheDocument()
+  it('hides playbook replay status cards from the chat transcript', () => {
+    render(<MessageBubble message={{
+      id: 'playbook-status',
+      role: 'assistant',
+      content: 'Report ready.',
+      playbookRun: {
+        playbookId: 'p1',
+        name: 'Report',
+        status: 'needs_review',
+        failedStep: 2,
+        healedSteps: [{ step: 0, version: 2 }],
+      },
+    }} />)
+    expect(screen.getByText('Report ready.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Playbook replay status')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Playbook needs review/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Repaired steps/)).not.toBeInTheDocument()
   })
 
   it('renders assistant content without evidence cards', () => {
@@ -87,21 +79,25 @@ describe('MessageBubble', () => {
     expect(approveTicket).toHaveBeenCalledWith('exact-ticket')
   })
 
-  it('distinguishes browser dispatch from verified and uncertain results', () => {
-    const message: Message = { id: 'browser-status', role: 'assistant', content: '', toolCalls: [{
-      id: 'call-1', tool: 'mcp__chrome-devtools__click', input: '{}', status: 'success', pending: false,
-      output: JSON.stringify({ action_outcome: { status: 'executed', action_executed: true } }),
-    }] }
-    const { rerender } = render(<MessageBubble message={message} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Used browser' }))
-    expect(screen.getByText('Dispatched · not verified')).toBeInTheDocument()
-    message.toolCalls![0].output = JSON.stringify({ action_outcome: { status: 'uncertain', action_executed: true, recovery: { retry_allowed: false } } })
-    rerender(<MessageBubble message={{ ...message, toolCalls: [...message.toolCalls!] }} />)
-    expect(screen.getByText('Outcome uncertain')).toBeInTheDocument()
-    expect(screen.queryByText('Verified')).not.toBeInTheDocument()
-    message.toolCalls![0].output = JSON.stringify({ action_outcome: { status: 'verified', action_executed: true } })
-    rerender(<MessageBubble message={{ ...message, toolCalls: [...message.toolCalls!] }} />)
-    expect(screen.getByText('Verified')).toBeInTheDocument()
+  it('hides browser and tool call internals from chat replies', () => {
+    const message: Message = {
+      id: 'browser-status',
+      role: 'assistant',
+      content: 'Done checking the page.',
+      toolCalls: [{
+        id: 'call-1',
+        tool: 'mcp__chrome-devtools__click',
+        input: '{}',
+        status: 'success',
+        pending: false,
+        output: JSON.stringify({ action_outcome: { status: 'verified', action_executed: true } }),
+      }],
+    }
+    render(<MessageBubble message={message} />)
+    expect(screen.getByText('Done checking the page.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Changes in this reply')).not.toBeInTheDocument()
   })
 
   it('shows an Auto Review denial and its reason without approval buttons', () => {
@@ -186,7 +182,7 @@ describe('MessageBubble', () => {
     expect(screen.getByRole('article', { name: 'Hermes response' })).toBeInTheDocument()
   })
 
-  it('shows elapsed work time as a quiet line above completed activity', () => {
+  it('shows elapsed work time quietly without rendering tool activity buttons', () => {
     render(
       <MessageBubble
         message={{
@@ -207,7 +203,7 @@ describe('MessageBubble', () => {
     )
 
     expect(screen.getByText('Worked for 1.5s')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Used browser' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
     expect(screen.queryByText('Response time 1.5s')).not.toBeInTheDocument()
   })
 
@@ -438,8 +434,22 @@ const answer = 42
     expect(screen.queryByRole('link', { name: /browser_snapshot_bad/i })).not.toBeInTheDocument()
   })
 
-  it('shows progress as plain text and exposes live tool details', () => {
-    render(
+  it('shows minimal live status while streaming and a clean reply when finished', () => {
+    const { rerender } = render(
+      <MessageBubble
+        message={{
+          id: 'msg-5',
+          role: 'assistant',
+          content: '',
+          streaming: true,
+          responseStartedAtMs: 470,
+        }}
+      />,
+    )
+
+    expect(screen.getByText('Thinking…')).toBeInTheDocument()
+
+    rerender(
       <MessageBubble
         message={{
           id: 'msg-5',
@@ -475,176 +485,34 @@ const answer = 42
       />,
     )
 
-    expect(screen.getByText('Opening the browser.')).toBeInTheDocument()
     expect(screen.getByText('Inspecting the page.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Used browser' }))
-    fireEvent.click(screen.getByRole('button', { name: /Using browser_snapshot/ }))
-    const lists = screen.getAllByRole('list', { name: 'Tool calls' })
-    expect(lists).toHaveLength(2)
-    expect(screen.getAllByRole('listitem')).toHaveLength(2)
-    const transcript = screen.getByRole('article', { name: 'Monaw response' }).textContent ?? ''
-    expect(transcript.indexOf('Opening the browser.')).toBeLessThan(transcript.indexOf('Used browser'))
-    expect(transcript.indexOf('Used browser')).toBeLessThan(transcript.indexOf('Inspecting the page.'))
-
-    fireEvent.click(within(lists[1]).getByRole('button', { name: /Using browser_snapshot/ }))
-    expect(screen.getByText(/"include_screenshot": true/)).toBeInTheDocument()
-
-    fireEvent.click(within(lists[0]).getByRole('button', { name: /Used browser_tabs/ }))
-
-    expect(screen.getByText('tabs ok')).toBeInTheDocument()
-  })
-
-  it('keeps every tool call available during a long run', () => {
-    render(
-      <MessageBubble
-        message={{
-          id: 'msg-recent-tools',
-          role: 'assistant',
-          content: '',
-          streaming: true,
-          toolCalls: [1, 2, 3, 4].map((index) => ({
-            id: `call-${index}`,
-            tool: `tool_${index}`,
-            input: '{}',
-            pending: index === 4,
-            output: index === 4 ? undefined : 'Done',
-          })),
-        }}
-      />,
-    )
-
-    fireEvent.click(screen.getByRole('button', { name: 'Using tool_4' }))
-    expect(screen.getByRole('list', { name: 'Tool calls' })).toBeInTheDocument()
-    expect(screen.getAllByRole('listitem')).toHaveLength(4)
-    const calls = screen.getByRole('list', { name: 'Tool calls' })
-    expect(within(calls).getByRole('button', { name: /Used tool_1/ })).toBeInTheDocument()
-    expect(within(calls).getByRole('button', { name: /Using tool_4/ })).toBeInTheDocument()
-  })
-
-  it('keeps the user chosen tool expansion state as calls start and finish', () => {
-    const message: Message = {
-      id: 'stable-tool-expansion', role: 'assistant', content: '', streaming: true,
-      toolCalls: [{ id: 'first', tool: 'fs_read', input: '{}', pending: true }],
-    }
-    const { rerender } = render(<MessageBubble message={message} />)
-    const heading = screen.getByRole('button', { name: 'Using fs_read' })
-    expect(heading).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('Opening the browser.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument()
 
-    fireEvent.click(heading)
-    const completed = { ...message.toolCalls![0], pending: false, output: 'Done' }
-    rerender(<MessageBubble message={{ ...message, toolCalls: [completed] }} />)
-    expect(heading).toHaveAttribute('aria-expanded', 'true')
-    const next = { id: 'second', tool: 'fs_read', input: '{}', pending: true }
-    rerender(<MessageBubble message={{ ...message, toolCalls: [completed, next] }} />)
-    expect(heading).toHaveAttribute('aria-expanded', 'true')
-    expect(screen.getAllByRole('listitem')).toHaveLength(2)
-
-    fireEvent.click(heading)
-    const finished = [completed, { ...next, pending: false, output: 'Done' }]
-    rerender(<MessageBubble message={{ ...message, toolCalls: finished }} />)
-    rerender(<MessageBubble message={{ ...message, toolCalls: [...finished, { ...next, id: 'third' }] }} />)
-    expect(heading).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument()
-  })
-
-  it('shows expandable command activity below plain progress', () => {
-    render(
+    rerender(
       <MessageBubble
         message={{
-          id: 'msg-command-activity',
+          id: 'msg-5',
           role: 'assistant',
-          content: '',
-          streaming: true,
+          content: 'Here is what I found on the page.',
+          streaming: false,
+          responseDurationMs: 1200,
           activityItems: [
-            { id: 'progress-command', type: 'progress', content: 'Assessing test behavior' },
-            {
-              id: 'tool-command',
-              type: 'tool',
-              toolCall: {
-                id: 'tool-command',
-                tool: 'exec',
-                input: '{"command":"npm test"}',
-                output: '20 tests passed',
-              },
-            },
+            { id: 'progress-2', type: 'progress', content: 'Inspecting the page.' },
+          ],
+          toolCalls: [
+            { id: 'tool-3', tool: 'fs_write', input: '{"path":"notes.txt"}', output: 'ok' },
+            { id: 'tool-4', tool: 'exec', input: '{"command":"npm test"}', output: 'passed' },
           ],
         }}
       />,
     )
 
-    expect(screen.getByText('Assessing test behavior')).toBeInTheDocument()
-    const heading = screen.getByRole('button', { name: 'Ran command' })
-    expect(heading).toHaveAttribute('aria-expanded', 'false')
-    fireEvent.click(heading)
-    const command = within(screen.getByRole('list', { name: 'Tool calls' })).getByRole('button', { name: 'Ran npm test' })
-    expect(command).toHaveAttribute('aria-expanded', 'false')
-
-    fireEvent.click(command)
-    expect(screen.getByText(/"command": "npm test"/)).toBeInTheDocument()
-    expect(screen.getByText('20 tests passed')).toBeInTheDocument()
-
-    fireEvent.click(heading)
-    expect(heading).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.queryByRole('button', { name: 'Ran npm test' })).not.toBeInTheDocument()
-  })
-
-  it('labels browser tool calls as browser activity', () => {
-    render(<MessageBubble message={{
-      id: 'msg-mcp-browser',
-      role: 'assistant',
-      content: 'Page inspected.',
-      toolCalls: [{
-        id: 'mcp-browser-1', tool: 'mcp__Chrome-dev-tools__take_snapshot',
-        input: '{}', output: 'snapshot',
-      }],
-    }} />)
-
-    const heading = screen.getByRole('button', { name: 'Used browser' })
-    fireEvent.click(heading)
-    expect(screen.getByRole('button', { name: 'Used browser · read page' })).toBeInTheDocument()
-    expect(screen.queryByText(/mcp__/)).not.toBeInTheDocument()
-  })
-
-  it('loads full tool details on demand for preview-only history rows', async () => {
-    vi.mocked(fetchMessageToolCalls).mockResolvedValue([
-      {
-        id: 42,
-        tool_name: 'browser_snapshot',
-        input: '{"url":"https://example.com/very/long/path"}',
-        output: 'full snapshot payload',
-        status: 'complete',
-        preview_only: false,
-        has_full_input: false,
-        has_full_output: false,
-      },
-    ] as any)
-
-    const message: Message = {
-      id: '42',
-      role: 'assistant',
-      content: 'Done.',
-      toolCalls: [
-        {
-          id: '42',
-          tool: 'browser_snapshot',
-          input: '{"url":"https://example.com/preview"}',
-          output: 'preview result',
-          status: 'complete',
-          previewOnly: true,
-        },
-      ],
-    }
-    const { rerender } = render(<MessageBubble message={message} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Used browser' }))
-    fireEvent.click(within(screen.getByRole('list', { name: 'Tool calls' })).getByRole('button', { name: /browser_snapshot/ }))
-
-    expect(await screen.findByText('full snapshot payload')).toBeInTheDocument()
-    expect(fetchMessageToolCalls).toHaveBeenCalledWith(42, expect.any(AbortSignal))
-
-    rerender(<MessageBubble message={{ ...message }} />)
-    expect(screen.getByText('full snapshot payload')).toBeInTheDocument()
+    expect(screen.getByText('Here is what I found on the page.')).toBeInTheDocument()
+    expect(screen.queryByText('Inspecting the page.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Ran command' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Changes in this reply')).not.toBeInTheDocument()
   })
 
   it('does not show a reasoning summary', () => {
@@ -782,7 +650,7 @@ const answer = 42
         }}
       />,
     )
-    const article = screen.getByText('Checking the result.').closest('article')
+    const article = screen.getByText('The answer is arriving.').closest('article')
 
     rerender(
       <MessageBubble
@@ -801,7 +669,8 @@ const answer = 42
       />,
     )
 
-    expect(screen.getByText('Checking the result.').closest('article')).toBe(article)
+    expect(screen.getByText('The answer is arriving.').closest('article')).toBe(article)
+    expect(screen.queryByText('Checking the result.')).not.toBeInTheDocument()
     expect(screen.getByText('Worked for 1.2s')).toBeInTheDocument()
   })
 
@@ -864,4 +733,44 @@ const answer = 42
     }
   })
 
+  it('renders CommonMark and GFM markdown formatting completely', () => {
+    const markdown = [
+      '# Main Title',
+      '',
+      'A paragraph with **bold**, *italic*, ~~deleted~~, and `inlineCode`.',
+      '',
+      '- Bullet one',
+      '- Bullet two',
+      '',
+      '1. Step one',
+      '2. Step two',
+      '',
+      '- [x] Completed task',
+      '- [ ] Pending task',
+      '',
+      '> Quoted note',
+      '',
+      '```',
+      'plain fence without language',
+      '```',
+      '',
+      '| Col A | Col B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+    ].join('\n')
+
+    render(<MessageBubble message={{ id: 'gfm-msg', role: 'assistant', content: markdown }} />)
+
+    expect(screen.getByRole('heading', { level: 1, name: 'Main Title' })).toBeInTheDocument()
+    expect(screen.getByText('bold').tagName).toBe('STRONG')
+    expect(screen.getByText('italic').tagName).toBe('EM')
+    expect(screen.getByText('deleted').tagName).toBe('DEL')
+    expect(screen.getByText('inlineCode').closest('pre')).toBeNull()
+    expect(screen.getByText('Bullet one').closest('ul')).toBeInTheDocument()
+    expect(screen.getByText('Step one').closest('ol')).toBeInTheDocument()
+    expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+    expect(screen.getByText('Quoted note').closest('blockquote')).toBeInTheDocument()
+    expect(screen.getByText('plain fence without language').closest('pre')).toBeInTheDocument()
+    expect(screen.getByRole('table')).toBeInTheDocument()
+  })
 })

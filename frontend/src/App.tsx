@@ -3,16 +3,14 @@ import { AppBar } from './components/AppBar'
 import { StartupScreen } from './components/StartupScreen'
 import { Sidebar } from './components/Sidebar'
 import { ChatWindow } from './components/ChatWindow'
+import { StarterPrompts } from './components/ChatWelcome'
 import { InputBar } from './components/InputBar'
 import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
-import { ExecutionDetails } from './components/ExecutionTimeline'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
 import { BookOpen } from 'lucide-react'
-import { PhantomLiveView } from './components/PhantomLiveView'
 import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
-import { CompilePlaybookAction } from './components/CompilePlaybookAction'
 import type { RunAction } from './components/ExecutionTimeline'
 import { useChat } from './hooks/useChat'
 import { useRunController } from './hooks/useRunController'
@@ -71,7 +69,11 @@ const ScheduledTaskDialog = lazy(() =>
 
 function initialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'dark'
-  return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  try {
+    return window.localStorage?.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
 }
 
 function sameConversations(a: Conversation[], b: Conversation[]): boolean {
@@ -123,7 +125,7 @@ export default function App() {
   const [isBackendReady, setIsBackendReady] = useState(() => typeof window === 'undefined' || !window.electronAPI?.isElectron)
   const [theme, setTheme] = useState<ThemeMode>(() => initialTheme())
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('default')
-  const [executionDetail, setExecutionDetail] = useState<AgentSettings['execution_detail']>('simple')
+  const [draftFill, setDraftFill] = useState<{ text: string; key: number } | null>(null)
   const [modelSelection, setModelSelection] = useState<ModelSelection>({
     provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
   })
@@ -293,7 +295,6 @@ export default function App() {
       void refreshModelCatalog(true)
       setIsBackendReady(true)
       setApprovalMode(settings.permissions.mode)
-      setExecutionDetail(settings.execution_detail ?? 'simple')
       setModelSelection({
         provider: settings.llm.provider,
         model_name: settings.llm.model_name,
@@ -441,7 +442,11 @@ export default function App() {
   }, [eventChannelConnected, loadConversations, loadScheduledTasks, loadVisibleSettings])
 
   useEffect(() => {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+    try {
+      window.localStorage?.setItem(THEME_STORAGE_KEY, theme)
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
     document.documentElement.style.colorScheme = theme
     void window.electronAPI?.setTheme?.(theme)
   }, [theme])
@@ -686,7 +691,7 @@ export default function App() {
         status={!isBackendReady ? 'starting' : isStreaming ? 'working' : 'ready'}
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
-        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-secondary st-btn-sm mr-2" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
+        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost st-btn-sm mr-1" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
           legacyUndo={(() => {
                 const run = runController.snapshot
                 const lastMessage = messages[messages.length - 1]
@@ -735,7 +740,7 @@ export default function App() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col">
+          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
             <ChatWindow
               messages={messages}
               isLoadingHistory={isLoadingHistory}
@@ -755,30 +760,17 @@ export default function App() {
                   onDismiss={readiness.modelReady ? dismissGuide : undefined}
                 />
               ) : undefined}
-              afterMessages={<>
-                {executionDetail !== 'simple' && <ExecutionDetails
-                  runs={runController.runs} snapshot={runController.snapshot} operations={runController.operations}
-                  events={runController.events} recovery={runController.recovery} detailMode={executionDetail}
-                  loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
-                  busy={runController.refreshing} onSelectRun={runController.selectRun} onAction={handleRunAction}
-                  onResolveOperation={handleOperationResolution} onUndo={handleUndoOperation} onRefresh={runController.refreshRun}
-                />}
-                {(() => {
-                  const latest = messages[messages.length - 1]
-                  const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
-                  const snapshot = runController.snapshot
-                  const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
-                    && !isStreaming && (latest.runId === snapshot.run_id
-                      || String(snapshot.assistant_message_id ?? '') === latest.id))
-                  if (!matchesRun || !snapshot || !sourcePrompt) return null
-                  return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
-                })()}
-              </>}
+              starterPrompts={!showGuide ? (
+                <StarterPrompts
+                  disabled={!isBackendReady || isStreaming || savingWorkspace}
+                  onPickPrompt={(text) => setDraftFill({ text, key: Date.now() })}
+                />
+              ) : undefined}
             />
-            {executionDetail !== 'developer' && runController.snapshot
+            {runController.snapshot
               && ['interrupted', 'needs_review'].includes(runController.snapshot.status) && (
               <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
-                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
+                <summary className="cursor-pointer rounded-xl border border-st-warn-border bg-st-warn-soft px-3 py-2 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
                 <div className="max-h-48 overflow-y-auto pt-2">
                   <RecoveryPanel snapshot={runController.snapshot} operations={runController.operations} recovery={runController.recovery}
                     onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
@@ -796,6 +788,7 @@ export default function App() {
               />
             )}
             <InputBar
+              draftFill={draftFill}
               workspaceDir={activeConvId ? activeConversation?.workspace_dir || '' : draftWorkspaceDir}
               workspaceIsDefault={activeConvId ? activeConversation?.workspace_is_default : !draftWorkspaceDir}
               onWorkspaceChange={activeConvId ? undefined : handleWorkspaceChange}
@@ -855,7 +848,6 @@ export default function App() {
       )}
 
       {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
-      <PhantomLiveView run={runController.snapshot} />
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>

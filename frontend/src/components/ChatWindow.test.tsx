@@ -62,6 +62,12 @@ describe('ChatWindow', () => {
     vi.restoreAllMocks()
   })
 
+  it('renders the welcome hero on empty conversations', () => {
+    render(<ChatWindow messages={[]} agentName="Monaw" />)
+    expect(screen.getByRole('heading', { name: 'What can I help you with?' })).toBeInTheDocument()
+    expect(screen.getByText('Monaw is ready.')).toBeInTheDocument()
+  })
+
   it('renders short conversations without virtualization', () => {
     render(<ChatWindow messages={makeMessages(6)} />)
 

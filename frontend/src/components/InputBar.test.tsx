@@ -413,4 +413,18 @@ describe('InputBar clipboard attachments', () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(2)
     expect(uploadAttachment).not.toHaveBeenCalled()
   })
+
+  it('ignores IME confirmation Enter with keyCode 229 and fills draftFill without sending', async () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<InputBar {...props} onSend={onSend} />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'ni hao' } })
+    fireEvent.keyDown(composer, { key: 'Enter', keyCode: 229 })
+    expect(onSend).not.toHaveBeenCalled()
+
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize the key files.', key: 1 }} />)
+    expect(composer).toHaveValue('Summarize the key files.')
+    await waitFor(() => expect(composer).toHaveFocus())
+    expect(onSend).not.toHaveBeenCalled()
+  })
 })

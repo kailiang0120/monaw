@@ -1,5 +1,5 @@
 import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ListPlus, Loader2, Mic, Paperclip, Pause, Play, Send, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
+import { ArrowUp, ListPlus, Loader2, Mic, Paperclip, Pause, Play, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
 import type { QueuedMessage } from '../hooks/useChat'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
 import { useConnectedConnectorCommands, type ConnectorCommand } from '../hooks/useConnectedConnectorCommands'
@@ -64,6 +64,8 @@ interface Props {
   focusRequestKey?: number
   approvalModeDisabled?: boolean
   onApprovalModeChange: (mode: ApprovalMode) => void
+  centered?: boolean
+  draftFill?: { text: string; key: number } | null
 }
 
 export function InputBar({
@@ -98,6 +100,8 @@ export function InputBar({
   focusRequestKey = 0,
   approvalModeDisabled,
   onApprovalModeChange,
+  centered = false,
+  draftFill = null,
 }: Props) {
   const [value, setValue] = useState('')
   const [selectedConnectors, setSelectedConnectors] = useState<ComposerConnector[]>([])
@@ -112,6 +116,7 @@ export function InputBar({
   const [contextUsage, setContextUsage] = useState<ContextUsage | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const previousFocusRequestKeyRef = useRef(focusRequestKey)
+  const lastDraftFillKeyRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const handleInput = useCallback(() => {
@@ -153,7 +158,7 @@ export function InputBar({
     ? disabledReason
     : isStreaming
       ? canQueue ? 'Enter to steer · Tab to queue · Shift+Enter for newline' : 'Enter to steer · Shift+Enter for newline'
-      : 'Enter to send · Shift+Enter for newline'
+      : 'Ask anything…'
   const slashInput = value.startsWith('/') && !/\s/.test(value)
   const connectedApps = useConnectedConnectorCommands(slashInput && !slashDismissed && !isStreaming && !disabled)
   const slashCommands = [...SLASH_COMMANDS, ...connectedApps.commands]
@@ -172,6 +177,14 @@ export function InputBar({
   useEffect(() => {
     if (showSlashCommands) document.getElementById(`${slashId}-${activeSlashIndex}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [showSlashCommands, slashId, activeSlashIndex])
+
+  useEffect(() => {
+    if (!draftFill || lastDraftFillKeyRef.current === draftFill.key) return
+    lastDraftFillKeyRef.current = draftFill.key
+    setValue(draftFill.text)
+    setSlashDismissed(true)
+    focusAndResizeTextarea()
+  }, [draftFill, focusAndResizeTextarea])
 
   useEffect(() => {
     if (previousFocusRequestKeyRef.current === focusRequestKey) return
@@ -289,7 +302,7 @@ export function InputBar({
   }
 
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Backspace' && !value && selectedConnectors.length && !disabled && !uploading) {
       e.preventDefault()
       removeConnector(selectedConnectors[selectedConnectors.length - 1].providerId)
@@ -372,15 +385,15 @@ export function InputBar({
       ? ShieldAlert
       : ShieldHalf
   return (
-    <footer className="bg-transparent px-4 pb-4 pt-2">
+    <footer className={`shrink-0 ${centered ? 'bg-transparent px-4 py-1' : 'chat-composer-fade bg-transparent px-4 pb-4 pt-2'}`}>
       <div className="chat-composer-container mx-auto max-w-3xl">
         {!conversationId && !isStreaming && onWorkspaceChange && (
-          <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault} disabled={disabled} onChange={onWorkspaceChange} />
+          <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault} disabled={disabled} centered={centered} onChange={onWorkspaceChange} />
         )}
         {/* Unified dock panel */}
-        <div className="panel relative rounded-lg transition-colors focus-within:border-accent-border">
+        <div className={`chat-composer-shell ${centered ? 'chat-composer-shell--centered' : ''}`}>
           {showSlashCommands && (
-            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl p-1">
+            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border-st-border-strong p-1.5 shadow-lg">
               <div id={slashId} role="listbox" aria-label="Chat commands" className="max-h-72 overflow-y-auto">
               {slashCommandMatches.map((item, index) => (
                 <button
@@ -418,7 +431,7 @@ export function InputBar({
               onEdit={editQueued} onRemove={onRemoveQueued} onSendNow={onSendQueuedNow} />
           )}
           {selectedFiles.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-4 pt-3" role="group" aria-label="Attachments">
+            <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5" role="group" aria-label="Attachments">
               {selectedFiles.map((file, index) => (
                 <ComposerAttachment
                   key={`${file.name}-${file.size}-${index}`}
@@ -430,7 +443,7 @@ export function InputBar({
             </div>
           )}
           {/* Textarea / waveform row */}
-          <div className="px-4 pt-3">
+          <div className="px-4 pt-3.5">
             <input
               ref={fileInputRef}
               type="file"
@@ -494,32 +507,30 @@ export function InputBar({
           )}
 
           {/* Bottom action row */}
-          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 pb-3 pt-1.5">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-3 pb-2.5 pt-1.5">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={(isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-faint outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
+                className="chat-icon-btn"
                 aria-label="Attach files"
                 title="Attach files or paste images and files into the message"
               >
-                <Paperclip size={12} />
+                <Paperclip size={15} />
               </button>
 
               <button
                 type="button"
                 onClick={() => { void toggleVoiceRecording() }}
                 disabled={isStreaming || disabled || uploading || (!recording && transcribing)}
-                className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border outline-none transition-colors focus:border-accent-border disabled:opacity-50 ${
-                  recording
-                    ? 'border-st-danger-border bg-st-danger-soft text-st-danger hover:border-st-danger'
-                    : 'border-st-border bg-st-sunken text-st-text-faint hover:border-st-border-strong hover:text-st-text'
-                }`}
+                className={recording
+                  ? 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-st-danger-border bg-st-danger-soft text-st-danger outline-none transition-colors hover:border-st-danger focus-visible:ring-2 focus-visible:ring-st-focus disabled:opacity-50'
+                  : 'chat-icon-btn'}
                 aria-label={recording ? 'Stop voice input' : 'Start voice input'}
                 title={recording ? 'Stop voice input' : 'Start voice input'}
               >
-                {transcribing ? <Loader2 size={12} className="animate-spin" /> : recording ? <Square size={12} fill="currentColor" /> : <Mic size={12} />}
+                {transcribing ? <Loader2 size={15} className="animate-spin" /> : recording ? <Square size={12} fill="currentColor" /> : <Mic size={15} />}
               </button>
 
               {/* Permission dropdown */}
@@ -535,7 +546,7 @@ export function InputBar({
               />
             </div>
 
-            <div className="flex min-w-0 items-center justify-end gap-2">
+            <div className="flex min-w-0 items-center justify-end gap-1.5">
               {!recording && (
                 <ModelPicker value={modelSelection} catalog={modelOptions} onChange={onModelSelectionChange}
                   disabled={modelSelectionDisabled} loading={modelCatalogLoading} onRetry={onRetryModelCatalog} compact />
@@ -562,9 +573,9 @@ export function InputBar({
                     setRunControlError('')
                     void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
                   }}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
+                  className="chat-icon-btn"
                 >
-                  {runControlPending || runControl === 'pausing' ? <Loader2 size={12} className="animate-spin" /> : runControl === 'resume' ? <Play size={12} /> : <Pause size={12} />}
+                  {runControlPending || runControl === 'pausing' ? <Loader2 size={14} className="animate-spin" /> : runControl === 'resume' ? <Play size={14} /> : <Pause size={14} />}
                 </button>
               )}
 
@@ -575,7 +586,7 @@ export function InputBar({
                   onClick={onStop}
                   aria-label="Stop response"
                   title="Stop response"
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-st-danger-soft text-st-danger ring-1 ring-st-danger-border hover:bg-st-hover"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-st-danger-soft text-st-danger ring-1 ring-st-danger-border transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
                 >
                   <Square size={12} fill="currentColor" />
                 </button>
@@ -585,27 +596,27 @@ export function InputBar({
                   type="button"
                   onClick={() => { void handleSend(true) }}
                   disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
-                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-sunken text-st-text-muted outline-none transition-colors hover:border-st-border-strong hover:text-st-text focus:border-accent-border disabled:opacity-50"
+                  className="chat-icon-btn"
                   aria-label="Queue message"
                   title="Queue: send after this reply ends (Tab)"
                 >
-                  <ListPlus size={12} />
+                  <ListPlus size={15} />
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => { void handleSend() }}
                 disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="primary-button h-7 w-7 shrink-0 rounded-lg"
+                className="primary-button h-8 w-8 shrink-0 rounded-lg"
                 aria-label={isStreaming ? 'Steer message' : 'Send message'}
                 title={isStreaming ? 'Steer the running task' : 'Send message'}
               >
-                {uploading ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                {uploading ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={15} />}
               </button>
             </div>
           </div>
-          {modelSelectionError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{modelSelectionError}</div>}
-          {runControlError && <div role="alert" className="px-3 pb-2 text-[11px] text-st-danger">{runControlError}</div>}
+          {modelSelectionError && <div role="alert" className="px-4 pb-2.5 text-[11px] text-st-danger">{modelSelectionError}</div>}
+          {runControlError && <div role="alert" className="px-4 pb-2.5 text-[11px] text-st-danger">{runControlError}</div>}
         </div>
       </div>
     </footer>

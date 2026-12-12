@@ -17,11 +17,9 @@ import { formatAgentResponse } from '../lib/formatAgentResponse'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../lib/identity'
 import { FoldableMessage } from './FoldableMessage'
 import { ImagePreviewDialog } from './ImagePreviewDialog'
-import { TurnChanges } from './TurnChanges'
 import { ApprovalCard } from './chat/MessageApprovalCard'
 import { AttachmentStrip } from './chat/MessageAttachments'
 import { CopyButton } from './chat/CopyButton'
-import { groupDisplayActivities, ToolActivityGroup } from './chat/MessageToolActivity'
 
 const FORMATTED_RESPONSE_CACHE_LIMIT = 300
 const formattedResponseCache = new Map<string, string>()
@@ -60,6 +58,29 @@ function extractTextContent(node: ReactNode): string {
   return ''
 }
 
+function extractCodeLanguage(node: ReactNode): string {
+  const candidates = Array.isArray(node) ? node : [node]
+  for (const child of candidates) {
+    if (isValidElement<{ className?: string }>(child) && typeof child.props.className === 'string') {
+      const match = /language-([\w-]+)/.exec(child.props.className)
+      if (match?.[1]) return match[1]
+    }
+  }
+  return 'code'
+}
+
+function latestProgressActivity(activityItems: ActivityItem[] | undefined, answer: string): string {
+  if (!activityItems?.length) return ''
+  const trimmedAnswer = answer.trim()
+  for (let index = activityItems.length - 1; index >= 0; index -= 1) {
+    const item = activityItems[index]
+    if (item.type !== 'progress') continue
+    const content = item.content.trim()
+    if (content && !trimmedAnswer.startsWith(content)) return content
+  }
+  return ''
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message,
   agentName = DEFAULT_AGENT_NAME,
@@ -85,8 +106,8 @@ export const MessageBubble = memo(function MessageBubble({
 
   if (isUser) {
     return (
-      <div className="mb-2 flex justify-end animate-slide-up">
-        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-accent px-3.5 py-2 text-sm leading-relaxed text-accent-on shadow-sm">
+      <div className="mb-5 mt-6 flex justify-end animate-slide-up first:mt-0">
+        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-accent px-4 py-2.5 text-[14.5px] leading-[1.6] text-accent-on shadow-sm">
           <FoldableMessage content={message.content} eligible={foldLongContent}>
             <div className="whitespace-pre-wrap break-words">{message.content}</div>
           </FoldableMessage>
@@ -108,54 +129,43 @@ export const MessageBubble = memo(function MessageBubble({
       : runStatus === 'error' ? mascotAlert : mascotCurious
   const mascotStillSrc = runStatus === 'streaming' ? mascotThinkingStill
     : runStatus === 'complete' ? mascotSuccessStill : mascotAlertStill
-  const activityItems: ActivityItem[] = message.activityItems ?? message.toolCalls?.map((toolCall, index) => ({
-    id: toolCall.id || `${toolCall.tool}-${index}`,
-    type: 'tool' as const,
-    toolCall,
-  })) ?? []
-  const displayActivities = groupDisplayActivities(activityItems, message.content)
+  const latestProgress = latestProgressActivity(message.activityItems, visibleContent)
 
   return (
-    <article className="mb-5 space-y-2.5" aria-label={`${assistantLabel} response`}>
-      <div className="flex items-center gap-2 border-b border-st-border pb-1.5">
+    <article className="chat-assistant-turn mb-7 space-y-3" aria-label={`${assistantLabel} response`}>
+      <div className="flex items-center gap-2.5">
         <picture className="h-7 w-7 shrink-0">
           <source media="(prefers-reduced-motion: reduce)" srcSet={mascotStillSrc} />
           <img src={mascotSrc} alt={`${assistantLabel} mascot`} className="h-full w-full object-contain" draggable={false} />
         </picture>
-        {(message.streaming || message.responseDurationMs !== undefined) ? (
-          <WorkDuration
-            streaming={message.streaming === true}
-            receivingText={Boolean(message.previewContent)}
-            startedAtMs={message.responseStartedAtMs}
-            durationMs={message.responseDurationMs}
-          />
-        ) : <span className="text-xs text-st-text-faint">{assistantLabel}</span>}
-        {!message.streaming && hasBody && (
-          <CopyButton text={visibleContent} label="Copy response" className="ml-auto" />
+        <span className="text-[13px] font-semibold tracking-[-0.01em] text-st-text">{assistantLabel}</span>
+        {(message.streaming || message.responseDurationMs !== undefined) && (
+          <>
+            <span className="text-st-border-strong" aria-hidden="true">·</span>
+            <WorkDuration
+              streaming={message.streaming === true}
+              receivingText={Boolean(message.previewContent)}
+              startedAtMs={message.responseStartedAtMs}
+              durationMs={message.responseDurationMs}
+            />
+          </>
         )}
       </div>
 
-      {displayActivities.map((item) => item.type === 'progress'
-        ? <p key={item.id} className="text-sm leading-relaxed text-st-text-muted" role="status" aria-live="polite">{item.content}</p>
-        : <ToolActivityGroup key={item.id} messageId={message.id} toolCalls={item.toolCalls} />)}
-
-      {message.playbookRun && (
-        <section className="rounded-lg border border-st-border bg-st-sunken px-3 py-2 text-xs" aria-label="Playbook replay status" role="status" aria-live="polite">
-          <p className={message.playbookRun.status === 'error' ? 'text-st-danger' : message.playbookRun.status === 'needs_review' ? 'text-st-warn' : message.playbookRun.status === 'ok' ? 'text-st-ok' : 'text-st-text-muted'}>
-            {message.playbookRun.status === 'running' ? `Running playbook${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
-              : message.playbookRun.status === 'ok' ? `Playbook completed${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}`
-                : message.playbookRun.status === 'cancelled' ? 'Playbook stopped for a new instruction'
-                : message.playbookRun.status === 'needs_review' ? `Playbook needs review${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`
-                  : `Playbook stopped with an error${message.playbookRun.name ? `: ${message.playbookRun.name}` : ''}${message.playbookRun.failedStep === undefined ? '' : ` at step ${message.playbookRun.failedStep + 1}`}`}
+      {message.streaming ? (
+        !hasBody ? (
+          <div className="flex items-center gap-2 text-[13px] text-st-text-muted" role="status" aria-live="polite">
+            <span className="chat-working-dot" aria-hidden="true" />
+            <span>{latestProgress || 'Thinking…'}</span>
+          </div>
+        ) : latestProgress ? (
+          <p className="text-[13px] leading-relaxed text-st-text-muted" role="status" aria-live="polite">
+            {latestProgress}
           </p>
-          {message.playbookRun.match === 'semantic' && <p className="mt-1 text-st-text-muted">Matched by meaning using the model.</p>}
-          {message.playbookRun.healedSteps.length > 0 && (
-            <p className="mt-1 text-st-text-muted">
-              Repaired steps: {message.playbookRun.healedSteps.map(({ step, version }) => `${step + 1} (version ${version})`).join(', ')}
-            </p>
-          )}
-        </section>
-      )}
+        ) : null
+      ) : (!hasBody && latestProgress) ? (
+        <p className="text-[14.5px] leading-[1.6] text-st-text-muted">{latestProgress}</p>
+      ) : null}
 
       {(runStatus === 'paused' || runStatus === 'error') && (
         <p className={runStatus === 'error' ? 'text-xs text-st-danger' : 'text-xs text-st-warn'}>
@@ -164,7 +174,7 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       {message.approvals && message.approvals.length > 0 && (
-        <div className="space-y-2">
+        <div className="space-y-2.5">
           {message.approvals.map((a, i) => (
             <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} />
           ))}
@@ -173,50 +183,41 @@ export const MessageBubble = memo(function MessageBubble({
 
       {hasBody && (
         <FoldableMessage content={visibleContent} eligible={foldLongContent && !message.streaming}>
-          <div className="agent-prose max-w-none text-sm leading-relaxed text-st-text">
+          <div className="agent-prose max-w-none leading-relaxed text-st-text">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               urlTransform={chatMarkdownUrlTransform}
               components={{
                 pre({ children }) {
                   const codeText = extractTextContent(children).replace(/\n$/, '')
+                  const language = extractCodeLanguage(children)
                   return (
-                    <div className="group/code relative my-4">
-                      <pre className="overflow-x-auto rounded-xl border border-st-border bg-st-sunken p-4 pr-14">
+                    <div className="my-4 overflow-hidden rounded-xl border border-st-border bg-st-sunken">
+                      <div className="flex items-center justify-between border-b border-st-border bg-st-muted/60 px-3.5 py-1.5">
+                        <span className="font-mono text-[11px] text-st-text-faint">{language}</span>
+                        {codeText && <CopyButton text={codeText} label="Copy code" />}
+                      </div>
+                      <pre className="overflow-x-auto p-4 text-[13px] leading-relaxed">
                         {children}
                       </pre>
-                      {codeText && (
-                        <CopyButton
-                          text={codeText}
-                          label="Copy code"
-                          className="absolute right-2.5 top-2.5 border border-st-border bg-st-surface opacity-0 transition-opacity group-hover/code:opacity-100 group-focus-within/code:opacity-100 focus-visible:opacity-100"
-                        />
-                      )}
                     </div>
                   )
                 },
                 code({ className, children, ...props }) {
-                  const isInline = !className
-                  if (isInline) {
-                    return (
-                      <code
-                        className="rounded-md border border-st-border bg-st-muted px-1.5 py-0.5 font-mono text-xs code-token"
-                        {...props}
-                      >
-                        {children}
-                      </code>
-                    )
-                  }
-
                   return (
-                    <code className={`font-mono text-xs text-st-text ${className ?? ''}`} {...props}>
+                    <code className={`font-mono ${className ?? ''}`} {...props}>
                       {children}
                     </code>
                   )
                 },
                 table({ children }) {
                   return (
-                    <div className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken">
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Table"
+                      className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+                    >
                       <table className="min-w-full border-collapse text-left text-xs text-st-text">
                         {children}
                       </table>
@@ -225,14 +226,14 @@ export const MessageBubble = memo(function MessageBubble({
                 },
                 th({ children }) {
                   return (
-                    <th className="border-b border-st-border bg-st-muted px-3 py-2 font-semibold text-st-text">
+                    <th className="border-b border-st-border bg-st-muted px-3.5 py-2.5 font-semibold text-st-text">
                       {children}
                     </th>
                   )
                 },
                 td({ children }) {
                   return (
-                    <td className="border-t border-st-border px-3 py-2 align-top">
+                    <td className="border-t border-st-border px-3.5 py-2.5 align-top">
                       {children}
                     </td>
                   )
@@ -276,8 +277,11 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       <AttachmentStrip attachments={message.attachments} onPreview={setPreviewAttachment} />
-      {/* The reply's summary of what it wrote, once its work is done. */}
-      {!message.streaming && <TurnChanges toolCalls={message.toolCalls} />}
+      {!message.streaming && hasBody && (
+        <div className="chat-message-actions flex items-center pt-0.5">
+          <CopyButton text={visibleContent} label="Copy response" />
+        </div>
+      )}
       {previewDialog}
     </article>
   )

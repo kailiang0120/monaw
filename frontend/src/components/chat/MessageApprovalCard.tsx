@@ -35,7 +35,7 @@ export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
       : 'border-st-danger-border bg-st-danger-soft text-st-danger'
 
     return (
-      <div className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${tone}`}>
+      <div className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${tone}`}>
         <Icon size={14} className="shrink-0" />
         <div className="min-w-0">
           <span className="font-medium">{label}</span>
@@ -49,7 +49,7 @@ export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
   }
 
   return (
-    <div className="rounded-xl border border-st-warn-border bg-st-warn-soft p-3">
+    <div className="rounded-xl border border-st-warn-border bg-st-warn-soft p-3.5">
       <div className="mb-3 flex items-start gap-3">
         <AlertTriangle size={16} className="mt-0.5 shrink-0 text-st-warn" />
         <div className="min-w-0 flex-1">
