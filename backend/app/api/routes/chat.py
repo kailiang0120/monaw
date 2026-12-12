@@ -106,8 +106,13 @@ async def chat(req: ChatRequest, request: Request):
         register_steering(inbox)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    # Lets the sidebar mark the chat as running.
-    publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "run_started"})
+    def notify_change(action: str) -> None:
+        # The streaming client already has this reply. Other views need to reload it.
+        publish_ui_event("conversation.changed", {
+            "conversation_id": conv_id, "run_id": inbox.run_id, "action": action,
+        })
+
+    notify_change("run_started")
 
     async def run_turn() -> None:
         # The turn runs apart from the HTTP response: closing the window or
@@ -134,17 +139,14 @@ async def chat(req: ChatRequest, request: Request):
             ):
                 event_name = event_dict.get("event", "message")
                 if event_name == "done":
-                    publish_ui_event(
-                        "conversation.changed",
-                        {"conversation_id": conv_id, "action": "messages_changed"},
-                    )
+                    notify_change("messages_changed")
                     publish_ui_event("usage.changed", {"conversation_id": conv_id})
                     publish_ui_event("observability.changed", {"conversation_id": conv_id})
                 inbox.stream.publish(event_name, event_dict.get("data", {}))
         except asyncio.CancelledError:
             # Stopped on request: the turn saved its partial result. Tell
             # other views the chat changed, then finish cancelling.
-            publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "messages_changed"})
+            notify_change("messages_changed")
             raise
         except Exception as e:
             dbg_log(
@@ -157,7 +159,7 @@ async def chat(req: ChatRequest, request: Request):
         finally:
             unregister_steering(inbox)
             inbox.stream.close()
-            publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "run_finished"})
+            notify_change("run_finished")
 
     inbox.task = asyncio.create_task(run_turn())
     events = inbox.stream.subscribe()

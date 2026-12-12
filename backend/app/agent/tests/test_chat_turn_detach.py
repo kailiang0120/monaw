@@ -66,6 +66,24 @@ def test_chat_route_forwards_selected_playbook_id_and_parameters(turn):
     asyncio.run(scenario())
 
 
+def test_conversation_changes_identify_the_streamed_run(turn, monkeypatch):
+    changes = []
+    monkeypatch.setattr(chat_routes, "publish_ui_event", lambda event, data:
+                        changes.append(data) if event == "conversation.changed" else None)
+
+    async def scenario():
+        response = await chat_routes.chat(ChatRequest(message="hi", conversation_id="chat-a", run_id="run-a"), _request())
+        turn.release.set()
+        async for _chunk in response.body_iterator:
+            pass
+
+    asyncio.run(scenario())
+    assert changes == [
+        {"conversation_id": "chat-a", "run_id": "run-a", "action": action}
+        for action in ("run_started", "messages_changed", "run_finished")
+    ]
+
+
 def test_closing_the_stream_leaves_the_turn_running(turn):
     async def scenario():
         response = await chat_routes.chat(ChatRequest(message="hi", conversation_id="chat-a", run_id="run-a"), _request())
