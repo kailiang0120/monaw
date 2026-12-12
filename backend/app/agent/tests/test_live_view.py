@@ -1,7 +1,10 @@
+import asyncio
 import base64
 import json
 import time
 from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 from PIL import Image
 
@@ -39,6 +42,83 @@ def test_preview_rejects_paths_outside_screenshot_directory(tmp_path, monkeypatc
     Image.new("RGB", (10, 10)).save(path)
     live_view.remember_frame("run-a", [{"path": str(path)}], "capture")
     assert live_view.latest_frame("run-a") == {"available": False}
+
+
+def test_browser_preview_matches_registered_page_and_never_reuses_stale_pixels(monkeypatch):
+    from app.agent.harness.tool_policy import ToolPolicyDecision
+    from app.agent.harness.tool_protocol import ToolCallResult
+    from app.agent.harness.tool_runner import PreparedToolCall, ToolBatchRunner
+    from app.agent.run_events import RunEventPublisher
+    from app.agent.steering import SteeringInbox
+    from app.agent.tool_registry import ToolRegistry
+
+    run_id = "preview-run"
+    events = asyncio.Queue()
+    lifecycle = SimpleNamespace(
+        conversation_id="preview-chat", durable_run=SimpleNamespace(run_id=run_id),
+        outcome=None, pause_requested=False, publisher=RunEventPublisher(events, [0]),
+    )
+    registry = ToolRegistry([{
+        "name": "mcp__chrome-devtools__capture_live_frame", "visible_to_model": False,
+        "mcp_bridge": {"server_name": "chrome-devtools", "original_tool_name": "capture_live_frame", "skill": "browser-use"},
+        "parameters": {"type": "object", "properties": {"pageId": {"type": "integer"}}},
+    }])
+    executor = AsyncMock()
+    inbox = SteeringInbox("preview-chat", "session", run_id=run_id)
+    runner = ToolBatchRunner(
+        registry=registry, executor=executor, execution_gate=Mock(), memory=Mock(), client=Mock(), budget=Mock(),
+        transcript=Mock(), lifecycle=lifecycle, observer=Mock(), steering=inbox, user_request=lambda: "open page",
+        progress=str, max_parallel=1, max_identical_calls=10, stuck_rounds_limit=3, guard_blocks_limit=3,
+    )
+    monkeypatch.setattr("app.agent.durable.operation_execution.prepare_tool_operation", lambda *a, **kw: None)
+    monkeypatch.setattr("app.agent.playbooks.record_tool_attempt", lambda *a: None)
+    page = {"page_id": 7, "page_origin": "https://example.test", "page_phantom": True}
+    preview = {"page_id": "7", "origin": "https://example.test"}
+    pixels = BytesIO()
+    Image.new("RGB", (8, 8), "blue").save(pixels, "PNG")
+
+    async def finish(name="new_page", content=page, **fields):
+        tool = "mcp__chrome-devtools__" + name
+        prepared = PreparedToolCall("key", "call", tool, "step", None, {}, {}, ToolPolicyDecision(True))
+        result = ToolCallResult.from_output(call_id="call", name=tool, output=json.dumps({
+            "status": "ok", "structured_content": content, **fields,
+        }))
+        await runner._process_tool_result(prepared, result)
+        event = events.get_nowait()
+        assert event["event"] == "tool_end"
+        return event["data"]
+
+    async def capture(*, is_error=False, **overrides):
+        content = {**page, "image_base64": base64.b64encode(pixels.getvalue()).decode(), **overrides}
+        payload = {"structuredContent": content, "isError": is_error}
+        executor.execute.return_value = SimpleNamespace(status="ok", output=json.dumps(payload))
+        return await lifecycle.capture_browser_frame()
+
+    async def scenario():
+        assert (await finish())["browser_preview"] == preview
+        assert "browser_preview" not in await finish("take_snapshot")
+        assert "browser_preview" not in await finish(content={**page, "page_phantom": False})
+        assert "browser_preview" not in await finish(content={**page, "page_origin": "https://example.test/private"})
+        assert "browser_preview" not in await finish(status="error")
+        assert "browser_preview" not in await finish(is_error=True)
+        inbox.input_request_id = "waiting"
+        assert await capture() == {"available": False}
+        executor.execute.assert_not_awaited()
+        inbox.input_request_id = None
+        frame = await capture()
+        assert frame["browser_preview"] == preview
+        assert frame["available"] and frame["capture_mode"] == "browser_live"
+        assert live_view.latest_frame(run_id)["available"]
+        assert await capture(image_base64=base64.b64encode(b"invalid image").decode()) == {"available": False}
+        assert await capture(image_base64="bad base64") == {"available": False}
+        assert await capture(is_error=True) == {"available": False}
+        assert await capture(page_id=8) == {"available": False}
+        assert await capture(page_origin="https://other.test") == {"available": False}
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        live_view.clear_run_view(run_id)
 
 
 def test_desktop_refresh_uses_only_run_observed_target_and_marks_freshness(monkeypatch):

@@ -64,9 +64,10 @@ describe('legacy chat messages', () => {
     expect(message.runStatus).toBeUndefined()
 
     render(<MessageBubble message={message} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Used tool' }))
-    expect(screen.getByRole('list', { name: 'Tool calls' })).toBeInTheDocument()
+    expect(screen.getByText('I checked the project files.')).toBeInTheDocument()
+    expect(screen.queryByText('Project notes')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1 tool call' }))
     fireEvent.click(screen.getByRole('button', { name: /fs_read/ }))
-    expect(screen.getByText('Project notes')).toBeInTheDocument()
+    expect(screen.getByText('Project notes')).toBeVisible()
   })
 })

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, ChevronDown, ChevronRight, Loader2, SquareTerminal, Wrench, XCircle } from 'lucide-react'
 import { BrowserVerificationStatus } from '../BrowserVerificationStatus'
 import { ExecutionEnvironment, runsOnHost } from '../ExecutionEnvironment'
@@ -100,12 +100,12 @@ export function groupDisplayActivities(activityItems: ActivityItem[], answer: st
 
 function callRanOnHost(toolCall: ToolCall): boolean {
   return Boolean(toolCall.onHost)
-    || (toolCall.output !== undefined && runsOnHost(toolEnvironment(toolCall.output)))
+    || Boolean(toolCall.output?.includes('"execution_environment"') && runsOnHost(toolEnvironment(toolCall.output)))
 }
 
 function HostBadge() {
   return (
-    <span className="status-pill shrink-0 border-st-warn-border bg-st-warn-soft text-st-warn">
+    <span className="status-pill h-5 shrink-0 rounded-md border-st-warn-border bg-st-warn-soft text-st-warn">
       On your PC
     </span>
   )
@@ -118,7 +118,7 @@ function toolCallKey(toolCall: ToolCall, index: number): string {
 function toolCallStatus(toolCall: ToolCall): 'running' | 'error' | 'finished' | 'waiting' {
   if (toolCall.pending === true) return 'running'
   const normalizedStatus = String(toolCall.status || '').toLowerCase()
-  if (normalizedStatus === 'error') return 'error'
+  if (['error', 'failed', 'blocked', 'denied', 'cancelled', 'rejected', 'interrupted'].includes(normalizedStatus)) return 'error'
   if (normalizedStatus && normalizedStatus !== 'pending') return 'finished'
   const done = toolCall.output !== undefined
   if (done && (toolCall.output?.startsWith('Error:') || toolCall.output?.startsWith('error:'))) {
@@ -142,13 +142,13 @@ function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatu
 
 function toolInputSummary(toolCall: ToolCall): string {
   const raw = toolCall.input || ''
+  const browser = isBrowserTool(toolCall.tool)
   try {
     const parsed = JSON.parse(raw)
     if (typeof parsed === 'object' && parsed !== null) {
-      if (toolCall.tool.startsWith('mcp__chrome-devtools__')) {
-        // Keep typed values, script bodies and URL credentials out of row titles.
-        return [typeof parsed.pageId === 'number' ? `Tab ${parsed.pageId}` : '',
-          typeof parsed.uid === 'string' ? `Element ${parsed.uid}` : ''].filter(Boolean).join(' · ')
+      if (browser) {
+        // Only a numeric tab ID is safe to include in the folded row.
+        return Number.isSafeInteger(parsed.pageId) ? `Tab ${parsed.pageId}` : ''
       }
       const preview = parsed.command || parsed.cmd || parsed.code || parsed.url || parsed.path || parsed.query || parsed.content || parsed.selector || parsed.text || parsed.action || ''
       if (typeof preview === 'string' && preview.length > 0) {
@@ -156,12 +156,15 @@ function toolInputSummary(toolCall: ToolCall): string {
       }
     }
   } catch { /* not JSON */ }
+  // Truncated history may contain part of a typed value or a URL with credentials.
+  if (browser) return ''
   return raw.length > 180 ? `${raw.slice(0, 177)}...` : raw
 }
 
 function toolCallActivityLabel(toolCall: ToolCall): string {
   const summary = toolInputSummary(toolCall)
   const status = toolCallStatus(toolCall)
+  if (toolCall.status === 'interrupted' && toolCall.output === undefined) return `No result for ${toolDisplayName(toolCall.tool)}`
   if (/^exec(?:_|$)/.test(toolCall.tool) && summary && summary !== '{}') {
     const verb = status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'
     return `${verb} ${summary}`
@@ -178,16 +181,11 @@ export function ToolActivityGroup({
   toolCalls: ToolCall[]
 }) {
   const [expanded, setExpanded] = useState(false)
-  const pendingTool = toolCalls.find((call) => call.pending)
   const allCommands = toolCalls.every((call) => /^exec(?:_|$)/.test(call.tool))
-  const allBrowser = toolCalls.every((call) => isBrowserTool(call.tool))
+  const hasCommand = toolCalls.some((call) => call.tool === 'exec' || call.tool === 'exec_start')
   // Repeat the host badge here: the rows below are hidden until the group opens.
   const onHost = toolCalls.some(callRanOnHost)
-  const label = pendingTool
-    ? toolCallActivityLabel(pendingTool)
-    : allCommands ? `Ran ${toolCalls.length === 1 ? 'command' : 'commands'}`
-      : allBrowser ? 'Used browser'
-        : `Used ${toolCalls.length === 1 ? 'tool' : 'tools'}`
+  const label = `${toolCalls.length} tool ${toolCalls.length === 1 ? 'call' : 'calls'}`
 
   return (
     <div className="text-xs">
@@ -195,100 +193,72 @@ export function ToolActivityGroup({
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full min-w-0 items-center gap-2 rounded-md py-1 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
+        className="flex w-full min-w-0 max-w-[482px] items-center gap-2 rounded-md py-1.5 pr-2 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
       >
         {allCommands ? <SquareTerminal size={14} className="shrink-0" aria-hidden />
           : <Wrench size={14} className="shrink-0" aria-hidden />}
         <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
         {onHost && <HostBadge />}
-        {expanded ? <ChevronDown size={13} className="shrink-0" aria-hidden />
-          : <ChevronRight size={13} className="shrink-0" aria-hidden />}
+        <ChevronDown size={13} className={`shrink-0 ${expanded ? 'rotate-180' : ''}`} aria-hidden />
       </button>
       {expanded && (
         <div className="mt-1">
-          <ToolCallScroller messageId={messageId} toolCalls={toolCalls} />
+          {hasCommand && <p className="mb-1 text-st-text-muted">Check Changes for file edits made by shell commands.</p>}
+          <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} />
         </div>
       )}
     </div>
   )
 }
 
-function ToolCallScroller({
+export function ToolCallScroller({
   messageId,
   toolCalls,
+  active = false,
 }: {
   messageId?: string
   toolCalls: ToolCall[]
+  active?: boolean
 }) {
-  const [resolvedCalls, setResolvedCalls] = useState(toolCalls)
+  const [details, setDetails] = useState<Map<string, ToolCall> | null>(null)
   const [expandedId, setExpandedId] = useState<string | null>(null)
-  const [loadingDetails, setLoadingDetails] = useState(false)
   const [detailsError, setDetailsError] = useState('')
-  const detailsRequestedRef = useRef(false)
-  const expandedToolCall = resolvedCalls.find((toolCall, index) => toolCallKey(toolCall, index) === expandedId)
+  // A message can contain several UI groups. Resolve only this group's summaries by ID.
+  const resolvedCalls = toolCalls.map(call => {
+    // A stopped stream can end before a pending call receives a result.
+    if (call.pending && !active) return { ...call, pending: false, status: 'interrupted' }
+    return call.previewOnly && call.id ? details?.get(call.id) ?? call : call
+  })
+  const expandedToolCall = resolvedCalls.find((call, index) => toolCallKey(call, index) === expandedId)
+  const numericMessageId = Number(messageId)
+  const loadingDetails = expandedToolCall?.previewOnly === true && Number.isSafeInteger(numericMessageId)
+    && numericMessageId > 0 && !details && !detailsError
 
   useEffect(() => {
-    setResolvedCalls((previous) => {
-      const loadedDetails = new Map(previous.flatMap((call, index) =>
-        call.previewOnly === false ? [[toolCallKey(call, index), call] as const] : [],
-      ))
-      return toolCalls.map((call, index) =>
-        call.previewOnly ? loadedDetails.get(toolCallKey(call, index)) ?? call : call,
-      )
-    })
-    setDetailsError('')
-    setLoadingDetails(false)
-    detailsRequestedRef.current = false
-  }, [toolCalls])
-
-  useEffect(() => {
-    if (
-      messageId === undefined
-      || expandedToolCall?.previewOnly !== true
-      || detailsRequestedRef.current
-    ) {
-      return
-    }
-    const numericMessageId = Number(messageId)
-    if (!Number.isFinite(numericMessageId)) {
-      return
-    }
-
+    if (!loadingDetails) return
     const abortController = new AbortController()
-    let cancelled = false
-    detailsRequestedRef.current = true
-    setLoadingDetails(true)
-    setDetailsError('')
     void fetchMessageToolCalls(numericMessageId, abortController.signal)
       .then((toolCallRows) => {
-        if (cancelled) return
-        setResolvedCalls(
-          toolCallRows.map((toolCall) => ({
+        if (abortController.signal.aborted) return
+        setDetails(new Map<string, ToolCall>(
+          toolCallRows.map((toolCall) => [String(toolCall.id), {
             id: String(toolCall.id),
             tool: toolCall.tool_name,
             input: toolCall.input,
             output: toolCall.output,
             pending: false,
             status: toolCall.status,
-            previewOnly: false,
+            previewOnly: toolCall.preview_only ?? false,
             onHost: toolCall.on_host ?? false,
-          })),
-        )
+          }]),
+        ))
       })
       .catch((error: unknown) => {
-        if (cancelled) return
-        if (error instanceof DOMException && error.name === 'AbortError') return
-        detailsRequestedRef.current = false
+        if (abortController.signal.aborted) return
         setDetailsError(error instanceof Error ? error.message : 'Failed to load tool details')
       })
-      .finally(() => {
-        if (!cancelled) setLoadingDetails(false)
-      })
-    return () => {
-      cancelled = true
-      abortController.abort()
-    }
-  }, [expandedToolCall?.previewOnly, messageId])
+    return () => abortController.abort()
+  }, [loadingDetails, numericMessageId])
 
   return (
     <ol className="space-y-1" aria-label="Tool calls">
@@ -297,7 +267,7 @@ function ToolCallScroller({
         const status = toolCallStatus(toolCall)
         const isExpanded = expandedId === key
         const label = toolCallActivityLabel(toolCall)
-        const environment = toolCall.output !== undefined ? toolEnvironment(toolCall.output) : undefined
+        const environment = isExpanded && toolCall.output !== undefined ? toolEnvironment(toolCall.output) : undefined
         const filePreview = isExpanded ? readFileChangePreview(toolCall.output) : null
         const outcome = browserActionOutcome(toolCall.tool, toolCall.output)
 
@@ -309,7 +279,10 @@ function ToolCallScroller({
             <button
               type="button"
               aria-expanded={isExpanded}
-              onClick={() => setExpandedId(isExpanded ? null : key)}
+              onClick={() => {
+                setDetailsError('')
+                setExpandedId(isExpanded ? null : key)
+              }}
               className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
               title={label}
             >
@@ -327,6 +300,9 @@ function ToolCallScroller({
               <div className="space-y-3 border-t border-st-border px-2.5 py-2.5">
                 {toolCall.previewOnly && loadingDetails && (
                   <p className="text-[11px] italic text-st-text-faint">Loading full tool details...</p>
+                )}
+                {toolCall.previewOnly && details && (
+                  <p className="text-xs text-st-text-muted">Only a preview is available for this call.</p>
                 )}
                 {detailsError && (
                   <p className="text-[11px] text-st-warn">{detailsError}</p>

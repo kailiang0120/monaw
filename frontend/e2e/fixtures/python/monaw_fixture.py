@@ -78,6 +78,19 @@ class FixtureProvider:
             return ToolCallRequest(call_id=f"fixture-{scenario}-{index}{suffix}", tool_name=name, arguments=arguments)
 
         answer = f"Fixture {scenario} completed."
+        if scenario in {"ask-input", "handoff"}:
+            if index == 0:
+                record("input_protocol", full_access="## Full Access" in system_prompt,
+                       identity='Your name is "Monaw".' in system_prompt,
+                       tool_available="request_user_input" in json.dumps(tools, default=str))
+                handoff = scenario == "handoff"
+                return LLMResponse(content="", tool_calls=[call("request_user_input", {
+                    "kind": "handoff" if handoff else "answer",
+                    "question": "Finish signing in to the example page in Chrome." if handoff else "Which project should I use?",
+                })], finish_reason="tool_calls")
+            expected = "Done in Chrome" if scenario == "handoff" else "Project Willow"
+            if not any(item.get("role") == "user" and expected in str(item.get("content")) for item in messages):
+                raise RuntimeError("The provider resumed before it received the requested user input")
         if index == 0:
             if scenario == "stream":
                 if stream_callback:

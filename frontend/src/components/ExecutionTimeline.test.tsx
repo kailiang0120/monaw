@@ -52,6 +52,7 @@ describe('ExecutionTimeline', () => {
     expect(disclosure).not.toHaveAttribute('open')
     expect(screen.getByText('Execution details')).toBeInTheDocument()
     expect(screen.getByText('Running · 1 operation')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Execution timeline')).not.toBeInTheDocument()
     fireEvent.click(screen.getByText('Execution details'))
     expect(disclosure).toHaveAttribute('open')
     expect(screen.getByText('Technical diagnostics').closest('details')).not.toHaveAttribute('open')
@@ -63,6 +64,21 @@ describe('ExecutionTimeline', () => {
   })
 
   afterEach(cleanup)
+
+  it('keeps the panel open for history and distinguishes repeated attempts', () => {
+    const completed = { ...runningSnapshot, status: 'completed' as const, available_actions: [] }
+    const previous = { ...completed, run_id: 'previous-run' }
+    const props = { runs: [completed, previous], onSelectRun: vi.fn(), detailMode: 'developer' as const }
+    const { rerender } = render(<ExecutionDetails {...props} snapshot={completed} />)
+    fireEvent.click(screen.getByText('Execution details'))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose execution' }))
+    fireEvent.click(screen.getByRole('option', { name: '#1 · Attempt 2 · Completed' }))
+    expect(props.onSelectRun).toHaveBeenCalledWith('previous-run')
+    rerender(<ExecutionDetails {...props} snapshot={previous} />)
+    expect(screen.getByText('Execution details').closest('details')).toHaveAttribute('open')
+    fireEvent.click(screen.getByText('Technical diagnostics'))
+    expect(screen.getByText('previous-run')).toBeVisible()
+  })
 
   it('shows durable browser uncertainty without offering an external Undo', () => {
     render(<ExecutionTimeline snapshot={{ ...runningSnapshot, status: 'needs_review' }} operations={[{

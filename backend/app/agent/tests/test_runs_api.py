@@ -129,6 +129,34 @@ def test_live_view_discards_capture_if_run_finishes_during_refresh(runs_api_cont
     assert response.json() == {"available": False}
 
 
+@pytest.mark.parametrize("when", ["already_waiting", "during_capture", "already_answered"])
+def test_live_view_blocks_private_input_and_discards_overlapping_captures(runs_api_context, monkeypatch, when):
+    from app.agent import live_view
+    from app.agent.steering import SteeringInbox
+    from app.api.routes import runs
+
+    run_id = "run-api-desktop"
+    inbox = SteeringInbox("chat-runs-api", OLD_SESSION_ID, run_id=run_id)
+    if when == "already_waiting":
+        inbox.input_request_id = "private"
+    captured = []
+    async def capture():
+        captured.append(True)
+        inbox.input_generation += 1
+        if when == "during_capture":
+            inbox.input_request_id = "private"
+        return {"available": True, "capture_mode": "browser_live", "freshness": "live",
+                "captured_at": "2026-11-12T12:00:00Z", "image_base64": "pixels", "mime_type": "image/jpeg"}
+
+    live_view._FRAMES[run_id] = (time.monotonic(), {"available": True, "image_base64": "cached"})
+    monkeypatch.setattr(runs, "get_steering", lambda _run, session: inbox if session == OLD_SESSION_ID else None)
+    monkeypatch.setattr(runs, "get_active_lifecycle", lambda _run: SimpleNamespace(capture_browser_frame=capture))
+    response = runs_api_context["client"].get(f"/api/runs/{run_id}/live-view", headers=_headers(session_id=OLD_SESSION_ID))
+    assert response.json() == {"available": False}
+    assert captured == ([] if when == "already_waiting" else [True])
+    assert live_view.latest_frame(run_id) == {"available": False}
+
+
 def test_live_view_prefers_run_owned_browser_callback_inside_authenticated_context(runs_api_context, monkeypatch):
     from types import SimpleNamespace
     from app.agent.run_context import current_control_session_id, current_conversation_id, current_execution_source, current_principal_id

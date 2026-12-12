@@ -59,7 +59,7 @@ export function QueuedMessages({ items, paused, isStreaming, onEdit, onRemove, o
 }) {
   const held = paused && !isStreaming
   return (
-    <div className="mx-3 mt-3 rounded-xl border border-st-border bg-st-sunken px-2 py-1.5" role="group" aria-label="Queued messages">
+    <div className="rounded-t-[13px] border-b border-st-border bg-st-muted/50 px-3.5 py-2" role="group" aria-label="Queued messages">
       <p className="px-1 pb-1 text-[10px] uppercase tracking-wide text-st-text-faint">
         {held ? 'Queued · held after Stop' : 'Queued · sends when this reply ends'}
       </p>

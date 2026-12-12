@@ -34,11 +34,13 @@
 
 ## Background workflows and playbooks
 
-Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. During an active run, **Phantom Live View** shows the latest available browser or desktop frame. Supported successful workflows can be compiled into playbooks and replayed through the normal permission checks; a missing locator can be repaired at the interrupted step.
+Monaw can open an unfocused Chrome window for a task. In an active browser task, choose **Preview** in the reply to see a read-only view of the background page. Collapse it to stop refreshing.
 
-![An isolated browser editor beside the Phantom Live View component during a background workflow](docs/assets/phantom-demo.gif)
+In Windows apps, Monaw reads the UI Automation control tree first so it can use controls without moving the pointer. It takes a window screenshot when no usable controls are available or visual detail is needed. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.
 
-This comparison captures the actual extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The captured frames are replayed in Monaw's actual Phantom Live View component; this does not demonstrate physical desktop input or the user's signed-in profile. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+![An isolated browser editor beside a Monaw reply with the browser preview expanded](docs/assets/phantom-demo.gif)
+
+This comparison captures the extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The frames are replayed in Monaw's chat component using a sample message. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
 
 ## What you can do
 
@@ -91,9 +93,11 @@ Use **Get started** in a new chat to check your connection, workspace, and permi
 
 > Look through this workspace and summarize what the project does without changing any files.
 
-You can steer or stop Monaw while it works. To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+While Monaw works, press **Enter** to steer the current task or **Tab** to queue a message. The send button changes to **Pause**, then **Continue** when paused. You can still stop the run. When **Needs your input** appears, reply to continue in the same task. Complete sign-in directly in Chrome and choose **Done in Chrome**.
 
-See the [v1.2.1 release notes](docs/v1.2.1-release-notes.md) for the latest interface and connector fixes.
+To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+
+See the [v1.2.2 release notes](docs/v1.2.2-release-notes.md) for the latest chat, browser, and Full Access changes.
 
 ### Optional integrations
 
@@ -248,7 +252,7 @@ flowchart TB
     subgraph TOOLS["EXECUTION / AUTOMATION"]
       direction LR
       FILES("<b>Files + shell</b><br/>Selected project workspace<br/>Shell sandbox / optional Docker")
-      APPS("<b>Windows computer use</b><br/>Screenshots / accessibility<br/>Mouse + keyboard control")
+      APPS("<b>Windows computer use</b><br/>UI Automation first<br/>Screenshot fallback")
       MCP("<b>MCP bridge</b><br/>Built-in browser server<br/>Custom stdio + HTTP servers")
       WEB("<b>Web tools</b><br/>Scrapling page fetch<br/>Tavily search")
       CHROME[("<b>Your Chrome profile</b><br/>Existing logins + bookmarks")]

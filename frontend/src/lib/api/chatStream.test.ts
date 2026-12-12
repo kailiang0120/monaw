@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { chatStream } from './chatStream'
 import { apiFetch } from './client'
+import { sendSteeringMessage } from './steering'
 
 vi.mock('./client', async (importOriginal) => ({
   ...await importOriginal<typeof import('./client')>(),
@@ -9,6 +10,28 @@ vi.mock('./client', async (importOriginal) => ({
 
 describe('chat stream completion', () => {
   afterEach(() => vi.resetAllMocks())
+
+  it('accepts only structured input requests and binds replies to the matching question', async () => {
+    const request = { request_id: 'question-1', question: 'Which folder?', kind: 'answer' }
+    const events = [request, { ...request, kind: 'approve' }, { ...request, request_id: '' }, { ...request, question: 17 }]
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(
+      events.map((item) => 'event: user_input_required\ndata: ' + JSON.stringify(item) + '\n\n').join('')
+        + 'event: done\ndata: {"status":"complete"}\n\n',
+    ))
+    const onDone = vi.fn()
+    const onQuestion = vi.fn()
+    const args: Parameters<typeof chatStream> = ['Work', null, [], vi.fn(), vi.fn(), vi.fn(), onDone, vi.fn()]
+    args[31] = onQuestion
+    chatStream(...args)
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(onQuestion.mock.calls).toEqual([[request]])
+    vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({})).mockResolvedValueOnce(Response.json({}))
+    await sendSteeringMessage('r1', 'm1', 'Documents', [], request.request_id)
+    await sendSteeringMessage('r1', 'm2', 'Be concise', [])
+    const body = (index: number) => JSON.parse(String(vi.mocked(apiFetch).mock.calls[index][1]?.body))
+    expect(body(1)).toMatchObject({ run_id: 'r1', message: 'Documents', input_request_id: 'question-1' })
+    expect(body(2)).not.toHaveProperty('input_request_id')
+  })
 
   it('delivers preview text while the response stream is still open', async () => {
     let source!: ReadableStreamDefaultController<Uint8Array>

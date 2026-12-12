@@ -52,7 +52,8 @@ class TurnResponsePolicy:
             return ResponseDecision("reprompt", messages=[
                 *messages, {"role": "user", "content": (
                     "Your last response contained no answer or tool call. Use the results already available "
-                    "to answer the user, ask for missing information, or call the next necessary tool."
+                    "to answer the user or call the next necessary tool. For essential missing information, "
+                    "use request_user_input when available."
                 )},
             ])
         if plain_text_describes_next_action(text):

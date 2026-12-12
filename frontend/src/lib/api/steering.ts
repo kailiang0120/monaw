@@ -13,11 +13,12 @@ export async function sendSteeringMessage(
   messageId: string,
   message: string,
   attachments: UploadedAttachment[],
+  inputRequestId?: string,
 ): Promise<ChatSteerResponse> {
   const response = await apiFetch(`${BASE}/api/chat/steer`, {
     method: 'POST',
     headers: JSON_HEADERS,
-    body: JSON.stringify({ run_id: runId, message_id: messageId, message, attachments }),
+    body: JSON.stringify({ run_id: runId, message_id: messageId, message, attachments, input_request_id: inputRequestId }),
   })
   if (!response.ok) await throwApiError(response, 'Could not deliver the steering message')
   return response.json()

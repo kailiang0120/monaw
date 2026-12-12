@@ -414,6 +414,25 @@
   font-size: 0.75rem;
 }
 
+.chat-composer-shell .st-select {
+  border-radius: 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0.5rem;
+}
+
+.chat-composer-shell .st-select:hover:not(:disabled) {
+  border-color: var(--st-border);
+  background: var(--st-surface-hover);
+}
+
+.chat-composer-shell .permission-mode--default .st-select,
+.chat-composer-shell .permission-mode--auto_review .st-select,
+.chat-composer-shell .permission-mode--custom .st-select,
+.chat-composer-shell .permission-mode--full_access .st-select {
+  border-radius: 0.5rem;
+}
+
 @container composer (max-width: 720px) {
   .composer-model-control .st-select {
     width: var(--control-height-sm);

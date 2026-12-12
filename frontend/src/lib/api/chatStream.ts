@@ -21,13 +21,26 @@ const DEBUG_HEADERS = {
   ...(DEBUG_SESSION_ID ? { 'X-Debug-Session-Id': DEBUG_SESSION_ID } : {}),
 }
 
+/** Set only by the run that registered a live browser capture. */
+export interface BrowserPreview {
+  page_id: string
+  origin: string
+}
+
+export interface UserInputRequest {
+  request_id: string
+  question: string
+  kind: 'answer' | 'handoff'
+}
+
 interface ChatStreamHandlers {
   onResponsePreview?: (data: { content: string; reset?: boolean }) => void
   onTurnStarted?: (data: TurnStartedEvent) => void
   onSteeringApplied?: (data: SteeringAppliedEvent) => void
+  onUserInputRequired?: (data: UserInputRequest) => void
   onToken: (token: string) => void
   onToolStart: (data: { tool: string; input: unknown; call_id?: string }) => void
-  onToolEnd: (data: { output: string; call_id?: string; status?: string }) => void
+  onToolEnd: (data: { output: string; call_id?: string; status?: string; browser_preview?: BrowserPreview }) => void
   onDone: (data: DoneEvent) => void
   onError: (msg: string, data?: StreamErrorEvent) => void
   onApprovalRequired?: (data: ApprovalEvent) => void
@@ -110,6 +123,11 @@ function dispatchSseEvent(
       handlers.onTurnStarted?.(json)
     } else if (eventType === 'steering_applied') {
       handlers.onSteeringApplied?.(json)
+    } else if (eventType === 'user_input_required'
+      && typeof json.request_id === 'string' && json.request_id.trim() && json.request_id.length <= 64
+      && typeof json.question === 'string' && json.question.trim()
+      && (json.kind === 'answer' || json.kind === 'handoff')) {
+      handlers.onUserInputRequired?.({ request_id: json.request_id, question: json.question.trim(), kind: json.kind })
     } else if (eventType === 'token') {
       bumpEvt(state, 'token')
       handlers.onToken(json.content)
@@ -252,7 +270,7 @@ export function chatStream(
   attachments: UploadedAttachment[],
   onToken: (token: string) => void,
   onToolStart: (data: { tool: string; input: unknown; call_id?: string }) => void,
-  onToolEnd: (data: { output: string; call_id?: string; status?: string }) => void,
+  onToolEnd: ChatStreamHandlers['onToolEnd'],
   onDone: (data: DoneEvent) => void,
   onError: (msg: string, data?: StreamErrorEvent) => void,
   onApprovalRequired?: (data: ApprovalEvent) => void,
@@ -279,6 +297,7 @@ export function chatStream(
   onResponsePreview?: (data: { content: string; reset?: boolean }) => void,
   playbook?: { id: string; parameters?: Record<string, unknown> },
   onPlaybookEvent?: (event: PlaybookStreamEvent) => void,
+  onUserInputRequired?: (data: UserInputRequest) => void,
 ): () => void {
   const controller = new AbortController()
 
@@ -293,6 +312,7 @@ export function chatStream(
       onResponsePreview,
       onTurnStarted,
       onSteeringApplied,
+      onUserInputRequired,
       onToken,
       onToolStart,
       onToolEnd,

@@ -194,7 +194,7 @@ export function Sidebar({
     return (
       <div
         key={c.id}
-        className={`group relative rounded-lg px-2 py-1.5 transition-colors ${
+        className={`group relative rounded-lg px-2.5 py-2 transition-colors ${
           active
             ? 'border border-accent-border bg-accent-soft text-st-text'
             : 'border border-transparent text-st-text-faint hover:border-st-border hover:bg-st-hover hover:text-st-text'
@@ -406,7 +406,7 @@ export function Sidebar({
           <button
             type="button"
             onClick={() => onNewChat()}
-            className="flex w-full items-center gap-2 rounded-lg border border-st-border bg-st-sunken px-3 py-1.5 text-[13px] font-medium text-st-text transition-colors hover:border-accent-border hover:bg-accent-soft"
+            className="flex w-full items-center gap-2 rounded-lg border border-st-border bg-st-surface/80 px-3 py-2 text-[13px] font-medium text-st-text transition-colors hover:border-accent-border hover:bg-accent-soft"
             aria-label="New chat"
             tabIndex={collapsed ? -1 : 0}
           >

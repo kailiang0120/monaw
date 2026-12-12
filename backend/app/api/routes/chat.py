@@ -10,6 +10,7 @@ from app.agent.job_manager import cancel_job, create_job, get_job, list_jobs, ru
 from app.agent.response_attachments import runtime_attachment_from_ref
 from app.agent.settings_store import build_runtime_namespace, load_agent_settings
 from app.agent.steering import (
+    InvalidInputReply,
     SteeringInbox, SteeringMessage, get_steering, register_steering, running_turns, unregister_steering,
 )
 from app.agent.ui_events import publish_ui_event
@@ -106,8 +107,13 @@ async def chat(req: ChatRequest, request: Request):
         register_steering(inbox)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    # Lets the sidebar mark the chat as running.
-    publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "run_started"})
+    def notify_change(action: str) -> None:
+        # The streaming client already has this reply. Other views need to reload it.
+        publish_ui_event("conversation.changed", {
+            "conversation_id": conv_id, "run_id": inbox.run_id, "action": action,
+        })
+
+    notify_change("run_started")
 
     async def run_turn() -> None:
         # The turn runs apart from the HTTP response: closing the window or
@@ -134,17 +140,14 @@ async def chat(req: ChatRequest, request: Request):
             ):
                 event_name = event_dict.get("event", "message")
                 if event_name == "done":
-                    publish_ui_event(
-                        "conversation.changed",
-                        {"conversation_id": conv_id, "action": "messages_changed"},
-                    )
+                    notify_change("messages_changed")
                     publish_ui_event("usage.changed", {"conversation_id": conv_id})
                     publish_ui_event("observability.changed", {"conversation_id": conv_id})
                 inbox.stream.publish(event_name, event_dict.get("data", {}))
         except asyncio.CancelledError:
             # Stopped on request: the turn saved its partial result. Tell
             # other views the chat changed, then finish cancelling.
-            publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "messages_changed"})
+            notify_change("messages_changed")
             raise
         except Exception as e:
             dbg_log(
@@ -157,7 +160,7 @@ async def chat(req: ChatRequest, request: Request):
         finally:
             unregister_steering(inbox)
             inbox.stream.close()
-            publish_ui_event("conversation.changed", {"conversation_id": conv_id, "action": "run_finished"})
+            notify_change("run_finished")
 
     inbox.task = asyncio.create_task(run_turn())
     events = inbox.stream.subscribe()
@@ -187,6 +190,7 @@ async def list_chat_runs(request: Request):
             "run_id": inbox.run_id, "conversation_id": inbox.conversation_id, "message": inbox.display_message,
             "attachments": inbox.public_attachments, "started_at": inbox.started_at,
             "continuation": inbox.continuation,
+            "user_message_id": inbox.user_message_id,
         }
         for inbox in running_turns(request.state.control_session.session_id)
     ]
@@ -232,13 +236,17 @@ async def steer_chat(body: ChatSteerRequest, request: Request):
     if inbox is None:
         raise HTTPException(status_code=409, detail="This turn is no longer running. Send the message as a new turn.")
     req = ChatRequest(message=body.message, conversation_id=inbox.conversation_id, attachments=body.attachments)
-    attachments = _runtime_attachments(req, control_session_id=session_id, conversation_id=inbox.conversation_id)
     try:
         item = inbox.enqueue(SteeringMessage(
-            body.message_id, _message_with_attachments(req), attachments,
+            body.message_id, _message_with_attachments(req),
+            input_request_id=body.input_request_id,
             display_message=body.message,
             public_attachments=[attachment.model_dump() for attachment in body.attachments],
+        ), resolve_attachments=lambda: _runtime_attachments(
+            req, control_session_id=session_id, conversation_id=inbox.conversation_id,
         ))
+    except InvalidInputReply as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except OverflowError as exc:

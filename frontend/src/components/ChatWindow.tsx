@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowDown, Loader2 } from 'lucide-react'
+import { ChatWelcomeHero } from './ChatWelcome'
 import { MessageBubble } from './MessageBubble'
 import type { Message } from '../hooks/useChat'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../lib/identity'
-import startMascotImg from '../assets/mascots/idle.webp'
-import stillMascotImg from '../assets/Logo.png'
 
 const VIRTUALIZE_MESSAGE_THRESHOLD = 40
 const VIRTUAL_OVERSCAN = 6
@@ -51,6 +50,7 @@ interface Props {
   onLoadOlderMessages?: () => void
   /** Shown in an empty chat in place of the idle line, e.g. the first-run guide. */
   emptyState?: ReactNode
+  starterPrompts?: ReactNode
   afterMessages?: ReactNode
 }
 
@@ -63,6 +63,7 @@ export function ChatWindow({
   agentName = DEFAULT_AGENT_NAME,
   onLoadOlderMessages,
   emptyState,
+  starterPrompts,
   afterMessages,
 }: Props) {
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -76,8 +77,10 @@ export function ChatWindow({
     height: VIRTUAL_VIEWPORT_FALLBACK_PX,
   })
   const assistantLabel = resolveAgentName(agentName)
+  const hasTranscript = messages.length > 0
   const latestMessage = messages[messages.length - 1]
   const latestMessageId = latestMessage?.id
+  const pendingApproval = latestMessage?.streaming && latestMessage.approvals?.some((notice) => notice.type === 'required')
   const latestMessageStartsTurn = latestMessage?.role === 'assistant'
     && latestMessage.streaming === true
     && messages[messages.length - 2]?.role === 'user'
@@ -136,14 +139,29 @@ export function ChatWindow({
   }, [hideJumpToLatest])
 
   useLayoutEffect(() => {
+    // The empty and loading views have neither ref. Observe both nodes when
+    // the transcript actually mounts, including the first turn of a new chat.
+    if (!hasTranscript) return
     const container = scrollContainerRef.current
+    const content = contentRef.current
+    if (!container || !content) return
     updateTranscriptViewport(container)
-    if (!container || typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') return
 
-    const resizeObserver = new ResizeObserver(() => updateTranscriptViewport(container))
+    const resizeObserver = new ResizeObserver(() => {
+      // An approval can grow the current message without changing its ID.
+      // The composer wrapping to another row can also shrink the viewport.
+      if (followLatestRef.current) {
+        updateTranscriptViewport(container)
+        scheduleFollowLatest()
+      } else {
+        handleTranscriptScroll(container)
+      }
+    })
     resizeObserver.observe(container)
+    resizeObserver.observe(content)
     return () => resizeObserver.disconnect()
-  }, [updateTranscriptViewport])
+  }, [hasTranscript, handleTranscriptScroll, scheduleFollowLatest, updateTranscriptViewport])
 
   useEffect(() => {
     if (latestMessageStartsTurn) {
@@ -162,14 +180,6 @@ export function ChatWindow({
   useEffect(() => {
     if (messages.length === 0) hideJumpToLatest()
   }, [hideJumpToLatest, messages.length])
-
-  useEffect(() => {
-    const content = contentRef.current
-    if (!content || typeof ResizeObserver === 'undefined') return
-    const resizeObserver = new ResizeObserver(scheduleFollowLatest)
-    resizeObserver.observe(content)
-    return () => resizeObserver.disconnect()
-  }, [scheduleFollowLatest])
 
   useEffect(() => {
     return () => {
@@ -192,23 +202,14 @@ export function ChatWindow({
           <p className="text-sm font-medium">Loading conversation</p>
         </div>
       ) : messages.length === 0 ? (
-        <div className="flex min-h-0 flex-1 select-none flex-col overflow-y-auto px-4 py-6">
+        <div className="flex min-h-0 flex-1 select-none flex-col overflow-y-auto px-5 py-4 sm:px-6">
           {/* Auto margins centre the content but keep its top reachable when the guide overflows. */}
-          <div className="my-auto flex flex-col items-center gap-5">
-            <picture>
-              <source media="(prefers-reduced-motion: reduce)" srcSet={stillMascotImg} />
-              <img
-                src={startMascotImg}
-                alt={assistantLabel}
-                className="h-28 w-28 object-contain drop-shadow-[0_8px_24px_rgba(79,122,43,0.18)]"
-                draggable={false}
-              />
-            </picture>
-            <div className="text-center">
-              <p className="text-base font-medium tracking-tight text-st-text-muted">{assistantLabel}</p>
-              {!emptyState && <p className="mt-0.5 text-[13px] text-st-text-faint">Ready.</p>}
-            </div>
-            {emptyState}
+          <div className="my-auto">
+            <ChatWelcomeHero
+              assistantLabel={assistantLabel}
+              emptyState={emptyState}
+              starterPrompts={starterPrompts}
+            />
           </div>
         </div>
       ) : (
@@ -223,7 +224,7 @@ export function ChatWindow({
             }
           }}
           onScroll={(event) => handleTranscriptScroll(event.currentTarget)}
-          className="flex-1 overflow-y-auto px-4 pb-14 pt-8 focus:outline-none"
+          className="flex-1 overflow-y-auto scroll-pb-20 px-5 pb-16 pt-8 focus:outline-none sm:px-6"
         >
           <div ref={contentRef} className="mx-auto max-w-3xl">
             {hasMoreHistory && (
@@ -232,7 +233,7 @@ export function ChatWindow({
                   type="button"
                   onClick={onLoadOlderMessages}
                   disabled={isLoadingOlderHistory}
-                  className="inline-flex items-center gap-2 rounded-full border border-st-border bg-st-sunken px-3 py-1.5 text-xs font-medium text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center gap-2 rounded-lg border border-st-border bg-st-surface px-3.5 py-1.5 text-xs font-medium text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isLoadingOlderHistory && <Loader2 size={13} className="animate-spin" />}
                   {isLoadingOlderHistory ? 'Loading earlier' : 'Load earlier messages'}
@@ -256,10 +257,11 @@ export function ChatWindow({
             ref={jumpButtonRef}
             type="button"
             onClick={jumpToLatest}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-st-border-strong bg-st-surface px-3 py-1.5 text-xs font-medium text-st-text shadow-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-st-border-strong bg-st-surface/95 px-3.5 py-1.5 text-xs font-medium text-st-text shadow-md backdrop-blur-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
           >
             <ArrowDown size={13} aria-hidden="true" />
-            Jump to latest
+            {pendingApproval ? 'Review pending approval'
+              : latestMessage?.streaming && latestMessage.inputRequest ? 'View question' : 'Jump to latest'}
           </button>
         </div>
       )}

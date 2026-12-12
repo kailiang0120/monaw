@@ -10,6 +10,7 @@ from typing import Callable
 
 from app.agent.approval_review import AutoReviewState
 from app.agent.action_identity import action_invocation
+from app.agent.action_security.destination_policy import canonical_origin
 from app.agent.action_security.sensitive_data import public_tool_arguments, redact_sensitive
 from app.agent.execution_gate import ExecutionGateService
 from app.agent.durable.operation_execution import prepare_tool_operation
@@ -51,6 +52,14 @@ class PreparedToolCall(TrackedToolCall):
 @dataclass(frozen=True)
 class BatchOutcome:
     pause: TurnOutcome | None = None
+
+
+def _browser_preview_content(output: str) -> dict:
+    """MCP can report a failed call inside a successful transport result."""
+    payload = json.loads(output)
+    if payload.get("ok") is False or payload.get("is_error") or payload.get("isError"):
+        return {}
+    return payload.get("structured_content") or payload.get("structuredContent") or {}
 
 
 class ToolBatchRunner:
@@ -383,12 +392,14 @@ class ToolBatchRunner:
                 await asyncio.to_thread(remember_desktop_target, run_id, tool_name, raw_tool_output)
             if image_attachments and status in {"ok", "error"}:
                 await asyncio.to_thread(remember_frame, run_id, image_attachments, tool_name)
+        browser_preview = None
         if tool_name == "mcp__chrome-devtools__new_page" and status == "ok":
             try:
-                payload = json.loads(raw_tool_output)
-                content = payload.get("structured_content") or payload.get("structuredContent") or {}
-                if content.get("page_phantom") is True and content.get("page_id") is not None and content.get("page_origin"):
-                    self._register_browser_live_capture(content["page_id"], str(content["page_origin"]), run_id)
+                content = _browser_preview_content(raw_tool_output)
+                page_id, origin = content.get("page_id"), content.get("page_origin")
+                if (content.get("page_phantom") is True and str(page_id).isdecimal()
+                        and origin and canonical_origin(origin) == origin):
+                    browser_preview = self._register_browser_live_capture(page_id, origin, run_id)
             except (ValueError, TypeError, AttributeError):
                 pass
         tool_result = ToolCallResult.from_output(
@@ -409,6 +420,7 @@ class ToolBatchRunner:
                 "status": status,
                 "call_id": call_id,
                 "risk": policy_decision.risk,
+                **({"browser_preview": browser_preview} if browser_preview else {}),
             },
         })
         self.observer.tool_finished(
@@ -465,14 +477,25 @@ class ToolBatchRunner:
 
         record_tool_attempt(run_id, self.user_request(), tool_name, arguments, raw_tool_output, status)
 
-    def _register_browser_live_capture(self, page_id: int | str, page_origin: str, run_id: str) -> None:
+    def _register_browser_live_capture(self, page_id: int | str, page_origin: str, run_id: str) -> dict[str, str]:
         """Expose a run-owned, gated refresh callback for its Phantom page."""
+        preview = {"page_id": str(page_id), "origin": page_origin}
+
         async def capture() -> dict:
+            inbox = getattr(self, "steering", None)
+            input_generation = inbox.input_generation if inbox is not None else None
+
+            def input_interrupted_capture() -> bool:
+                return inbox is not None and (
+                    inbox.input_request_id is not None or inbox.input_generation != input_generation
+                )
+
             if (self.lifecycle.outcome is not None or self.lifecycle.pause_requested
+                    or input_interrupted_capture()
                     or str(getattr(getattr(self.lifecycle, "durable_run", None), "run_id", "") or "") != run_id):
                 return {"available": False}
             async with self._browser_capture_lock:
-                if self.lifecycle.outcome is not None or self.lifecycle.pause_requested:
+                if self.lifecycle.outcome is not None or self.lifecycle.pause_requested or input_interrupted_capture():
                     return {"available": False}
                 step_id = "live-frame-" + str(int(time.monotonic() * 1000))
                 tool_name = "mcp__chrome-devtools__capture_live_frame"
@@ -504,24 +527,27 @@ class ToolBatchRunner:
                     )
                     if operation is not None:
                         operation.settle(result.output)
-                if result.status != "ok":
+                if result.status != "ok" or input_interrupted_capture():
                     return {"available": False}
                 try:
-                    payload = json.loads(result.output or "{}")
-                    structured = payload.get("structured_content") or payload.get("structuredContent") or {}
-                    if (int(structured.get("page_id") or -1) != int(page_id) or structured.get("page_origin") != page_origin
+                    structured = _browser_preview_content(result.output)
+                    if (str(structured.get("page_id")) != preview["page_id"] or structured.get("page_origin") != page_origin
                             or not isinstance(structured.get("image_base64"), str)):
                         return {"available": False}
                     from app.agent.live_view import remember_frame_bytes
-                    await asyncio.to_thread(remember_frame_bytes, run_id, structured["image_base64"],
-                                            str(structured.get("mime_type") or "image/jpeg"),
-                                            "Browser page " + page_origin, "browser_live")
-                    from app.agent.live_view import latest_frame
-                    return await asyncio.to_thread(latest_frame, run_id)
+                    frame = await asyncio.to_thread(
+                        remember_frame_bytes, run_id, structured["image_base64"],
+                        str(structured.get("mime_type") or "image/jpeg"),
+                        "Browser page " + page_origin, "browser_live",
+                    )
+                    if frame is None:
+                        return {"available": False}
+                    return {**frame, "browser_preview": preview}
                 except (ValueError, TypeError, AttributeError):
                     return {"available": False}
 
         self.lifecycle.capture_browser_frame = capture
+        return preview
 
     async def _flush_prepared_tool_calls(self, prepared_calls: list[PreparedToolCall]) -> None:
         """Invoke and process the calls collected before a serial barrier."""

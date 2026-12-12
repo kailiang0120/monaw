@@ -95,17 +95,17 @@ def remember_frame_bytes(
     mime_type: str,
     activity: str,
     capture_mode: str = "browser_live",
-) -> None:
-    """Accept a fresh browser frame in memory from the run-owned bridge."""
+) -> dict | None:
+    """Return only the frame decoded from this capture, never a cached frame."""
     if not run_id:
-        return
+        return None
     try:
         raw = base64.b64decode(image_data, validate=True) if isinstance(image_data, str) else bytes(image_data)
         if not raw or len(raw) > 20_000_000 or not str(mime_type).startswith("image/"):
-            return
+            return None
         with Image.open(io.BytesIO(raw)) as source:
             if source.width * source.height > 50_000_000:
-                return
+                return None
             image = source.copy().convert("RGB")
             image.thumbnail((480, 300))
             output = io.BytesIO()
@@ -122,8 +122,9 @@ def remember_frame_bytes(
         _save_frame(run_id, frame)
         with _LOCK:
             _LIVE_SOURCES[run_id] = "browser"
+        return frame
     except (OSError, ValueError, UnidentifiedImageError, Image.DecompressionBombError):
-        return
+        return None
 
 
 def remember_desktop_target(run_id: str, tool_name: str, tool_output: str) -> None:

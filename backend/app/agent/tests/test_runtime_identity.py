@@ -10,7 +10,9 @@ from app.agent.runtime import (
     _settings_cache_key,
     AgentRuntime,
     build_identity_prompt,
+    current_autonomy_prompt,
 )
+from app.agent.turn_text import completion_protocol_prompt
 from app.agent.skill_prompt import BASE_RUNTIME_PROMPT, build_skill_prompt_sections
 from app.agent import workspace_instructions
 
@@ -53,6 +55,58 @@ def test_identity_prompt_includes_monaw_for_default_profile():
 
     assert "Monaw" in prompt
     assert "agent_name" in prompt
+
+
+@pytest.mark.parametrize("settings", [
+    SimpleNamespace(), _runtime_settings(agent_name="  "), _runtime_settings(agent_name="Agent"),
+])
+def test_missing_or_legacy_identity_always_has_an_authoritative_name(settings):
+    assert 'Your name is "Monaw".' in build_identity_prompt(settings)
+
+
+@pytest.mark.parametrize("name", ["Monaw", "Hermes", "小墨"])
+def test_mailbox_identity_precedes_skills_and_survives_an_unrelated_model_name(monkeypatch, name):
+    from app.agent.llm_provider_requests import openai_responses_kwargs, gemini_request_payload
+    from app.agent import runtime as runtime_module
+
+    runtime = AgentRuntime.__new__(AgentRuntime)
+    runtime.settings = _runtime_settings(agent_name=name)
+    runtime.skills = []
+    monkeypatch.setattr(runtime_module, "build_workspace_instruction_prompt", lambda: "")
+    prompt = completion_protocol_prompt(runtime._compose_system_prompt(set()), can_request_input=True)
+    messages = [
+        {"role": "assistant", "content": "I'll choose Astra as my name."},
+        {"role": "user", "content": "Choose a name for your dedicated mailbox and set it up."},
+    ]
+    kwargs = dict(messages=messages, tools=[], system_prompt=prompt, reasoning_effort="medium", include_images=False)
+    openai = openai_responses_kwargs(model_name="gpt-6-astra", **kwargs)
+    _, gemini = gemini_request_payload(model_name="gemini-2.5-flash", **kwargs)
+    for instructions in (openai["instructions"], gemini.system_instruction):
+        assert instructions.startswith(f'## Identity And Communication\nYour name is "{name}".')
+        assert "derive the username from that name" in instructions
+        assert "Astra" not in instructions
+        assert "You are Monaw," not in instructions
+        assert "kind=handoff" in instructions
+
+
+def test_full_access_tracks_current_mode_and_is_limited_to_interactive_desktop(monkeypatch):
+    from app.agent import controller_policy, runtime
+
+    settings = SimpleNamespace(permissions=SimpleNamespace(mode="full_access"))
+    monkeypatch.setattr(controller_policy, "_load_runtime_settings", lambda: settings)
+    monkeypatch.setattr(runtime, "current_execution_source", lambda: "desktop")
+    monkeypatch.setattr(runtime, "current_interactive", lambda: True)
+    assert "make it and continue with the next tool" in current_autonomy_prompt()
+    for mode in ("default", "auto_review", "custom"):
+        settings.permissions.mode = mode
+        assert not current_autonomy_prompt()
+    settings.permissions.mode = "full_access"
+    monkeypatch.setattr(runtime, "current_interactive", lambda: False)
+    assert not current_autonomy_prompt()
+    monkeypatch.setattr(runtime, "current_interactive", lambda: True)
+    monkeypatch.setattr(runtime, "current_execution_source", lambda: "telegram")
+    assert not current_autonomy_prompt()
+    assert "request_user_input" not in completion_protocol_prompt("")
 
 
 def test_special_runtime_commands_emit_conversation_id_in_done_payload():

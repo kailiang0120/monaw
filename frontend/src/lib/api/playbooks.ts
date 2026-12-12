@@ -59,6 +59,10 @@ export function updatePlaybookSemanticRouting(id: string, expectedVersion: numbe
   })
 }
 
+export function fetchPlaybookCompileEligibility(runId: string, signal?: AbortSignal): Promise<{ eligible: boolean; reason: string }> {
+  return requestJson(`/api/playbooks/compile-eligibility/${encodeURIComponent(runId)}`, { signal })
+}
+
 export function compilePlaybookFromRun(runId: string, name: string, triggerIntent: string): Promise<Playbook> {
   return requestJson('/api/playbooks/compile', {
     method: 'POST', headers: JSON_HEADERS,

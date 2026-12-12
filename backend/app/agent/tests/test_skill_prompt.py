@@ -63,4 +63,11 @@ def test_build_skill_prompt_instructs_computer_functions_flow():
     assert "computer_functions_list_apps" in prompt
     assert "computer_functions_get_window_state" in prompt
     assert "computer_functions_act" in prompt
+    assert "include_text=true" in prompt and "omit `include_screenshot`" in prompt
+    assert "control tree first" in prompt
+    assert "initial observation and `after_state`" in prompt
+    assert "no usable controls" in prompt
+    assert "include_screenshot=true" in prompt
+    assert "Prefer `invoke`, `set_value` or `select_option`" in prompt
+    assert "verification.verified=true" in prompt
     assert "window-relative coordinates" in prompt

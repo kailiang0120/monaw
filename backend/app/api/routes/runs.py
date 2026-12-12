@@ -751,25 +751,25 @@ async def get_run(run_id: str, request: Request):
 
 @router.get("/{run_id}/live-view")
 async def get_run_live_view(run_id: str, request: Request):
+    from app.agent.live_view import clear_run_view
+
     scope, _snapshot = _authorized_scope_and_snapshot(run_id, request)
     session_id = _session_id(request)
     if not session_id or scope["control_session_id"] != session_id:
         return {"available": False}
-    if get_active_lifecycle(run_id) is None:
-        from app.agent.live_view import clear_run_view
-
+    lifecycle = get_active_lifecycle(run_id)
+    inbox = get_steering(run_id, session_id)
+    if lifecycle is None or (inbox is not None and inbox.input_request_id is not None):
         clear_run_view(run_id)
         return {"available": False}
-    lifecycle = get_active_lifecycle(run_id)
+    # A private step can begin and finish while a capture is in flight.
+    input_generation = inbox.input_generation if inbox is not None else None
     browser_capture = getattr(lifecycle, "capture_browser_frame", None)
     if callable(browser_capture):
         try:
             with _run_verification_context(scope, current_session_id=session_id):
                 frame = await browser_capture()
         except Exception:
-            from app.agent.live_view import clear_run_view
-
-            clear_run_view(run_id)
             frame = {"available": False}
         if (
             not isinstance(frame, dict)
@@ -780,8 +780,6 @@ async def get_run_live_view(run_id: str, request: Request):
             or not isinstance(frame.get("image_base64"), str)
             or not str(frame.get("mime_type") or "").startswith("image/")
         ):
-            from app.agent.live_view import clear_run_view
-
             clear_run_view(run_id)
             frame = {"available": False}
     else:
@@ -792,9 +790,9 @@ async def get_run_live_view(run_id: str, request: Request):
         or latest_scope["owner_principal_id"] != scope["owner_principal_id"]
         or latest_scope["workspace_dir"] != scope["workspace_dir"]
         or get_active_lifecycle(run_id) is None
+        or get_steering(run_id, session_id) is not inbox
+        or (inbox is not None and (inbox.input_request_id is not None or inbox.input_generation != input_generation))
     ):
-        from app.agent.live_view import clear_run_view
-
         clear_run_view(run_id)
         return {"available": False}
     return frame

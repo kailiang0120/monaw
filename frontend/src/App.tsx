@@ -3,17 +3,17 @@ import { AppBar } from './components/AppBar'
 import { StartupScreen } from './components/StartupScreen'
 import { Sidebar } from './components/Sidebar'
 import { ChatWindow } from './components/ChatWindow'
+import { StarterPrompts } from './components/ChatWelcome'
 import { InputBar } from './components/InputBar'
 import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
-import { ExecutionDetails } from './components/ExecutionTimeline'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
 import { BookOpen } from 'lucide-react'
-import { PhantomLiveView } from './components/PhantomLiveView'
 import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
-import { CompilePlaybookAction } from './components/CompilePlaybookAction'
-import type { RunAction } from './components/ExecutionTimeline'
+import { ExecutionDetails, type RunAction } from './components/ExecutionTimeline'
+import { CompletedRunContext } from './components/CompilePlaybookAction'
+import { BrowserControls } from './components/PhantomLiveView'
 import { useChat } from './hooks/useChat'
 import { useRunController } from './hooks/useRunController'
 import { useItemActions } from './hooks/useItemActions'
@@ -71,7 +71,11 @@ const ScheduledTaskDialog = lazy(() =>
 
 function initialTheme(): ThemeMode {
   if (typeof window === 'undefined') return 'dark'
-  return window.localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  try {
+    return window.localStorage?.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
 }
 
 function sameConversations(a: Conversation[], b: Conversation[]): boolean {
@@ -124,6 +128,7 @@ export default function App() {
   const [theme, setTheme] = useState<ThemeMode>(() => initialTheme())
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('default')
   const [executionDetail, setExecutionDetail] = useState<AgentSettings['execution_detail']>('simple')
+  const [draftFill, setDraftFill] = useState<{ text: string; key: number } | null>(null)
   const [modelSelection, setModelSelection] = useState<ModelSelection>({
     provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
   })
@@ -166,7 +171,8 @@ export default function App() {
     stopStreaming,
     clearMessages,
   } = useChat(activeConvId)
-  const runController = useRunController(activeConvId)
+  const runConversationId = activeConvId ?? steeringConversationId
+  const runController = useRunController(runConversationId)
   const resumedRunMessageRefresh = useRef<string | null>(null)
   const streamingRunId = isStreaming
     ? [...messages].reverse().find((message) => message.role === 'assistant' && message.streaming)?.runId ?? null
@@ -176,12 +182,12 @@ export default function App() {
   useEffect(() => {
     const wasStreaming = streamingStateRef.current
     streamingStateRef.current = isStreaming
-    if (isStreaming && !wasStreaming && activeConvId) {
+    if (isStreaming && !wasStreaming && runConversationId) {
       // A new Run can start inside an existing conversation, so its arrival
       // must select the newest server snapshot without waiting for navigation.
       void runController.refreshLatest()
     }
-  }, [activeConvId, isStreaming, runController.refreshLatest])
+  }, [runConversationId, isStreaming, runController.refreshLatest])
 
   useEffect(() => {
     const run = runController.snapshot
@@ -373,7 +379,7 @@ export default function App() {
       if (event.event === 'conversation.changed') {
         void loadConversations()
         if (affectsActiveConversation) {
-          refreshMessages()
+          refreshMessages(typeof event.data.run_id === 'string' ? event.data.run_id : undefined)
           setUsageRefreshKey((value) => value + 1)
         }
         return
@@ -441,7 +447,11 @@ export default function App() {
   }, [eventChannelConnected, loadConversations, loadScheduledTasks, loadVisibleSettings])
 
   useEffect(() => {
-    window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+    try {
+      window.localStorage?.setItem(THEME_STORAGE_KEY, theme)
+    } catch {
+      // Ignore storage errors in restricted environments.
+    }
     document.documentElement.style.colorScheme = theme
     void window.electronAPI?.setTheme?.(theme)
   }, [theme])
@@ -647,6 +657,21 @@ export default function App() {
   }
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeConvId)
+  const selectedRun = runController.snapshot?.conversation_id === runConversationId ? runController.snapshot : null
+  // Keep the selector available while the newly selected run's full snapshot loads.
+  const displayedRun = selectedRun ?? (runController.run?.conversation_id === runConversationId ? runController.run : null)
+  const lastMessage = messages[messages.length - 1]
+  const completedRun = selectedRun?.status === 'completed' && !isStreaming && !isLoadingHistory
+    && lastMessage?.role === 'assistant' && !lastMessage.streaming
+    && (lastMessage.runId ? lastMessage.runId === selectedRun.run_id
+      : String(selectedRun.assistant_message_id ?? '') === lastMessage.id)
+    ? selectedRun : null
+  const sourcePrompt = completedRun
+    ? [...messages].reverse().find((message) => message.role === 'user' && !message.steeringStatus)?.content.trim()
+    : undefined
+  const hasUndo = completedRun && runController.operations.some((operation) => operation.run_id === completedRun.run_id
+    && operation.status === 'verified' && operation.effect_class === 'verifiable_write'
+    && ['file_write', 'file_move', 'file_delete'].includes(operation.operation_kind))
   const editingScheduledTask = editingScheduledTaskId
     ? scheduledTasks.find((task) => task.id === editingScheduledTaskId) || null
     : null
@@ -686,24 +711,18 @@ export default function App() {
         status={!isBackendReady ? 'starting' : isStreaming ? 'working' : 'ready'}
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
-        actions={<><button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-secondary st-btn-sm mr-2" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden sm:inline">Playbooks</span></button>{activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={runController.snapshot}
-          legacyUndo={(() => {
-                const run = runController.snapshot
-                const lastMessage = messages[messages.length - 1]
-                const hasUndo = runController.operations.some((operation) => operation.run_id === run?.run_id
-                  && operation.status === 'verified' && operation.effect_class === 'verifiable_write'
-                  && ['file_write', 'file_move', 'file_delete'].includes(operation.operation_kind))
-                if (!run || run.status !== 'completed' || isStreaming || lastMessage?.role !== 'assistant'
-                    || (lastMessage.runId !== run.run_id && String(run.assistant_message_id ?? '') !== lastMessage.id) || !hasUndo) return null
-                return (
-                  <details className="mb-4 text-xs text-st-text-muted">
-                    <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
-                    <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
-                    <div className="mt-2"><RecoveryPanel snapshot={run} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
-                  </details>
-                )
-              })()}
-        />}</>}
+        actions={<>
+          <button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost st-btn-sm mr-1" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden min-[900px]:inline">Playbooks</span></button>
+          {activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={selectedRun}
+            legacyUndo={completedRun && hasUndo && (
+              <details className="mb-4 text-xs text-st-text-muted">
+                <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
+                <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
+                <div className="mt-2"><RecoveryPanel snapshot={completedRun} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
+              </details>
+            )}
+          />}
+        </>}
       />
       <div className="chat-interface relative flex min-h-0 flex-1 overflow-hidden">
         <Sidebar
@@ -735,52 +754,54 @@ export default function App() {
         />
 
         <div className="flex min-w-0 flex-1 flex-col">
-          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col">
-            <ChatWindow
-              messages={messages}
-              isLoadingHistory={isLoadingHistory}
-              isLoadingOlderHistory={isLoadingOlderHistory}
-              hasMoreHistory={hasMoreHistory}
-              conversationId={activeConvId}
-              agentName={agentName}
-              onLoadOlderMessages={loadOlderMessages}
-              emptyState={showGuide ? (
-                <FirstRunGuide
-                  required={readiness.required}
-                  optional={readiness.optional}
-                  modelReady={readiness.modelReady}
-                  exampleDisabled={!isBackendReady || isStreaming || savingWorkspace}
-                  onOpenSettings={openSettings}
-                  onRunExample={(prompt) => handleSend(prompt)}
-                  onDismiss={readiness.modelReady ? dismissGuide : undefined}
+          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+            <BrowserControls.Provider value={{ run: selectedRun, onAction: handleRunAction }}>
+              <CompletedRunContext.Provider value={completedRun && sourcePrompt ? {
+                run: completedRun, messageId: lastMessage.id, prompt: sourcePrompt, onSaved: () => setShowPlaybooks(true),
+              } : null}>
+                <ChatWindow
+                  messages={messages}
+                  isLoadingHistory={isLoadingHistory}
+                  isLoadingOlderHistory={isLoadingOlderHistory}
+                  hasMoreHistory={hasMoreHistory}
+                  conversationId={activeConvId}
+                  agentName={agentName}
+                  onLoadOlderMessages={loadOlderMessages}
+                  afterMessages={executionDetail !== 'simple' && displayedRun && (
+                    <ExecutionDetails
+                      key={runConversationId}
+                      runs={runController.runs} snapshot={displayedRun} operations={runController.operations}
+                      events={runController.events} detailMode={executionDetail}
+                      loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
+                      busy={runController.refreshing || !selectedRun} onSelectRun={runController.selectRun}
+                      onAction={handleRunAction} onRefresh={runController.refreshRun}
+                    />
+                  )}
+                  emptyState={showGuide ? (
+                    <FirstRunGuide
+                      required={readiness.required}
+                      optional={readiness.optional}
+                      modelReady={readiness.modelReady}
+                      exampleDisabled={!isBackendReady || isStreaming || savingWorkspace}
+                      onOpenSettings={openSettings}
+                      onRunExample={(prompt) => handleSend(prompt)}
+                      onDismiss={readiness.modelReady ? dismissGuide : undefined}
+                    />
+                  ) : undefined}
+                  starterPrompts={!showGuide ? (
+                    <StarterPrompts
+                      disabled={!isBackendReady || isStreaming || savingWorkspace}
+                      onPickPrompt={(text) => setDraftFill({ text, key: Date.now() })}
+                    />
+                  ) : undefined}
                 />
-              ) : undefined}
-              afterMessages={<>
-                {executionDetail !== 'simple' && <ExecutionDetails
-                  runs={runController.runs} snapshot={runController.snapshot} operations={runController.operations}
-                  events={runController.events} recovery={runController.recovery} detailMode={executionDetail}
-                  loading={runController.loading} error={runController.error?.message} connected={runController.eventsConnected}
-                  busy={runController.refreshing} onSelectRun={runController.selectRun} onAction={handleRunAction}
-                  onResolveOperation={handleOperationResolution} onUndo={handleUndoOperation} onRefresh={runController.refreshRun}
-                />}
-                {(() => {
-                  const latest = messages[messages.length - 1]
-                  const sourcePrompt = [...messages].reverse().find((message) => message.role === 'user')?.content || ''
-                  const snapshot = runController.snapshot
-                  const matchesRun = Boolean(latest?.role === 'assistant' && snapshot?.status === 'completed'
-                    && !isStreaming && (latest.runId === snapshot.run_id
-                      || String(snapshot.assistant_message_id ?? '') === latest.id))
-                  if (!matchesRun || !snapshot || !sourcePrompt) return null
-                  return <CompilePlaybookAction key={snapshot.run_id} run={snapshot} prompt={sourcePrompt} onSaved={() => setShowPlaybooks(true)} />
-                })()}
-              </>}
-            />
-            {executionDetail !== 'developer' && runController.snapshot
-              && ['interrupted', 'needs_review'].includes(runController.snapshot.status) && (
+              </CompletedRunContext.Provider>
+            </BrowserControls.Provider>
+            {selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status) && (
               <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
-                <summary className="cursor-pointer rounded-md px-1 py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
+                <summary className="cursor-pointer rounded-xl border border-st-warn-border bg-st-warn-soft px-3 py-2 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
                 <div className="max-h-48 overflow-y-auto pt-2">
-                  <RecoveryPanel snapshot={runController.snapshot} operations={runController.operations} recovery={runController.recovery}
+                  <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
                     onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
                 </div>
               </details>
@@ -796,11 +817,13 @@ export default function App() {
               />
             )}
             <InputBar
+              draftFill={draftFill}
               workspaceDir={activeConvId ? activeConversation?.workspace_dir || '' : draftWorkspaceDir}
               workspaceIsDefault={activeConvId ? activeConversation?.workspace_is_default : !draftWorkspaceDir}
               onWorkspaceChange={activeConvId ? undefined : handleWorkspaceChange}
               onSend={handleSend}
               onSteer={steerMessage}
+              inputRequest={isStreaming ? messages.find((message) => message.streaming)?.inputRequest : undefined}
               steeringConversationId={steeringConversationId}
               queued={chatQueue}
               queuePaused={queuePaused}
@@ -808,8 +831,8 @@ export default function App() {
               onRemoveQueued={removeQueued}
               onSendQueuedNow={sendQueuedNow}
               onStop={stopStreaming}
-              runControl={composerRunControl(runController.snapshot, isStreaming, streamingRunId)}
-              onRunControl={() => handleRunAction(runController.snapshot?.available_actions?.includes('resume') ? 'resume' : 'pause')}
+              runControl={composerRunControl(selectedRun, isStreaming, streamingRunId)}
+              onRunControl={() => handleRunAction(selectedRun?.available_actions?.includes('resume') ? 'resume' : 'pause')}
               isStreaming={isStreaming}
               conversationId={activeConvId}
               contextRefreshKey={messages.length}
@@ -855,7 +878,6 @@ export default function App() {
       )}
 
       {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
-      <PhantomLiveView run={runController.snapshot} />
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { InputBar } from './InputBar'
@@ -174,29 +174,42 @@ describe('InputBar model picker', () => {
     expect(screen.getByRole('button', { name: 'Choose working folder' })).toBeEnabled()
   })
 
-  it('keeps Send and Stop next to Pause and Continue', async () => {
+  it('uses one primary button for Send, Pause and Continue, keeping Stop and Enter steering', async () => {
     const control = vi.fn().mockResolvedValue(undefined)
+    const onSteer = vi.fn().mockResolvedValue(undefined)
     const common = {
       onSend: vi.fn(), onStop: vi.fn(), conversationId: null, contextRefreshKey: 0,
       approvalMode: 'default' as const, onApprovalModeChange: vi.fn(),
       modelOptions: FALLBACK_MODEL_OPTIONS, onModelSelectionChange: vi.fn(),
       modelSelection: { provider: 'openai' as const, model_name: 'gpt-6-luna', reasoning_effort: 'medium' as const },
-      onRunControl: control,
+      onRunControl: control, onSteer, steeringConversationId: 'running-chat', onQueue: vi.fn(),
     }
     const { rerender } = render(<InputBar {...common} isStreaming runControl="pause" />)
-    // A pause that takes a while must never leave the task without Stop or steering.
+    const composer = screen.getByRole('textbox', { name: 'Message' })
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Steer message' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Queue message' })).not.toBeInTheDocument()
+    fireEvent.change(composer, { target: { value: 'Check the other folder' } })
+    expect(screen.getByRole('button', { name: 'Queue message' })).toBeEnabled()
+    expect(screen.queryByRole('button', { name: /Steer message|Send message/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pause execution' })).toHaveClass('primary-button')
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    await waitFor(() => expect(composer).toHaveValue(''))
+    expect(onSteer).toHaveBeenCalledWith('Check the other folder', [])
+    expect(control).not.toHaveBeenCalled()
+    fireEvent.change(composer, { target: { value: 'Keep my draft' } })
     fireEvent.click(screen.getByRole('button', { name: 'Pause execution' }))
     await waitFor(() => expect(control).toHaveBeenCalledTimes(1))
     rerender(<InputBar {...common} isStreaming runControl="pausing" />)
     expect(screen.getByRole('button', { name: 'Pausing safely' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument()
     rerender(<InputBar {...common} isStreaming={false} runControl="resume" />)
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Continue execution' })).toHaveClass('primary-button')
     fireEvent.click(screen.getByRole('button', { name: 'Continue execution' }))
     await waitFor(() => expect(control).toHaveBeenCalledTimes(2))
     rerender(<InputBar {...common} isStreaming={false} />)
+    expect(composer).toHaveValue('Keep my draft')
+    expect(common.onSend).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Send message' })).toBeInTheDocument()
   })
 
@@ -291,6 +304,86 @@ describe('InputBar clipboard attachments', () => {
     },
   }
 
+  it('isolates question drafts and attachments and keeps them when a new chat receives its id', () => {
+    const request = { request_id: 'q1', question: 'Which report?', kind: 'answer' as const }
+    const { rerender } = render(<InputBar {...props} isStreaming />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'Private draft A' } })
+    rerender(<InputBar {...props} isStreaming onSteer={vi.fn()} steeringConversationId="a" inputRequest={request} />)
+    fireEvent.paste(composer, { clipboardData: { files: [new File(['a'], 'a.txt')], items: [] } })
+    expect(composer).toHaveValue('Private draft A')
+    rerender(<InputBar {...props} conversationId="a" />)
+    expect(composer).toHaveValue('Private draft A')
+    rerender(<InputBar {...props} conversationId="b" />)
+    expect(composer).toHaveValue('')
+    expect(screen.queryByText('a.txt')).toBeNull()
+    fireEvent.change(composer, { target: { value: 'B' } })
+    rerender(<InputBar {...props} conversationId="a" isStreaming steeringConversationId="a" inputRequest={request} />)
+    expect(composer).toHaveValue('Private draft A')
+    expect(screen.getByText('a.txt')).toBeVisible()
+  })
+
+  it.each([true, false])('keeps a different chat intact after a delayed reply settles (success %s)', async (success) => {
+    let finish!: () => void
+    const onSteer = () => new Promise<void>((resolve, reject) => {
+      finish = () => success ? resolve() : reject(new Error('Reply expired'))
+    })
+    const request = { request_id: 'q1', question: 'Which report?', kind: 'answer' as const }
+    const { rerender } = render(<InputBar {...props} conversationId="a" isStreaming onSteer={onSteer}
+      steeringConversationId="a" inputRequest={request} />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'A' } })
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    rerender(<InputBar {...props} conversationId="b" />)
+    expect(composer).toBeEnabled()
+    fireEvent.change(composer, { target: { value: 'Draft B' } })
+    await act(async () => finish())
+    expect(composer).toHaveValue('Draft B')
+    expect(screen.queryByText('Reply expired')).toBeNull()
+    rerender(<InputBar {...props} conversationId="a" />)
+    expect(composer).toHaveValue(success ? '' : 'A')
+  })
+
+  it('replies to the current question with Enter and retains the draft after a rejected delivery', async () => {
+    const onSteer = vi.fn().mockRejectedValueOnce(new Error('Question expired')).mockResolvedValueOnce(undefined)
+    const onQueue = vi.fn()
+    render(<InputBar {...props} isStreaming onSteer={onSteer} steeringConversationId="chat" onQueue={onQueue}
+      inputRequest={{ request_id: 'q1', question: 'Which month?', kind: 'answer' }} />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    expect(composer).toHaveAttribute('placeholder', 'Reply to continue…')
+    expect(screen.queryByRole('button', { name: 'Queue message' })).toBeNull()
+    fireEvent.change(composer, { target: { value: 'June' } })
+    fireEvent.keyDown(composer, { key: 'Tab' })
+    expect(onQueue).not.toHaveBeenCalled()
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Question expired')
+    expect(composer).toHaveValue('June')
+    expect(onSteer).toHaveBeenCalledWith('June', [], 'q1')
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to continue' }))
+    await waitFor(() => expect(composer).toHaveValue(''))
+    expect(props.onSend).not.toHaveBeenCalled()
+  })
+
+  it('requires an explicit Chrome acknowledgement and never submits or erases the composer draft', async () => {
+    const onSteer = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(<InputBar {...props} />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'Existing draft' } })
+    rerender(<InputBar {...props} isStreaming onSteer={onSteer} steeringConversationId="chat"
+      inputRequest={{ request_id: 'q2', question: 'Sign in in Chrome.', kind: 'handoff' }} />)
+    expect(composer).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled()
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(onSteer).not.toHaveBeenCalled()
+    const done = screen.getByRole('button', { name: 'Done in Chrome' })
+    fireEvent.click(done)
+    await waitFor(() => expect(done).toBeEnabled())
+    expect(onSteer).toHaveBeenCalledExactlyOnceWith('Done in Chrome', [], 'q2')
+    expect(composer).toHaveValue('Existing draft')
+    expect(props.onSend).not.toHaveBeenCalled()
+  })
+
   it('sends steering messages beside Stop and preserves the draft on delivery failure', async () => {
     const onSteer = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Turn finished'))
     render(<InputBar {...props} isStreaming onSteer={onSteer} steeringConversationId="running-chat" />)
@@ -307,7 +400,7 @@ describe('InputBar clipboard attachments', () => {
     expect(props.onSend).not.toHaveBeenCalled()
     expect(props.onStop).not.toHaveBeenCalled()
     fireEvent.change(composer, { target: { value: 'Keep it short' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Steer message' }))
+    fireEvent.keyDown(composer, { key: 'Enter' })
     expect(await screen.findByText('Turn finished')).toBeInTheDocument()
     expect(composer).toHaveValue('Keep it short')
     fireEvent.click(screen.getByRole('button', { name: 'Stop response' }))
@@ -412,5 +505,38 @@ describe('InputBar clipboard attachments', () => {
     unmount()
     expect(revokeObjectURL).toHaveBeenCalledTimes(2)
     expect(uploadAttachment).not.toHaveBeenCalled()
+  })
+
+  it('preserves a Chinese draft, selected connector, and file when adding a suggestion', async () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<InputBar {...props} onSend={onSend} />)
+    const composer = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: '/git' } })
+    fireEvent.click(await screen.findByRole('option', { name: /GitHub \/github/ }))
+    fireEvent.change(composer, { target: { value: '结合项目资料\n请用中文回答' } })
+    composer.setSelectionRange(0, 6)
+    fireEvent.paste(composer, { clipboardData: { files: [new File(['a'], 'notes.txt', { type: 'text/plain' })], items: [] } })
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize this workspace.', key: 1 }} />)
+    expect(composer).toHaveValue('结合项目资料\nSummarize this workspace.\n请用中文回答')
+    await waitFor(() => expect(composer.selectionStart).toBe('结合项目资料\nSummarize this workspace.'.length))
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+    expect(screen.getByText('notes.txt')).toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
+  it('ignores IME confirmation Enter with keyCode 229 and fills draftFill without sending', async () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<InputBar {...props} onSend={onSend} />)
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'ni hao' } })
+    fireEvent.keyDown(composer, { key: 'Enter', keyCode: 229 })
+    expect(onSend).not.toHaveBeenCalled()
+
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize the key files.', key: 1 }} />)
+    expect(composer).toHaveValue('ni hao\nSummarize the key files.')
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize the key files.', key: 1 }} />)
+    expect(composer).toHaveValue('ni hao\nSummarize the key files.')
+    await waitFor(() => expect(composer).toHaveFocus())
+    expect(onSend).not.toHaveBeenCalled()
   })
 })

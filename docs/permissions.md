@@ -35,6 +35,14 @@ The reviewer returns `approve`, `deny`, or `ask`, with a reason stored in approv
 
 Auto Review cannot grant private-path/app access or override hard blocks. The complete ticket snapshot, identity, payload hash, expiry, pending status and selected mode are checked before applying a review decision. A new user instruction received during review cancels the pending action. Human or AI approval resumes the same stored action; changed permissions and MCP schemas are checked again before execution. Reviewer failures never become approval or a policy denial; they fall back to asking the user. Each review adds a model call and its associated latency and usage.
 
+## Decisions and missing input in desktop chat
+
+In Full Access, Monaw should make routine choices within the task you delegated and continue without an extra chat confirmation. The configured assistant name in Settings, **Monaw** by default, also applies to assistant profiles and proposed mailbox names. A specific alias you request for one account stays local to that account.
+
+If Monaw needs a fact or decision that only you can provide, **Needs your input** keeps the task open. Reply in the composer to continue the same run. For sign-in or verification, complete the private step in Chrome and choose **Done in Chrome**. Keep passwords and codes out of chat. Monaw can then inspect the page again.
+
+These replies supply information. They cannot approve tools, grant access to a folder or remove a policy restriction. The usual Pause, Stop and run time limits still apply. Scheduled and other unattended tasks cannot open an interactive question.
+
 ## Custom config
 
 The Custom page shows the actual runtime `settings.json` path. Edit `permissions.custom_profile`, including `confirmations`, `path_rules`, `blocked_roots`, `app_rules`, `allow_delete`, `dangerous_actions_require_confirm` and `allow_screen_fallback`. Save the file, then reload Settings before making UI changes; tool permission checks read saved rules on subsequent calls. Preset switches preserve the saved Custom profile.

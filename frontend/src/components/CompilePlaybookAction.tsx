@@ -1,20 +1,76 @@
-import { useId, useState } from 'react'
-import { Loader2, X, Zap } from 'lucide-react'
+import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
+import { BookPlus, Ellipsis, Loader2, X } from 'lucide-react'
 import { DialogShell } from './ui/DialogShell'
-import { compilePlaybookFromRun, type Playbook } from '../lib/api/playbooks'
+import { compilePlaybookFromRun, fetchPlaybookCompileEligibility, type Playbook } from '../lib/api/playbooks'
 import type { RunSnapshot } from '../lib/api/runs'
+import type { Message } from '../hooks/useChat'
 
-export function CompilePlaybookAction({ run, prompt, onSaved }: { run: RunSnapshot; prompt: string; onSaved: (playbook: Playbook) => void }) {
+interface CompileProps {
+  run: RunSnapshot
+  prompt: string
+  onSaved: (playbook: Playbook) => void
+}
+
+export const CompletedRunContext = createContext<(CompileProps & { messageId: string }) | null>(null)
+
+export function CompletedRunActions({ message }: { message: Message }) {
+  const action = useContext(CompletedRunContext)
+  if (!action || action.messageId !== message.id) return null
+  return <CompilePlaybookAction key={action.run.run_id} {...action} />
+}
+
+function SavePlaybookOption({ runId, onRetry, onSave }: { runId: string; onRetry: () => void; onSave: () => void }) {
+  const [result, setResult] = useState<{ eligible: boolean; reason: string } | null>(null)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchPlaybookCompileEligibility(runId, controller.signal).then((eligibility) => {
+      if (!controller.signal.aborted) setResult(eligibility)
+    }).catch((cause) => {
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not check this run.')
+    })
+    return () => controller.abort()
+  }, [runId])
+
+  if (error) return (
+    <div className="p-2">
+      <p role="alert" className="text-st-danger">{error}</p>
+      <button type="button" className="mt-2 underline underline-offset-2" onClick={onRetry}>Retry</button>
+    </div>
+  )
+  if (!result) return <p role="status" className="p-2">Checking playbook eligibility…</p>
+  if (!result.eligible) return (
+    <div role="status" className="p-2">
+      <p className="font-medium text-st-text">Can't save as playbook</p>
+      <p className="mt-1">{result.reason || 'No supported actions were recorded.'}</p>
+    </div>
+  )
+  return (
+    <button type="button" onClick={onSave} className="flex w-full items-center gap-2 rounded-md p-2 text-st-text hover:bg-st-hover focus-visible:ring-2 focus-visible:ring-st-focus">
+      <BookPlus size={14} aria-hidden="true" />
+      Save as playbook
+    </button>
+  )
+}
+
+export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
   const titleId = useId()
+  const trigger = useRef<HTMLButtonElement>(null)
+  const nameInput = useRef<HTMLInputElement>(null)
+  const [checkAttempt, setCheckAttempt] = useState(0)
+  const [showActions, setShowActions] = useState(false)
   const [open, setOpen] = useState(false)
-  const [name, setName] = useState(() => prompt.trim().slice(0, 72) || 'Saved workflow')
-  const [intent, setIntent] = useState(() => prompt.trim())
+  const [name, setName] = useState('')
+  const [intent, setIntent] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const openDialog = () => {
+    setShowActions(false)
+    trigger.current?.focus()
     setName(prompt.trim().slice(0, 72) || 'Saved workflow')
-    setIntent(prompt.trim())
+    setIntent(prompt.trim().slice(0, 2000))
     setError('')
     setOpen(true)
   }
@@ -36,18 +92,45 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: { run: RunSnapsh
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openDialog}
-        className="st-btn st-btn-secondary st-btn-sm mt-2"
-        style={{ borderColor: 'var(--st-accent-border)', background: 'var(--st-accent-soft)', color: 'var(--st-accent-text)' }}
+      <div
+        className="relative"
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setShowActions(false)
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !showActions) return
+          event.stopPropagation()
+          setShowActions(false)
+          trigger.current?.focus()
+        }}
       >
-        <Zap size={13} aria-hidden="true" />
-        Compile as Playbook
-      </button>
+        <button
+          ref={trigger}
+          type="button"
+          aria-label="More reply actions"
+          title="More reply actions"
+          aria-expanded={showActions}
+          onClick={() => {
+            trigger.current?.focus()
+            setShowActions((shown) => !shown)
+          }}
+          className="flex h-6 items-center rounded-md px-1.5 text-st-text-faint hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus aria-expanded:bg-st-hover"
+        >
+          <Ellipsis size={14} aria-hidden="true" />
+        </button>
+        {showActions && (
+          <div className="absolute bottom-full left-0 z-30 mb-1 w-52 max-w-[65vw] break-words rounded-xl border border-st-border bg-st-surface p-1 text-xs text-st-text-muted shadow-lg">
+            <SavePlaybookOption key={checkAttempt} runId={run.run_id} onSave={openDialog} onRetry={() => {
+              trigger.current?.focus()
+              setCheckAttempt((current) => current + 1)
+            }} />
+          </div>
+        )}
+      </div>
       {open && (
         <DialogShell
           as="form"
+          initialFocusRef={nameInput}
           ariaLabelledBy={titleId}
           onClose={() => {
             if (!busy) setOpen(false)
@@ -57,14 +140,14 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: { run: RunSnapsh
         >
           <div className="mb-4 flex items-start justify-between gap-3">
             <div>
-              <h2 id={titleId} className="st-title">Compile completed run</h2>
-              <p className="st-desc mt-1">Monaw will save the successful tool trace as a reusable playbook.</p>
+              <h2 id={titleId} className="st-title">Save as playbook</h2>
+              <p className="st-desc mt-1">Reuse the successful steps from this run.</p>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
               disabled={busy}
-              aria-label="Close compile form"
+              aria-label="Close playbook form"
               className="st-btn st-btn-ghost st-btn-icon st-btn-sm shrink-0"
             >
               <X size={15} aria-hidden="true" />
@@ -73,6 +156,7 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: { run: RunSnapsh
           <label className="st-label mb-3 block">
             Name
             <input
+              ref={nameInput}
               required
               maxLength={160}
               value={name}
@@ -106,7 +190,7 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: { run: RunSnapsh
               className="st-btn st-btn-primary"
             >
               {busy && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
-              Compile
+              Save
             </button>
           </div>
         </DialogShell>

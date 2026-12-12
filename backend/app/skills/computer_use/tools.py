@@ -245,13 +245,26 @@ def _computer_functions_activate_window(window: dict | None = None, hwnd: int = 
     )
 
 
+def _has_usable_controls(uia: dict[str, Any]) -> bool:
+    """A successful UIA query may only expose empty layout containers."""
+    if uia.get("status") != "ok":
+        return False
+    for element in uia.get("elements", []):
+        if any(str(element.get(key) or "").strip() for key in ("name", "automation_id", "value")):
+            return True
+        kind = str(element.get("control_type") or element.get("type") or "").lower()
+        if kind not in {"", "pane", "group", "window"} and element.get("runtime_id"):
+            return True
+    return False
+
+
 def _computer_functions_get_window_state(
     window: dict | None = None,
     hwnd: int = 0,
     title: str = "",
     app: str = "",
-    include_screenshot: bool = True,
-    include_text: bool = False,
+    include_screenshot: bool | None = None,
+    include_text: bool = True,
     limit: int = 100,
 ) -> str:
     target = _resolve_window(window=window, hwnd=hwnd, title=title, app=app)
@@ -259,8 +272,30 @@ def _computer_functions_get_window_state(
         return json.dumps(target, ensure_ascii=False)
     selected = target["window"]
 
+    stop_statuses = {"pending_approval", "pending_access_grant", "blocked", "cancelled", "denied"}
+    uia: dict[str, Any] = {"status": "skipped"}
+    if include_text:
+        uia_app = selected.get("process_name") or selected.get("app") or selected.get("title") or app
+        params = {"window_title": selected.get("title") or "", "hwnd": int(selected.get("hwnd") or 0),
+                  "limit": max(1, min(int(limit or 100), 200))}
+        with delegated_action("ctrl_interact_app", {"app": str(uia_app), "action": "get_elements", "params": params}):
+            uia = _json_loads(window_ops._uia_interact_app(str(uia_app), "get_elements", params),
+                             {"status": "error", "error": "Invalid UIA response."})
+
+        if isinstance(uia, dict) and uia.get("status") in stop_statuses:
+            return json.dumps(uia, ensure_ascii=False)
+        if not isinstance(uia, dict) or (uia.get("status") == "ok" and (
+            not isinstance(uia.get("elements"), list) or not all(isinstance(el, dict) for el in uia["elements"])
+        )):
+            uia = {"status": "error", "error": "Invalid UIA response."}
+        uia["limit"] = params["limit"]
+
+    # Omission means automatic fallback. Explicit False is a strict no-image
+    # request, including during playbook replay.
+    has_controls = _has_usable_controls(uia)
     screenshot: dict[str, Any] = {"status": "skipped"}
-    if include_screenshot:
+    if include_screenshot is True or (include_screenshot is None and not has_controls):
+        check_cancelled()
         screenshot = _json_loads(
             window_ops._ctrl_screenshot_window(
                 title=str(selected.get("title") or ""),
@@ -268,24 +303,15 @@ def _computer_functions_get_window_state(
             ),
             {"status": "error", "error": "Invalid screenshot response."},
         )
-
-    uia: dict[str, Any] = {"status": "skipped"}
-    if include_text:
-        uia_app = app or selected.get("process_name") or selected.get("app") or selected.get("title") or ""
-        params = {"window_title": selected.get("title") or "", "hwnd": int(selected.get("hwnd") or 0),
-                  "limit": max(1, min(int(limit or 100), 200))}
-        with delegated_action("ctrl_interact_app", {"app": str(uia_app), "action": "get_elements", "params": params}):
-            uia = _json_loads(window_ops._uia_interact_app(str(uia_app), "get_elements", params),
-                             {"status": "error", "error": "Invalid UIA response."})
-
-    for observation in (screenshot, uia):
-        if observation.get("status") in {"pending_approval", "pending_access_grant", "blocked", "cancelled"}:
-            return json.dumps(observation, ensure_ascii=False)
-    if include_text:
-        uia["limit"] = max(1, min(int(limit or 100), 200))
+        if not isinstance(screenshot, dict):
+            screenshot = {"status": "error", "error": "Invalid screenshot response."}
+        if screenshot.get("status") in stop_statuses:
+            return json.dumps(screenshot, ensure_ascii=False)
     if screenshot.get("status") == "ok" and image_sample(screenshot) is None:
         screenshot = {"status": "error", "reason_code": "invalid_capture", "error": "The captured image could not be read."}
-    if screenshot.get("status") != "ok" and uia.get("status") != "ok":
+    if screenshot.get("status") != "ok" and not has_controls and not (
+        include_screenshot is False and uia.get("status") == "ok"
+    ):
         return json.dumps({"status": "error", "reason_code": "observation_failed", "error": "No usable window observation was captured.", "screenshot": screenshot, "uia": uia})
     current = _resolve_window(hwnd=int(selected.get("hwnd") or 0))
     if current.get("status") != "ok" or window_changed(selected, current.get("window") or {}):
@@ -728,8 +754,7 @@ def _computer_functions_act(
                    "completed_actions": sum(result.get("input_completed", result.get("status") in {"ok", "launched"}) for result in results), **details}
         if started_input and selected and status != "cancelled" and not cancellation_requested():
             try:
-                after = _json_loads(_computer_functions_get_window_state(
-                    hwnd=int(selected["hwnd"]), include_screenshot=True, include_text=True), {})
+                after = _json_loads(_computer_functions_get_window_state(hwnd=int(selected["hwnd"])), {})
             except ToolCancelled:
                 after = {"status": "cancelled", "reason_code": "user_stopped"}
                 payload["status"] = "cancelled"
@@ -782,8 +807,9 @@ def _computer_functions_act(
         pending = _permission_for_batch(actions, selected, target_app=target_app, state_id=state_id, skip_confirmation=_bypass_gate)
         if pending:
             return finish(pending["status"], **{key: value for key, value in pending.items() if key != "status"})
-        if not state_id and any(action["type"] in {"click", "scroll", "drag"} for action in actions):
-            return finish("error", reason_code="state_required", error="Capture a fresh window state before coordinate input and pass its state_id.")
+        if any(action["type"] in {"click", "scroll", "drag"} for action in actions):
+            if state is None or (state.visual_sample is None and not _has_usable_controls(state.uia)):
+                return finish("error", reason_code="state_required", error="Coordinate input needs a fresh state_id with usable controls or a window screenshot.")
         if selected:
             error = _live_window_error(selected)
             if error:
@@ -817,11 +843,10 @@ def _computer_functions_act(
                     if activated.get("status") not in {"focused", "ok"}:
                         return finish("error", reason_code="target_window_not_focused", error=activated.get("error", "Could not focus target window."))
                     focused = True
-                    if state is not None and state.visual_sample is not None:
-                        current_capture = _json_loads(window_ops._ctrl_screenshot_window(hwnd=int(selected["hwnd"])), {})
-                        focused_sample = image_sample(current_capture)
-                        if focused_sample is None or image_changed(state.visual_sample, focused_sample):
-                            return finish("error", reason_code="stale_state", error="The visible target changed on activation. Inspect a fresh state before input.")
+                    if state is not None:
+                        error = _validate_observation(state, selected)
+                        if error:
+                            return finish(error["status"], reason_code=error["reason_code"], error=error["error"])
                 if kind in physical_input_kinds and not _active_window_matches(selected):
                     results.append({"status": "blocked", "reason_code": "target_focus_changed", "action_index": index, "action_type": kind})
                     return finish("blocked", reason_code="target_focus_changed")
@@ -1095,7 +1120,7 @@ def register_tools(registry, _settings=None) -> None:
             },
             {
                 "name": "computer_functions_get_window_state",
-                "description": "Capture canonical window state, screenshot metadata, monitor geometry, active window, and optional UIA elements.",
+                "description": "Read the Windows UI Automation control tree first. Use its element indices for actions. A window screenshot is captured only if no usable controls are found or you explicitly request visual detail.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -1103,8 +1128,8 @@ def register_tools(registry, _settings=None) -> None:
                         "hwnd": {"type": "integer", "default": 0},
                         "title": {"type": "string", "default": ""},
                         "app": {"type": "string", "default": ""},
-                        "include_screenshot": {"type": "boolean", "default": True},
-                        "include_text": {"type": "boolean", "default": False},
+                        "include_screenshot": {"type": "boolean", "description": "Omit for automatic fallback. Set true when the tree cannot identify the target, or false to forbid screenshots for this observation."},
+                        "include_text": {"type": "boolean", "default": True, "description": "Read UIA controls and text. Leave enabled for normal tasks."},
                         "limit": {"type": "integer", "default": 100},
                     },
                     "required": [],

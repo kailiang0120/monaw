@@ -2,6 +2,11 @@ from __future__ import annotations
 
 import json
 from types import SimpleNamespace
+
+import pytest
+
+from app.agent.controller_policy import PermissionDecision
+from app.skills.computer_use import tools as computer_tools
 from app.skills.computer_use.session import store_state
 
 
@@ -12,18 +17,16 @@ def _state_for_window(monkeypatch, window):
     settings.permissions.mode = "full_access"
     settings.permissions.allow_screen_fallback = True
     monkeypatch.setattr(controller_policy, "_load_runtime_settings", lambda: settings)
-    uia = {"status": "ok", "elements": [], "limit": 100}
+    uia = {"status": "ok", "elements": [{"index": 0, "name": "Editor"}], "limit": 100}
     monkeypatch.setattr(computer_tools.window_ops, "_uia_interact_app", lambda *a, **k: json.dumps(uia))
     monkeypatch.setattr(computer_tools, "_computer_functions_get_window_state", lambda **k: '{"status":"error","reason_code":"observation_failed"}')
     monkeypatch.setattr(computer_tools.window_ops, "_focused_control", lambda: None)
     monkeypatch.setattr(computer_tools.window_ops, "_focused_text_entry_error", lambda _: None)
     return store_state(window=window, screenshot={"status": "skipped"}, uia=uia)
 
-from app.agent.controller_policy import PermissionDecision
-from app.skills.computer_use import tools as computer_tools
 
-
-def test_computer_functions_get_window_state_returns_state_id(monkeypatch, tmp_path):
+@pytest.fixture
+def observe_window(monkeypatch, tmp_path):
     from PIL import Image
     shot = tmp_path / "shot.png"
     Image.new("RGB", (50, 50)).save(shot)
@@ -34,26 +37,115 @@ def test_computer_functions_get_window_state_returns_state_id(monkeypatch, tmp_p
         "rect": {"x": 10, "y": 20, "width": 400, "height": 300},
     }
     monkeypatch.setattr(computer_tools, "_resolve_window", lambda **_kwargs: {"status": "ok", "window": window})
-    monkeypatch.setattr(
-        computer_tools.window_ops,
-        "_ctrl_screenshot_window",
-        lambda **_kwargs: json.dumps({"status": "ok", "path": str(shot), "region": {"x": 10, "y": 20}}),
-    )
-    monkeypatch.setattr(
-        computer_tools.window_ops,
-        "_uia_interact_app",
-        lambda *_args, **_kwargs: json.dumps({"status": "ok", "elements": [{"index": 1, "name": "File"}]}),
-    )
+    calls = []
+    controls = {"status": "ok", "elements": [{"index": 1, "name": "File"}]}
+
+    def read(app, action, params, **kwargs):
+        assert app == "notepad.exe" and action == "get_elements" and params["hwnd"] == 123
+        calls.append("tree")
+        return json.dumps(controls)
+
+    def capture(**kwargs):
+        calls.append("image")
+        return json.dumps({"status": "ok", "path": str(shot), "region": {"x": 10, "y": 20}})
+
+    monkeypatch.setattr(computer_tools.window_ops, "_ctrl_screenshot_window", capture)
+    monkeypatch.setattr(computer_tools.window_ops, "_uia_interact_app", read)
     monkeypatch.setattr(computer_tools.desktop_runtime, "screen_info", lambda: json.dumps({"status": "ok"}))
     monkeypatch.setattr(computer_tools, "_active_window", lambda: {"hwnd": 123})
 
-    result = json.loads(computer_tools._computer_functions_get_window_state(include_text=True))
+    return calls, controls, shot
 
+
+def test_computer_functions_get_window_state_returns_state_id(observe_window):
+    calls, _, shot = observe_window
+    result = json.loads(computer_tools._computer_functions_get_window_state(include_screenshot=True))
+
+    assert calls == ["tree", "image"]
     assert result["status"] == "ok"
     assert result["state_id"].startswith("cfs_")
     assert result["window"]["hwnd"] == 123
     assert result["screenshot"]["path"] == str(shot)
     assert result["uia"]["elements"][0]["name"] == "File"
+
+
+def test_registered_window_tool_defaults_to_automatic_fallback():
+    tools = []
+    computer_tools.register_tools(tools)
+    tool = next(tool for tool in tools if tool["name"] == "computer_functions_get_window_state")
+    params = tool["parameters"]["properties"]
+    assert params["include_text"]["default"] is True
+    assert "default" not in params["include_screenshot"]
+
+
+def test_default_observation_and_action_use_only_the_control_tree(observe_window, monkeypatch):
+    calls, _, _ = observe_window
+    monkeypatch.setattr(computer_tools, "_permission_for_batch", lambda *a, **kw: None)
+    monkeypatch.setattr(computer_tools, "_dispatch_batch_action", lambda *a: {"status": "ok"})
+    state = json.loads(computer_tools._computer_functions_get_window_state(hwnd=123, app="alias"))
+    assert state["screenshot"]["status"] == "skipped" and calls == ["tree"]
+    result = json.loads(computer_tools._computer_functions_act(
+        actions=[{"type": "invoke", "element_index": 1}], state_id=state["state_id"]))
+    assert result["status"] == "ok"
+    assert result["after_state"]["uia"]["elements"][0]["name"] == "File"
+    assert result["after_state"]["screenshot"]["status"] == "skipped"
+    assert calls == ["tree", "tree", "tree"]
+
+
+def test_observation_after_an_action_can_fall_back_to_an_image(observe_window, monkeypatch):
+    calls, controls, shot = observe_window
+    state = json.loads(computer_tools._computer_functions_get_window_state(hwnd=123))
+
+    def open_canvas(*args):
+        controls["elements"] = []
+        return {"status": "ok"}
+
+    monkeypatch.setattr(computer_tools, "_permission_for_batch", lambda *a, **kw: None)
+    monkeypatch.setattr(computer_tools, "_dispatch_batch_action", open_canvas)
+    result = json.loads(computer_tools._computer_functions_act(
+        actions=[{"type": "invoke", "element_index": 1}], state_id=state["state_id"]))
+    assert result["after_state"]["screenshot"]["path"] == str(shot)
+    assert calls == ["tree", "tree", "tree", "image"]
+
+
+@pytest.mark.parametrize("response", [
+    {"status": "error", "reason_code": "uia_unavailable"},
+    {"status": "ok", "elements": []},
+    {"status": "ok", "elements": [{"control_type": "Pane", "bounds": {"width": 50}}]},
+    {"status": "ok", "elements": None},
+])
+def test_default_capture_falls_back_only_when_controls_are_unusable(observe_window, response):
+    calls, controls, shot = observe_window
+    controls.clear()
+    controls.update(response)
+    state = json.loads(computer_tools._computer_functions_get_window_state())
+    assert state["status"] == "ok" and state["screenshot"]["path"] == str(shot)
+    assert calls == ["tree", "image"]
+
+
+@pytest.mark.parametrize("status", ["blocked", "denied", "cancelled", "pending_access_grant", "pending_approval"])
+def test_control_gate_cannot_trigger_a_screenshot(observe_window, status):
+    calls, controls, _ = observe_window
+    controls["status"] = status
+    state = json.loads(computer_tools._computer_functions_get_window_state())
+    assert state["status"] == status and calls == ["tree"]
+
+
+def test_explicit_tree_only_does_not_fall_back_or_allow_blind_clicks(observe_window, monkeypatch):
+    calls, controls, _ = observe_window
+    controls["elements"] = []
+    state = json.loads(computer_tools._computer_functions_get_window_state(include_screenshot=False))
+    assert state["screenshot"]["status"] == "skipped" and calls == ["tree"]
+    monkeypatch.setattr(computer_tools, "_permission_for_batch", lambda *a, **kw: None)
+    result = json.loads(computer_tools._computer_functions_act(
+        actions=[{"type": "click", "x": 2, "y": 3}], state_id=state["state_id"]))
+    assert result["reason_code"] == "state_required" and result["completed_actions"] == 0
+
+
+def test_explicit_screenshot_only_for_visual_repair(observe_window):
+    calls, _, shot = observe_window
+    state = json.loads(computer_tools._computer_functions_get_window_state(include_screenshot=True, include_text=False))
+    assert calls == ["image"] and state["screenshot"]["path"] == str(shot)
 
 
 def test_computer_functions_get_window_blocks_sensitive_hwnd(monkeypatch):
