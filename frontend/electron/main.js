@@ -846,6 +846,17 @@ ipcMain.handle('clipboard:write-text', async (event, text) => {
   clipboard.writeText(assertIpcString(text, 'clipboard text'))
 })
 
+ipcMain.handle('dialog:select-report', async (event, defaultPath) => {
+  assertTrustedIpcSender(event)
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose inventory report',
+    defaultPath: assertOptionalIpcString(defaultPath, 'default path', 4096) || undefined,
+    filters: [{ name: 'Reports', extensions: ['csv', 'xlsx'] }],
+    properties: ['openFile'],
+  })
+  return result.canceled ? '' : result.filePaths[0] || ''
+})
+
 ipcMain.handle('dialog:select-directory', async (event, defaultPath) => {
   assertTrustedIpcSender(event)
   const safeDefaultPath = assertOptionalIpcString(defaultPath, 'default path', 4096)

@@ -5,9 +5,11 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.agent.database import get_db
-from app.agent.playbooks import PlaybookStore, compile_trace_with_llm, validate_playbook
+from app.agent.playbooks import PlaybookStore, compile_trace_with_llm, validate_compilable_trace
+from app.api.routes.reports import router as reports_router
 
 router = APIRouter(prefix="/playbooks", tags=["playbooks"])
+router.include_router(reports_router)
 
 
 class PlaybookPayload(BaseModel):
@@ -53,16 +55,11 @@ def compile_eligibility(run_id: str, request: Request):
     trace = get_successful_trace(run_id)
     if trace is None or trace.get("control_session_id") != session_id:
         return {"eligible": False, "reason": "No recent successful tool trace is available"}
-    if trace.get("compile_blocker"):
-        return {"eligible": False, "reason": trace["compile_blocker"]}
-    if not trace.get("steps"):
-        return {"eligible": False, "reason": "Run has no supported actions to compile"}
     try:
-        validate_playbook({"name": "Eligibility check", "trigger_intent": trace["trigger_intent"],
-                           "parameters_schema": {"type": "object", "properties": {}}, "steps": trace["steps"]})
+        steps = validate_compilable_trace(trace)
     except ValueError as exc:
         return {"eligible": False, "reason": str(exc)}
-    return {"eligible": True, "reason": ""}
+    return {"eligible": True, "reason": "", "steps": steps}
 
 
 @router.get("/{playbook_id}")
@@ -88,13 +85,10 @@ async def compile_playbook(payload: PlaybookPayload, request: Request):
             trace = get_successful_trace(payload.run_id)
             if not trace:
                 raise HTTPException(404, "No recent successful tool trace is available for this run")
-            if trace.get("compile_blocker"):
-                raise HTTPException(422, f"This run cannot be compiled: {trace['compile_blocker']}")
-            if not trace.get("steps"):
-                raise HTTPException(404, "No recent successful tool trace is available for this run")
             if trace.get("control_session_id") != scope.get("control_session_id"):
                 raise HTTPException(403, "Trace belongs to a different control session")
             intent = payload.trigger_intent or trace["trigger_intent"]
+            validate_compilable_trace(trace, intent)
             from app.agent.runtime import get_runtime
             from app.agent.settings_store import build_runtime_namespace, load_agent_settings
             from app.config import settings

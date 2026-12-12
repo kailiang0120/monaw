@@ -1,6 +1,6 @@
 # Scheduling
 
-Monaw can run local scheduled agent tasks. A scheduled task is a saved prompt plus a schedule.
+Monaw can run a saved prompt or a verified [local report workflow](report-workflows.md) on a schedule.
 
 ## What Scheduling Supports
 
@@ -23,7 +23,8 @@ The backend service starts during FastAPI startup. It polls SQLite for due work 
 | Field | Meaning |
 | --- | --- |
 | `title` | Short task name. |
-| `prompt` | Prompt Monaw runs when the task fires. |
+| `prompt` | Prompt Monaw runs when the task fires. Empty for a workflow task. |
+| `workflowBinding` | Optional `workflow_id`, verified `version` and `date_offset` from −31 through 0 days. A workflow task uses the saved workspace and no model. |
 | `scheduleKind` | `cron`, `interval`, or `once`. |
 | `cronExpr` | Five-field cron expression for cron schedules. |
 | `intervalSeconds` | Interval length for interval schedules. |
@@ -81,7 +82,7 @@ When a task fires, Monaw:
 
 1. Atomically accepts the occurrence, stores its input snapshot and unique identity, creates its conversation, and advances the next occurrence. Skipped occurrences have history but no conversation.
 2. Acquires an execution slot before changing queued work to running.
-3. Runs the accepted prompt through the shared agent runtime, using the accepted principal and restricted permission profile.
+3. Runs the accepted prompt or pinned workflow through the shared agent runtime, using the accepted principal and restricted permission profile. Report runs resolve the business date at acceptance and stop if the version, files or permissions are unavailable. No prompt fallback is attempted.
 4. Stores the bounded final result and updates the task summary once, preserving current configuration and the already-advanced cadence.
 5. Discards the temporary input snapshot when the attempt becomes terminal.
 6. Optionally sends a Telegram notification after the result commits.

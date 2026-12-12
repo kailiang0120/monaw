@@ -9,7 +9,9 @@ import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
-import { BookOpen } from 'lucide-react'
+import { BookOpen, Sheet } from 'lucide-react'
+import type { Version } from './lib/api/reports'
+import { ReportsDialog } from './features/playbooks/ReportsDialog'
 import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
 import { ExecutionDetails, type RunAction } from './components/ExecutionTimeline'
 import { CompletedRunContext } from './components/CompilePlaybookAction'
@@ -115,6 +117,8 @@ export default function App() {
   const workspaceGenerationRef = useRef(0)
   const [showSettings, setShowSettings] = useState(false)
   const [showPlaybooks, setShowPlaybooks] = useState(false)
+  const [showReports, setShowReports] = useState(false)
+  const [scheduledReport, setScheduledReport] = useState<Version>()
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | undefined>(undefined)
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
   const [scheduledTasksLoaded, setScheduledTasksLoaded] = useState(false)
@@ -777,7 +781,7 @@ export default function App() {
                       onAction={handleRunAction} onRefresh={runController.refreshRun}
                     />
                   )}
-                  emptyState={showGuide ? (
+                  emptyState={showGuide ? (<>
                     <FirstRunGuide
                       required={readiness.required}
                       optional={readiness.optional}
@@ -787,13 +791,15 @@ export default function App() {
                       onRunExample={(prompt) => handleSend(prompt)}
                       onDismiss={readiness.modelReady ? dismissGuide : undefined}
                     />
-                  ) : undefined}
-                  starterPrompts={!showGuide ? (
+                    <ReportStarter disabled={!isBackendReady} onOpen={() => setShowReports(true)} />
+                  </>) : undefined}
+                  starterPrompts={!showGuide ? (<>
                     <StarterPrompts
                       disabled={!isBackendReady || isStreaming || savingWorkspace}
                       onPickPrompt={(text) => setDraftFill({ text, key: Date.now() })}
                     />
-                  ) : undefined}
+                    <ReportStarter disabled={!isBackendReady} onOpen={() => setShowReports(true)} />
+                  </>) : undefined}
                 />
               </CompletedRunContext.Provider>
             </BrowserControls.Provider>
@@ -877,16 +883,23 @@ export default function App() {
         </Suspense>
       )}
 
-      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)}
+        onReports={() => { setShowPlaybooks(false); setShowReports(true) }}
+        onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      {showReports && <ReportsDialog workspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
+        onClose={() => setShowReports(false)}
+        onSchedule={version => { setShowReports(false); setScheduledReport(version); openScheduledTaskCreate() }} />}
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>
           <ScheduledTaskDialog
             task={editingScheduledTask}
+            defaultWorkflow={scheduledReport}
             defaultWorkspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
             defaultModel={modelSelection}
             onClose={() => {
               setShowScheduledTaskDialog(false)
+              setScheduledReport(undefined)
               setEditingScheduledTaskId(null)
             }}
             onSaved={() => {
@@ -903,4 +916,10 @@ export default function App() {
       )}
     </div>
   )
+}
+
+function ReportStarter({ disabled, onOpen }: { disabled: boolean; onOpen: () => void }) {
+  return <button type="button" className="st-btn st-btn-secondary mx-auto mt-2" disabled={disabled} onClick={onOpen}>
+    <Sheet size={14} aria-hidden="true" />Compare reports
+  </button>
 }

@@ -283,6 +283,7 @@ class Database:
         "id",
         "title",
         "prompt",
+        "workflow_binding",
         "schedule_kind",
         "cron_expr",
         "interval_seconds",
@@ -313,7 +314,7 @@ class Database:
         set(_SCHEDULED_TASK_COLUMNS) - {"id", "created_at", "config_revision"}
     )
     _SCHEDULED_TASK_CONFIG_COLS = frozenset({
-        "title", "prompt", "schedule_kind", "cron_expr", "interval_seconds", "run_at",
+        "title", "prompt", "workflow_binding", "schedule_kind", "cron_expr", "interval_seconds", "run_at",
         "timezone", "enabled", "overlap_policy", "notify_telegram", "telegram_chat_id",
         "reuse_conversation", "owner_principal_id", "permission_profile_id", "permission_profile_snapshot",
         "workspace_dir", "model_provider", "model_name", "model_reasoning_effort",
@@ -326,6 +327,7 @@ class Database:
     def create_scheduled_task(self, fields: dict[str, Any]) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
         values = {
+            "workflow_binding": "",
             "cron_expr": "",
             "interval_seconds": 0,
             "run_at": "",
@@ -469,11 +471,13 @@ class Database:
             cur = self.conn.execute(
                 """INSERT INTO scheduled_task_runs
                    (task_id, conversation_id, idempotency_key, lease_owner, lease_expires_at,
-                    started_at, finished_at, status, error, config_revision, task_snapshot, manual, scheduled_for, coalesced)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    started_at, finished_at, status, error, config_revision, task_snapshot, manual, scheduled_for, coalesced,
+                    workflow_binding, business_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (task_id, conversation_id, key, "" if reason else lease_owner, "" if reason else lease_expires_at,
                  now_iso, now_iso if reason else "", "skipped" if reason else "queued", reason,
-                 current["config_revision"], "" if reason else json.dumps(current), manual, values["scheduled_for"], values["coalesced"]),
+                 current["config_revision"], "" if reason else json.dumps(current), manual, values["scheduled_for"],
+                 values["coalesced"], current["workflow_binding"], values.get("business_date", "")),
             )
             if not manual:
                 self.conn.execute(
@@ -830,6 +834,16 @@ class Database:
             self.conn.commit()
             self.conn.execute("VACUUM")
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def prune_report_results(self, *, max_age_days: int | None = None) -> dict[str, int]:
+        """Forget source rows and findings independently of verified definitions and user files."""
+        with self.transaction() as conn:
+            if max_age_days is None:
+                count = conn.execute("DELETE FROM report_runs").rowcount
+            else:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(max_age_days)))
+                count = conn.execute("DELETE FROM report_runs WHERE created_at < ?", (cutoff.isoformat(),)).rowcount
+        return {"report_results_deleted": count}
 
     def clear_scheduled_task_outputs(self) -> dict[str, int]:
         with self._lock:

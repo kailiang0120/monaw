@@ -108,6 +108,8 @@ def _required_scope(method: str, path: str) -> str:
         return "diagnostics:read" if method == "GET" else "diagnostics:control"
     if path.startswith("/api/files"):
         return "files:read"
+    if path.startswith("/api/playbooks/reports/"):
+        return "files:read" if method == "GET" else "files:mutate"
     if path.startswith("/api/file-mutations"):
         return "files:mutate"
     if path.startswith("/api/runs/") and "/changes" in path:

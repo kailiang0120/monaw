@@ -88,6 +88,7 @@ const electronAPI = Object.freeze({
   applyStoredCredentials: () => ipcRenderer.invoke('credentials:apply'),
   changeMcpCredential: (input) => ipcRenderer.invoke('mcp:credential', mcpCredential(input)),
   selectDirectory: (defaultPath) => ipcRenderer.invoke('dialog:select-directory', optionalString(defaultPath, 'default path')),
+  selectReport: (defaultPath) => ipcRenderer.invoke('dialog:select-report', optionalString(defaultPath, 'default path')),
   setTheme: (value) => ipcRenderer.invoke('theme:set', theme(value)),
   writeClipboardText: (text) => ipcRenderer.invoke('clipboard:write-text', safeString(text, 'clipboard text')),
   windowControl: (action) => ipcRenderer.invoke('window:control', windowAction(action)),

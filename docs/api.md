@@ -93,6 +93,13 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/playbooks/compile` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/compile-eligibility/{run_id}` | `agent:run` | `stream/file/none` |
 | `POST` | `/api/playbooks/import` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/history/{workflow_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/library` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/results/{run_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/results/{run_id}/csv` | `files:read` | `stream/file/none` |
+| `POST` | `/api/playbooks/reports/trial` | `files:mutate` | `stream/file/none` |
+| `POST` | `/api/playbooks/reports/versions` | `files:mutate` | `stream/file/none` |
+| `DELETE` | `/api/playbooks/reports/versions/{workflow_id}` | `files:mutate` | `stream/file/none` |
 | `DELETE` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}/export` | `agent:run` | `stream/file/none` |

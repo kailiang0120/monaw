@@ -233,7 +233,7 @@ project folders outside `.monaw`.
 
 Monaw enforces runtime retention on startup and every six hours for
 observability data, debug bundles, backend logs, approval/access-grant history,
-attachment registry data, browser/MCP diagnostics, scheduled-task output,
+attachment registry data, browser/MCP diagnostics, scheduled-task output, report comparison history,
 terminal Run events, pending snapshot deletions, and old unreferenced file
 snapshots. Active/recoverable snapshots are preserved. Snapshot Undo evidence
 expires after 30 days; once a conversation is deleted, its Run-scoped Undo

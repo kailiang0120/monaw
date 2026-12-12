@@ -18,13 +18,15 @@ npm --prefix frontend ci
 npm --prefix frontend run test:app
 ```
 
-`test:app` builds the renderer, type-checks the harness, then runs nine workflows
+`test:app` builds the renderer, type-checks the harness, then runs the desktop workflows
 serially with no automatic retries. A separate required Windows GitHub Actions
 job runs the same command. Playwright uses the repository's Electron binary;
 downloading a separate browser is unnecessary. Its Electron support is documented
 in the [Playwright Electron API](https://playwright.dev/docs/api/class-electron).
 
 ## Workflow evidence
+
+The [report workflow test](../frontend/e2e/reports.spec.ts) compares two sample days, checks row provenance and a saved pack conversion, then reads local CSV files, verifies unchanged source content and creates a schedule pinned to the verified version.
 
 | Workflow | Assertions |
 | --- | --- |

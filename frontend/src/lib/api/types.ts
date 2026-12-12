@@ -71,6 +71,7 @@ export type ScheduleKind = 'cron' | 'interval' | 'once'
 export type ScheduledTaskOverlapPolicy = 'skip' | 'queue' | 'cancel_previous'
 
 export interface ScheduledTask {
+  workflowBinding?: WorkflowBinding | null
   id: string
   title: string
   prompt: string
@@ -100,6 +101,9 @@ export interface ScheduledTask {
 }
 
 export interface ScheduledTaskRun {
+  workflowBinding?: WorkflowBinding | null
+  scheduledFor?: string
+  businessDate?: string
   id: number
   taskId: string
   conversationId: string
@@ -112,7 +116,14 @@ export interface ScheduledTaskRun {
   notificationError?: string
 }
 
+export interface WorkflowBinding {
+  workflow_id: string
+  version: number
+  date_offset: number
+}
+
 export interface ScheduledTaskInput {
+  workflowBinding?: WorkflowBinding | null
   title: string
   prompt: string
   scheduleKind: ScheduleKind

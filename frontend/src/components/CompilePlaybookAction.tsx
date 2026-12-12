@@ -19,8 +19,8 @@ export function CompletedRunActions({ message }: { message: Message }) {
   return <CompilePlaybookAction key={action.run.run_id} {...action} />
 }
 
-function SavePlaybookOption({ runId, onRetry, onSave }: { runId: string; onRetry: () => void; onSave: () => void }) {
-  const [result, setResult] = useState<{ eligible: boolean; reason: string } | null>(null)
+function SavePlaybookOption({ runId, onRetry, onSave }: { runId: string; onRetry: () => void; onSave: (steps: string[]) => void }) {
+  const [result, setResult] = useState<{ eligible: boolean; reason: string; steps?: string[] } | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -47,7 +47,7 @@ function SavePlaybookOption({ runId, onRetry, onSave }: { runId: string; onRetry
     </div>
   )
   return (
-    <button type="button" onClick={onSave} className="flex w-full items-center gap-2 rounded-md p-2 text-st-text hover:bg-st-hover focus-visible:ring-2 focus-visible:ring-st-focus">
+    <button type="button" onClick={() => onSave(result.steps ?? [])} className="flex w-full items-center gap-2 rounded-md p-2 text-st-text hover:bg-st-hover focus-visible:ring-2 focus-visible:ring-st-focus">
       <BookPlus size={14} aria-hidden="true" />
       Save as playbook
     </button>
@@ -66,7 +66,9 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const openDialog = () => {
+  const [steps, setSteps] = useState<string[]>([])
+  const openDialog = (tools: string[]) => {
+    setSteps(tools)
     setShowActions(false)
     trigger.current?.focus()
     setName(prompt.trim().slice(0, 72) || 'Saved workflow')
@@ -153,6 +155,9 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
               <X size={15} aria-hidden="true" />
             </button>
           </div>
+          {steps.length > 0 && <ol aria-label="Recorded steps" className="st-desc mb-3 max-h-28 list-decimal overflow-auto pl-5">
+            {steps.map((tool, i) => <li key={i}>{tool.split('__').pop()?.replace(/_/g, ' ')}</li>)}
+          </ol>}
           <label className="st-label mb-3 block">
             Name
             <input

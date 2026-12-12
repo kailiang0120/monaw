@@ -34,6 +34,8 @@
 
 ## Background workflows and playbooks
 
+Try **Compare reports** in a new chat to check two local inventory exports, trace stockouts to the original rows and save confirmed rules. The [two-day walkthrough](docs/report-workflows.md) uses fictional data and runs without a model key.
+
 Monaw can open an unfocused Chrome window for a task. In an active browser task, choose **Preview** in the reply to see a read-only view of the background page. Collapse it to stop refreshing.
 
 In Windows apps, Monaw reads the UI Automation control tree first so it can use controls without moving the pointer. It takes a window screenshot when no usable controls are available or visual detail is needed. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.

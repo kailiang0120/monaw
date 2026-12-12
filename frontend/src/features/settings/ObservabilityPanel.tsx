@@ -283,7 +283,7 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
       {confirmDelete && (
         <MessageDialog
           title="Delete runtime data?"
-          message="Delete runtime diagnostics, observability data, support artifacts, memory files, approvals, and scheduled-task output?"
+          message="Delete runtime diagnostics, observability data, support artifacts, memory files, approvals, scheduled-task output and report history? Saved workflows and exported CSV files will remain."
           confirmLabel="Delete data"
           cancelLabel="Cancel"
           destructive

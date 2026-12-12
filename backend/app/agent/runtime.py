@@ -484,6 +484,9 @@ async def run_agent_stream(
     durable_run=None,
     playbook_id: str | None = None,
     playbook_parameters: dict | None = None,
+    workflow_binding=None,
+    business_date=None,
+    workflow_guard=None,
 ):
     session_token = set_current_control_session_id(control_session_id)
     source_token = set_current_execution_source(execution_source)
@@ -491,6 +494,20 @@ async def run_agent_stream(
     profile_token = set_current_permission_profile_id(permission_profile_id)
     interactive_token = set_current_interactive(interactive)
     try:
+        if workflow_binding is not None:
+            from app.agent.report_workflows import ReportWorkflows
+            if interactive or execution_source != "scheduled" or not business_date:
+                raise ValueError("A scheduled workflow requires its accepted business date.")
+            async with conversation_lock(conversation_id):
+                database = get_db()
+                conversation = database.get_conversation(conversation_id) or {}
+                result = await asyncio.to_thread(
+                    ReportWorkflows(database).scheduled, workflow_binding, business_date,
+                    str(conversation.get("workspace_dir") or ""), guard=workflow_guard,
+                )
+                database.add_message(conversation_id, "assistant", result["summary"])
+            yield {"event": "done", "data": {"status": "completed", **result}}
+            return
         runtime = get_runtime(settings)
         try:
             database = get_db()

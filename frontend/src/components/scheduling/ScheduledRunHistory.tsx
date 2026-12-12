@@ -4,6 +4,7 @@ import { DialogShell } from '../ui/DialogShell'
 import { fetchScheduledTaskRuns, retryScheduledNotification } from '../../lib/api/scheduledTasks'
 import type { ScheduledTask, ScheduledTaskRun } from '../../lib/api/types'
 import { relativeTime } from '../../lib/scheduling/humanize'
+import { ReportsDialog } from '../../features/playbooks/ReportsDialog'
 
 interface Props {
   task: ScheduledTask
@@ -26,6 +27,7 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
   const [retrying, setRetrying] = useState<number | null>(null)
   const [deliveryError, setDeliveryError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [review, setReview] = useState<ScheduledTaskRun>()
 
   useEffect(() => {
     let cancelled = false
@@ -68,6 +70,9 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
       setRetrying(null)
     }
   }
+
+  if (review?.workflowBinding) return <ReportsDialog initialBinding={review.workflowBinding}
+    initialDate={review.businessDate} onClose={() => setReview(undefined)} />
 
   return (
     <DialogShell
@@ -125,8 +130,9 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
                       <span className="min-w-0 flex-1">
                         <span className="st-label block tabular-nums" title={new Date(run.startedAt).toLocaleString()}>
                           {describeStatus(run.status)} · {relativeTime(run.startedAt)}
+                          {run.workflowBinding && ' · v' + run.workflowBinding.version + ' · ' + run.businessDate}
                         </span>
-                        <span className="st-hint block truncate">
+                        <span className={run.workflowBinding ? 'st-hint block break-words whitespace-pre-wrap' : 'st-hint block truncate'}>
                           {run.error || run.finalText || run.conversationId || 'No conversation recorded'}
                         </span>
                         {run.notificationStatus && run.notificationStatus !== 'not_requested' && (
@@ -137,6 +143,9 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
                       </span>
                       {hasConversation && <ExternalLink size={13} className="st-nav-icon mt-1" aria-hidden="true" />}
                     </button>
+                    {run.workflowBinding && <button type="button" className="st-btn st-btn-ghost ml-6" onClick={() => setReview(run)}>
+                      Review inputs and rerun
+                    </button>}
                     {['failed', 'blocked'].includes(run.notificationStatus ?? '') && (
                       <button type="button" className="st-btn st-btn-ghost ml-6" disabled={retrying !== null} onClick={() => void retryDelivery(run.id)}>
                         {retrying === run.id ? 'Queuing…' : 'Retry notification'}
@@ -153,15 +162,15 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
 }
 
 function statusDot(status: string): string {
-  if (status === 'ok') return 'st-dot st-dot-ok'
-  if (status === 'error') return 'st-dot st-dot-danger'
+  if (status === 'ok' || status === 'succeeded') return 'st-dot st-dot-ok'
+  if (status === 'error' || status === 'failed') return 'st-dot st-dot-danger'
   if (status === 'running') return 'st-dot st-dot-warn'
   return 'st-dot'
 }
 
 function describeStatus(status: string): string {
-  if (status === 'ok') return 'Completed'
-  if (status === 'error') return 'Failed'
+  if (status === 'ok' || status === 'succeeded') return 'Completed'
+  if (status === 'error' || status === 'failed') return 'Failed'
   if (status === 'running') return 'Running'
   if (status === 'skipped') return 'Skipped'
   return status

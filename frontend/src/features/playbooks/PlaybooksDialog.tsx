@@ -100,7 +100,7 @@ function downloadJson(name: string, value: unknown) {
   triggerJsonDownload(value, `${name.replace(/[^a-z0-9-_]+/gi, '-').toLowerCase() || 'playbook'}.playbook.json`)
 }
 
-export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => void; onRunPlaybook: (playbook: Playbook, parameters: Record<string, unknown>) => void }) {
+export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose: () => void; onRunPlaybook: (playbook: Playbook, parameters: Record<string, unknown>) => void; onReports?: () => void }) {
   const titleId = useId()
   const importId = useId()
   const triggerInputId = useId()
@@ -316,6 +316,7 @@ export function PlaybooksDialog({ onClose, onRunPlaybook }: { onClose: () => voi
             <h2 id={titleId} className="st-title">Playbook library</h2>
             <p className="st-desc mt-0.5">Saved workflows stored by Monaw on this device.</p>
           </div>
+          {onReports && <button type="button" className="st-btn st-btn-secondary ml-auto mr-2" onClick={onReports}>Report workflows</button>}
           <button
             type="button"
             onClick={onClose}

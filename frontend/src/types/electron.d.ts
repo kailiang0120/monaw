@@ -29,6 +29,7 @@ declare global {
         value?: string
       }) => Promise<{ ok: boolean }>
       selectDirectory?: (defaultPath?: string) => Promise<string>
+      selectReport?: (defaultPath?: string) => Promise<string>
       setTheme?: (theme: 'dark' | 'light') => Promise<void>
       writeClipboardText?: (text: string) => Promise<void>
       windowControl?: (action: 'minimize' | 'toggle-maximize' | 'close') => Promise<boolean>

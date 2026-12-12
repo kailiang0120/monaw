@@ -11,6 +11,7 @@ from app.agent.database import ScheduledTaskCapacityError, ScheduledTaskConflict
 from app.agent.conversation_workspace import validate_workspace_dir
 from app.agent.scheduler import ScheduledTaskService, get_scheduled_task_service
 from app.agent.model_registry import OptionalProviderId
+from app.agent.report_workflows import ReportWorkflows, WorkflowBinding
 from app.agent.ui_events import publish_ui_event
 from app.integrations.telegram.session import TelegramSessionStore
 
@@ -31,6 +32,7 @@ class CamelModel(BaseModel):
 
 
 class ScheduledTaskBase(CamelModel):
+    workflow_binding: WorkflowBinding | None = None
     title: str = Field("", max_length=200)
     prompt: str = Field("", max_length=20000)
     schedule_kind: Literal["cron", "interval", "once"] = "interval"
@@ -63,12 +65,18 @@ class ScheduledTaskBase(CamelModel):
 
 class ScheduledTaskCreate(ScheduledTaskBase):
     title: str = Field(..., min_length=1, max_length=200)
-    prompt: str = Field(..., min_length=1, max_length=20000)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if not self.workflow_binding and not self.prompt.strip():
+            raise ValueError("A prompt or verified workflow is required.")
+        return self
 
 
 class ScheduledTaskUpdate(CamelModel):
+    workflow_binding: WorkflowBinding | None = None
     title: str | None = Field(None, min_length=1, max_length=200)
-    prompt: str | None = Field(None, min_length=1, max_length=20000)
+    prompt: str | None = Field(None, max_length=20000)
     schedule_kind: Literal["cron", "interval", "once"] | None = None
     cron_expr: str | None = Field(None, max_length=120)
     interval_seconds: int | None = Field(None, ge=0)
@@ -99,6 +107,9 @@ class ScheduledTaskOut(ScheduledTaskBase):
 
 
 class ScheduledTaskRunOut(CamelModel):
+    workflow_binding: WorkflowBinding | None = None
+    scheduled_for: str = ""
+    business_date: str = ""
     id: int
     task_id: str
     conversation_id: str
@@ -144,6 +155,7 @@ def _utc_now_iso() -> str:
 
 def _normalize_task_row(row: dict[str, Any], *, running: bool = False, queued: bool = False) -> dict[str, Any]:
     normalized = dict(row)
+    normalized["workflow_binding"] = _binding(row)
     normalized["interval_seconds"] = int(normalized.get("interval_seconds") or 0)
     normalized["consecutive_failures"] = int(normalized.get("consecutive_failures") or 0)
     normalized["running"] = running
@@ -151,10 +163,17 @@ def _normalize_task_row(row: dict[str, Any], *, running: bool = False, queued: b
     return normalized
 
 
+def _binding(row):
+    value = row.get("workflow_binding")
+    return WorkflowBinding.model_validate_json(value) if value else None
+
+
 def _task_fields(model: ScheduledTaskBase | ScheduledTaskUpdate) -> dict[str, Any]:
     raw = model.model_dump(by_alias=False, exclude_none=True)
     fields: dict[str, Any] = {}
     for key, value in raw.items():
+        if key == "workflow_binding":
+            continue
         if key == "workspace_dir":
             try:
                 fields[key] = validate_workspace_dir(value)
@@ -166,6 +185,25 @@ def _task_fields(model: ScheduledTaskBase | ScheduledTaskUpdate) -> dict[str, An
             fields[key] = value.strip()
         else:
             fields[key] = value
+    if model.workflow_binding:
+        try:
+            version = ReportWorkflows(get_db()).version(model.workflow_binding)
+            config = version["config"]
+            if config["sample"]:
+                raise ValueError("Choose a verified local file workflow before scheduling.")
+            if not version["schedule_ready"]:
+                raise ValueError("Test this workflow on a second business date before scheduling.")
+            if fields.get("workspace_dir") and config["workspace_dir"] != fields["workspace_dir"]:
+                raise ValueError("The workspace must match the verified workflow.")
+            fields.update(workflow_binding=model.workflow_binding.model_dump_json(),
+                          workspace_dir=validate_workspace_dir(config["workspace_dir"]), prompt="",
+                          model_provider="", model_name="", model_reasoning_effort="")
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    elif "workflow_binding" in model.model_fields_set:
+        if not fields.get("prompt"):
+            raise HTTPException(400, "Supply a prompt when switching to a prompt task.")
+        fields["workflow_binding"] = ""
     return fields
 
 
@@ -195,7 +233,10 @@ def _initial_next_run_or_400(fields: dict[str, Any]) -> str:
 
 def _validate_merged_task(fields: dict[str, Any], current: dict[str, Any]) -> None:
     try:
-        ScheduledTaskBase.model_validate({**current, **fields})
+        merged = {**current, **fields}
+        if not merged.get("workflow_binding") and not merged["prompt"].strip():
+            raise HTTPException(400, "A prompt or verified workflow is required.")
+        ScheduledTaskBase.model_validate({**merged, "workflow_binding": _binding(merged)})
     except ValidationError as exc:
         detail = exc.errors()[0].get("msg") if exc.errors() else "Invalid scheduled task"
         raise HTTPException(status_code=400, detail=detail) from exc
@@ -230,6 +271,10 @@ async def update_scheduled_task(task_id: str, body: ScheduledTaskUpdate):
         raise HTTPException(status_code=404, detail="Scheduled task not found")
 
     fields = _task_fields(body)
+    if current.get("workflow_binding") and "workflow_binding" not in fields and (
+        "prompt" in fields or fields.get("workspace_dir", current["workspace_dir"]) != current["workspace_dir"]
+    ):
+        raise HTTPException(400, "Explicitly select the workflow or switch to a prompt task.")
     _validate_merged_task(fields, current)
     next_input_keys = {
         "schedule_kind",
@@ -307,7 +352,8 @@ async def find_scheduled_operation(task_id: str, operation_key: str, request: Re
 async def list_scheduled_task_runs(task_id: str, limit: int = Query(20, ge=1, le=100)):
     if get_db().get_scheduled_task(task_id) is None:
         raise HTTPException(status_code=404, detail="Scheduled task not found")
-    return get_db().list_scheduled_task_runs(task_id, limit=limit)
+    return [{**row, "workflow_binding": _binding(row)}
+            for row in get_db().list_scheduled_task_runs(task_id, limit=limit)]
 
 
 @router.post("/{task_id}/runs/{run_id}/notification/retry")

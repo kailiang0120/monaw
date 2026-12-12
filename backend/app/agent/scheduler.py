@@ -8,7 +8,7 @@ import logging
 import uuid
 from copy import copy
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -327,7 +327,14 @@ class ScheduledTaskService:
             suffix = "shared" if row["reuse_conversation"] else uuid.uuid4().hex[:12]
             if row["reuse_conversation"] and row.get("workspace_dir"):
                 suffix += "_" + hashlib.sha256(row["workspace_dir"].encode()).hexdigest()[:12]
+            day = ""
+            if row.get("workflow_binding"):
+                from app.agent.report_workflows import WorkflowBinding
+                binding = WorkflowBinding.model_validate_json(row["workflow_binding"])
+                local_day = occurrence.astimezone(_zoneinfo(row["timezone"])).date()
+                day = (local_day + timedelta(days=binding.date_offset)).isoformat()
             return {
+                "business_date": day,
                 "conversation_id": f"sched_{task_id[:40]}_{suffix}",
                 "conversation_title": f"Scheduled: {row['title']}",
                 "scheduled_for": "" if manual_key else _iso_utc(occurrence),
@@ -366,7 +373,8 @@ class ScheduledTaskService:
             ):
                 continue
             row = json.loads(record["task_snapshot"])
-            run = {"run_id": record["id"], "conversation_id": record["conversation_id"], "manual": bool(record["manual"])}
+            run = {"run_id": record["id"], "conversation_id": record["conversation_id"], "manual": bool(record["manual"]),
+                   "business_date": record["business_date"]}
             task = asyncio.create_task(self._run_prepared_task(row, run), name=f"scheduled-task-run-{record['id']}")
             self._run_tasks[record["id"]] = task
             self._track_inflight(str(record["task_id"]), task)
@@ -473,6 +481,25 @@ class ScheduledTaskService:
                     settings.llm.provider = settings.model_provider
                     settings.llm.model_name = settings.model_name
                     settings.llm.reasoning_effort = settings.reasoning_effort
+            replay = {}
+            if row.get("workflow_binding"):
+                from app.agent.report_workflows import WorkflowBinding
+                binding = WorkflowBinding.model_validate_json(row["workflow_binding"])
+
+                def check_lease():
+                    # A cancelled to_thread reader can finish after its task lost ownership.
+                    # Check again in the same transaction that publishes the result.
+                    active = get_db().fetchone(
+                        """SELECT 1 FROM scheduled_task_runs
+                           WHERE id=? AND status='running' AND cancel_requested=0
+                             AND lease_owner=? AND lease_expires_at>? AND finished_at=''""",
+                        (run_id, self._lease_owner, _iso_utc(_utc_now())),
+                    )
+                    if not active:
+                        raise ValueError("This scheduled batch was cancelled or its lease expired.")
+
+                replay = {"workflow_binding": binding, "business_date": date.fromisoformat(run["business_date"]),
+                          "workflow_guard": check_lease}
             async for event in self.runner(
                 message=str(row.get("prompt") or ""),
                 conversation_id=conversation_id,
@@ -488,6 +515,7 @@ class ScheduledTaskService:
                 ),
                 interactive=False,
                 durable_run_id=f"scheduled-{run_id}",
+                **replay,
             ):
                 event_name = str(event.get("event") or "")
                 data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -502,6 +530,8 @@ class ScheduledTaskService:
                         final_text_truncated = True
                 elif event_name == "done":
                     done_summary = str(data.get("summary") or "").strip()
+                    if replay and data.get("notify") is False:
+                        row = {**row, "notify_telegram": 0}
                     if data.get("status") == "error" or data.get("incomplete"):
                         status = "failed"
                         error_text = str(data.get("reason_code") or "scheduled task ended incomplete")
