@@ -185,11 +185,10 @@ If `notifyTelegram` is enabled and `telegramChatId` is set, Monaw sends the task
 
 Telegram notification requires the Telegram bot service to be running.
 
-Notifications use the execution outcome: success delivers the result, or an
-explicit successful-with-no-output message. Cancelled and skipped runs do not
-send notifications. A delivery exception is logged separately with task/run IDs
-and exception type; it does not change the completed task outcome or rerun the
-agent. Durable notification retry is not implemented.
+Successful runs deliver the result or an explicit message when there is no
+output. Cancelled and skipped runs do not send notifications. Delivery failures
+are recorded separately. See [Run Lifecycle](#run-lifecycle) for automatic
+retries and the **Retry notification** action in run history.
 
 ## API Surface
 

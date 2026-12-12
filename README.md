@@ -34,11 +34,11 @@
 
 ## Background workflows and playbooks
 
-Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. During an active run, **Phantom Live View** shows the latest available browser or desktop frame. Supported successful workflows can be compiled into playbooks and replayed through the normal permission checks; a missing locator can be repaired at the interrupted step.
+Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. In an active browser task, choose **Preview** in the reply to see a read-only view of the background page. Collapse it to stop refreshing. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.
 
-![An isolated browser editor beside the Phantom Live View component during a background workflow](docs/assets/phantom-demo.gif)
+![An isolated browser editor beside a Monaw reply with the browser preview expanded](docs/assets/phantom-demo.gif)
 
-This comparison captures the actual extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The captured frames are replayed in Monaw's actual Phantom Live View component; this does not demonstrate physical desktop input or the user's signed-in profile. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
+This comparison captures the extension working in an isolated, headless Chromium profile while synthetic input types in another browser window. The frames are replayed in Monaw's chat component using a sample message. Recreate it with `uv run --project backend python scripts/capture-phantom-demo.py` after installing the frontend dependencies and the Playwright Chromium browser. See [browser automation](docs/browser-automation.md) and [desktop playbooks](docs/computer-use.md#desktop-playbooks) for setup and supported actions.
 
 ## What you can do
 

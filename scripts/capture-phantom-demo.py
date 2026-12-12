@@ -29,16 +29,16 @@ from app.skills.browser_use.extension.toolset import BrowserTools
 
 EDITOR = b'''<!doctype html><meta charset=utf-8><title>Isolated editor</title>
 <style>*{box-sizing:border-box}body{margin:0;padding:24px;background:#171f2b;color:#c5e5d5;font:18px Segoe UI}
-header{color:#9db1c1;font-size:16px;margin-bottom:20px}textarea{width:100%;height:440px;border:0;outline:0;
+header{color:#9db1c1;font-size:16px;margin-bottom:20px}textarea{width:100%;height:calc(100vh - 110px);border:0;outline:0;
 background:transparent;color:#c5e5d5;resize:none;font:18px/1.8 Consolas,monospace}</style>
 <header>report.js &nbsp; &bull; &nbsp; Synthetic typing in isolated Chromium</header><textarea id=editor></textarea>'''
 PAGE = b'''<!doctype html><meta charset=utf-8><title>Phantom demo</title>
 <style>*{box-sizing:border-box}body{margin:0;background:#10141c;color:#eef4f2;font:20px Segoe UI,sans-serif}
-main{margin:60px auto;width:620px;background:#1b2330;border:1px solid #344052;border-radius:18px;padding:34px}
-small{color:#78ddb0;letter-spacing:2px}h1{margin:12px 0 8px;font-size:32px}p{color:#adbdc7}
-label{display:block;margin:32px 0 9px}input{width:100%;background:#101720;border:1px solid #526575;
-border-radius:8px;color:white;padding:14px;font:20px Segoe UI}button{margin-top:22px;background:#77deb0;
-border:0;border-radius:8px;padding:13px 20px;font:600 18px Segoe UI;color:#0c2820}#status{min-height:28px;color:#90efbe}
+main{margin:4vh auto;width:90%;max-width:660px;background:#1b2330;border:1px solid #344052;border-radius:18px;padding:24px}
+small{color:#78ddb0;letter-spacing:2px}h1{margin:8px 0 0;font-size:32px}p{color:#adbdc7;margin:6px 0}
+label{display:block;margin:18px 0 6px}input{width:100%;background:#101720;border:1px solid #526575;
+border-radius:8px;color:white;padding:10px;font:20px Segoe UI}button{margin-top:14px;background:#77deb0;
+border:0;border-radius:8px;padding:10px 18px;font:600 18px Segoe UI;color:#0c2820}#status{display:inline;margin-left:16px;color:#90efbe}
 </style><main><small>ISOLATED LOCAL DEMO</small><h1>Prepare a report</h1>
 <p>Monaw controls this Chrome page in a Phantom window.</p><label for=report>Report name</label>
 <input id=report aria-label="Report name"><button id=prepare onclick="document.querySelector('#status').textContent='Report ready: '+document.querySelector('#report').value">Prepare report</button>
