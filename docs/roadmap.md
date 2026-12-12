@@ -1,13 +1,27 @@
-# Roadmap
+# Monaw roadmap
 
-## Next update · Chat and browser controls
+**Do it once. Let Monaw handle it next time.** After a successful task, users should be able to save the steps they trust, run them with fresh inputs and check the result against its sources.
 
-- Keep browser tasks in the background with an optional [inline preview](browser-automation.md#watch-a-background-page).
-- Keep approvals visible in compact windows and preserve drafts when adding a suggested prompt.
-- Let users inspect changes and verification for each reply, expand execution details and save eligible workflows from chat.
+## Proposed direction
 
-## v1.1
+These versions describe the proposed order of work. Feedback from the v1.3 pilot will guide later priorities.
 
-Monaw v1.1 focuses on durable execution and crash recovery, file previews and Undo, and an execution timeline with Pause and Continue. The [v1.1 implementation plan](v1.1-implementation-plan.md) tracks phase ownership, parallel work, and release checks.
+| Version | Focus | What users should be able to do |
+| --- | --- | --- |
+| **[v1.3](v1.3-implementation-plan.md)** | Verified Playbooks | Turn a successful task into a reusable workflow, test it with new inputs, schedule a specific version and inspect the evidence behind each result. |
+| v1.4 | Local models and preferences | Connect a local model through Ollama, manage reusable preferences and see which steps use a model. |
+| v1.5 | Proactive monitoring | Trigger checks when a file arrives or a web source changes and receive alerts about new issues. |
+| v1.6 | Portable templates | Share reviewed workflows with version history and reconnect each recipient's own data sources. |
+| v2.0 | Team automation | Coordinate shared workflows, approvals and execution across authorized devices. |
 
-The Monaw Chrome extension shipped support for controlling an open Chrome session. See [browser automation](browser-automation.md).
+## Next up · v1.3
+
+The first pilot compares two local inventory reports. A user confirms how to match product codes and convert cartons to units. On the next run, Monaw reuses confirmed rules, shows which rows disagree and flags stale or incomplete inputs. The original files and store inventory stay unchanged.
+
+Inventory is a test case for recurring Windows work. We will measure how often people reuse the workflow, how much hands-on time it saves and whether it misses any discrepancies. See the [v1.3 implementation plan and acceptance cases (中文)](v1.3-implementation-plan.md).
+
+## Shipped
+
+- [v1.2.2](v1.2.2-release-notes.md) added chat controls, in-turn questions and an optional [browser preview](browser-automation.md#watch-a-background-page). Eligible runs can be saved as [browser](browser-automation.md#browser-playbooks) or [desktop Playbooks](computer-use.md#desktop-playbooks).
+- [v1.2.1](v1.2.1-release-notes.md) improved connector discovery, chat cleanup and background automation.
+- [v1.1](v1.1-implementation-plan.md) focused on durable execution, recovery, file previews, Undo, Pause and Continue.

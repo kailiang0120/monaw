@@ -329,7 +329,7 @@ See [docs/development.md](docs/development.md) for the module map and implementa
 | Action approval and execution isolation | [Permissions](docs/permissions.md) / [Sandboxing](docs/sandboxing.md) |
 | Runtime operations and HTTP endpoints | [Operations](docs/operations.md) / [API reference](docs/api.md) |
 | Windows installer: install, upgrade, build | [Installation](docs/installation.md) / [Packaging](docs/packaging.md) |
-| Planned work | [Roadmap](docs/roadmap.md) |
+| Planned work | [Roadmap](docs/roadmap.md) · [v1.3 实施计划](docs/v1.3-implementation-plan.md) |
 
 This repository is intended for cloning, local use, and code review. External contributions are not being accepted yet.
 
