@@ -72,7 +72,7 @@ export function ScheduledRunHistory({ task, onClose, onSelectRun }: Props) {
   }
 
   if (review?.workflowBinding) return <ReportsDialog initialBinding={review.workflowBinding}
-    initialDate={review.businessDate} onClose={() => setReview(undefined)} />
+    initialDate={review.businessDate} onOpenExportChat={onSelectRun} onClose={() => setReview(undefined)} />
 
   return (
     <DialogShell

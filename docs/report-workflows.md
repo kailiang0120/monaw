@@ -12,6 +12,8 @@ Open **Compare reports** in a new chat, or open **Playbooks → Report workflows
 
 The sample dates are December 10 and 11, 2026. Sample files are generated in memory. You can save a sample workflow for practice. Scheduling requires local files.
 
+For a local practice run with four fictional files, use the [two-day exercise and answer key](pilots/monaw-v1.3/README.md) in Chinese.
+
 ## Prepare your own exports
 
 Use **Local files** and select an existing workspace. Both input files and the output directory must be inside it. Use **Browse** for a single file or enter a relative path such as `exports/shop-{date}.csv` and `exports/warehouse-{date}.xlsx`. A fixed filename is also supported. The business date replaces every `{date}` with `YYYY-MM-DD`. Wildcards, links, path traversal and automatically choosing the latest file are unsupported.
@@ -35,6 +37,18 @@ TEA-06,WH1,12,each,2026-12-10,North
 Each UTF-8 comma-separated CSV or XLSX is limited to 10 MB and 10,000 data rows. XLSX requires an exact worksheet name, exported values without formulas or errors, and an expanded workbook under 50 MB. Only mapped columns are used for comparison.
 
 **Compare and save CSV** authorizes creation of a result file for this run. The output folder must already exist. A period means the workspace root. The app never overwrites an existing result. It reopens the CSV and checks the bytes against the calculated export. **Verified CSV** describes that check. A verified export can still contain stockouts and unresolved questions. When output verification fails, inspect the file and rerun after correcting the problem. Keep original inputs intact.
+
+## Review or undo an export on Windows
+
+**Open export chat** shows the comparison summary and file change. Exports for a workflow normally share a chat in the same workspace. The chat records the path, counts and verification details. The full rows remain in local report history and the CSV.
+
+1. On the result page or in **History**, select the business date you want to undo. Check the filename, especially when several batches share a chat.
+2. Choose **Undo** and inspect the affected file. **Cancel** keeps the file. Confirm **Undo** to remove only that generated CSV. If the file has changed, permissions have changed, or the original evidence is unavailable, Monaw stops the operation.
+3. **Download CSV** can still retrieve the verified result while it remains in history. Undo leaves source files, saved rules and the historical baseline intact. Running the identical batch again will report the previous Undo. It will not recreate the removed file.
+
+Deleting the export chat removes its Undo records. The verified comparison stays in report history until you delete it or it expires. Sample downloads, exports made before file tracking, and unattended exports do not offer desktop Undo.
+
+A failed verification never advances the baseline. If an output was written before verification failed, check the export chat and folder before retrying. Monaw will not take ownership of a file already at that path.
 
 ## Reuse a workflow
 

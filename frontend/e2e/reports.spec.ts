@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from './desktop'
 
@@ -58,4 +58,38 @@ test('reports preserve row evidence, saved rules, history and a pinned schedule'
   const tasks = (await desktop.api('/api/scheduled-tasks')).data
   expect(tasks[0].workflowBinding.version).toBe(1)
   expect(tasks[0].prompt).toBe('')
+
+  // From a historical batch, Undo must not target the latest write in the same chat.
+  const exports = async () => (await readdir(workspace)).filter(name => name.startsWith('inventory-')).sort()
+  const [first, second] = await exports()
+  expect(first).toMatch(/^inventory-2026-12-10-/)
+  expect(second).toMatch(/^inventory-2026-12-11-/)
+  const secondBytes = await readFile(join(workspace, second))
+  await page.getByRole('button', { name: 'Compare reports', exact: true }).click()
+  await dialog.getByRole('combobox', { name: 'Saved report workflows' }).selectOption({ index: 1 })
+  await button('History').click()
+  await dialog.getByRole('button', { name: /2026-12-10 · Verified/ }).click()
+  await button('Undo').click()
+  const preview = dialog.getByRole('group', { name: 'Undo confirmation preview' })
+  await expect(preview.getByRole('list', { name: 'Files affected by Undo' })).toContainText(first)
+  await expect(preview).not.toContainText(second)
+  await expect(preview.getByRole('button', { name: 'Cancel' })).toBeFocused()
+  await expect.poll(() => preview.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+    const { left, top, width, height } = button.getBoundingClientRect()
+    return button.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+  }))).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('report-undo-preview.png') })
+  await preview.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(dialog.getByText(/CSV removed/)).toBeVisible()
+  await expect(button('Download CSV')).toBeEnabled()
+  expect(await exports()).toEqual([second])
+  expect(await readFile(join(workspace, second))).toEqual(secondBytes)
+  for (const side of ['shop', 'warehouse']) {
+    expect(await readFile(join(workspace, side + '-2026-12-10.csv'), 'utf8'))
+      .toBe(header + '0017,WH1,' + (side === 'shop' ? '8' : '0') + ',each,2026-12-10\n')
+  }
+  await button('Open export chat').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText(/2026-12-10 · Verified/).first()).toBeVisible()
+  await expect(page.getByText(/2026-12-11 · Verified/).first()).toBeVisible()
 })

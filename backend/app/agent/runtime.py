@@ -504,8 +504,10 @@ async def run_agent_stream(
                 result = await asyncio.to_thread(
                     ReportWorkflows(database).scheduled, workflow_binding, business_date,
                     str(conversation.get("workspace_dir") or ""), guard=workflow_guard,
+                    conversation_id=conversation_id, durable_run_id=durable_run_id,
                 )
-                database.add_message(conversation_id, "assistant", result["summary"])
+                if result["duplicate"]:
+                    database.add_message(conversation_id, "assistant", result["summary"])
             yield {"event": "done", "data": {"status": "completed", **result}}
             return
         runtime = get_runtime(settings)

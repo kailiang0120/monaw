@@ -209,6 +209,7 @@ class TaskProgress:
         status: str | None = None,
         reason: str | None = None,
         new_task: bool = False,
+        connection=None,
     ) -> dict:
         """Merge stable outcome IDs; omission never deletes unfinished work."""
         previous, previous_revision = deepcopy(self.data), self.revision
@@ -272,7 +273,7 @@ class TaskProgress:
             self.data.update(steps=list(merged.values()), planned=True, status=status, reason=reason[:1000])
             if all(step["status"] == "done" for step in merged.values()):
                 self.data["status"] = "complete"
-            self._save()
+            self._save(connection=connection)
             self.allow_new_task = False
         except Exception:
             self.data, self.revision = previous, previous_revision
@@ -318,14 +319,19 @@ class TaskProgress:
         return ""
 
     @contextmanager
-    def answer_commit(self, text: str):
+    def completion_commit(self):
         """Roll back in-memory completion if the shared history transaction fails."""
-        previous = deepcopy(self.data), self.revision, self._active_task_id
+        previous = deepcopy(self.data), self.revision, self._active_task_id, self.allow_new_task
         try:
-            yield lambda connection: self.finish_answer(text, connection=connection)
+            yield
         except BaseException:
-            self.data, self.revision, self._active_task_id = previous
+            self.data, self.revision, self._active_task_id, self.allow_new_task = previous
             raise
+
+    @contextmanager
+    def answer_commit(self, text: str):
+        with self.completion_commit():
+            yield lambda connection: self.finish_answer(text, connection=connection)
 
     def finish_answer(self, text: str, *, connection=None) -> None:
         """Record delivered answer steps without erasing a blocked or waiting task."""

@@ -51,6 +51,14 @@ function undoErrorText(error: unknown): string {
   return error instanceof Error ? error.message : 'Undo could not be completed.'
 }
 
+async function checkedCapability(operationId: string, snapshot: RunSnapshot, signal?: AbortSignal) {
+  const capability = await fetchUndoCapability(operationId, snapshot.run_id, snapshot.conversation_id, signal)
+  if (capability.run_id !== snapshot.run_id || capability.operation_id !== operationId) {
+    throw new Error('Undo status belongs to another change.')
+  }
+  return capability
+}
+
 export interface RecoveryPanelProps {
   snapshot: RunSnapshot
   operations?: RunOperation[]
@@ -111,12 +119,7 @@ export function RecoveryPanel({
 
     void Promise.all(operationIds.map(async (operationId) => {
       try {
-        const capability = await fetchUndoCapability(
-          operationId,
-          snapshot.run_id,
-          snapshot.conversation_id,
-          controller.signal,
-        )
+        const capability = await checkedCapability(operationId, snapshot, controller.signal)
         if (cancelled) return
         setUndoCapabilities((current) => ({ ...current, [operationId]: capability }))
       } catch (error) {
@@ -231,6 +234,10 @@ export function RecoveryPanel({
         || undoContextKeyRef.current !== requestContextKey
         || undoPreviewRequestRef.current?.controller !== controller
       ) return
+      if (preview.run_id !== snapshot.run_id || preview.conversation_id !== snapshot.conversation_id
+        || preview.operation_id !== operation.operation_id || preview.revision !== capability.revision) {
+        throw new Error('The Undo preview does not match this change.')
+      }
       setUndoPreviews((current) => ({ ...current, [operation.operation_id]: preview }))
     } catch (error) {
       if (
@@ -265,11 +272,7 @@ export function RecoveryPanel({
   const refreshUndoStatus = async (operation: RunOperation) => {
     setUndoCheckErrors((current) => ({ ...current, [operation.operation_id]: '' }))
     try {
-      const capability = await fetchUndoCapability(
-        operation.operation_id,
-        snapshot.run_id,
-        snapshot.conversation_id,
-      )
+      const capability = await checkedCapability(operation.operation_id, snapshot)
       setUndoCapabilities((current) => ({ ...current, [operation.operation_id]: capability }))
       setUndoOutcomes((current) => ({ ...current, [operation.operation_id]: '' }))
       setActionErrors((current) => ({ ...current, [operation.operation_id]: '' }))
@@ -400,7 +403,11 @@ export function RecoveryPanel({
                             {CAPABILITY_COPY[capability.status]}
                           </span>
                         : undoCheckErrors[operation.operation_id]
-                          ? <span className="text-[10px] text-st-warn" role="status">{undoCheckErrors[operation.operation_id]}</span>
+                          ? <>
+                              <span className="text-[10px] text-st-warn" role="status">{undoCheckErrors[operation.operation_id]}</span>
+                              <button type="button" className="st-btn st-btn-sm st-btn-ghost"
+                                onClick={() => void refreshUndoStatus(operation)}>Refresh</button>
+                            </>
                           : <span className="inline-flex items-center gap-1 text-[10px] text-st-text-faint" role="status"><Clock3 size={11} aria-hidden="true" />Checking Undo…</span>
                   )}
                 </div>
@@ -424,7 +431,7 @@ export function RecoveryPanel({
                       return (
                         <li key={`${file.path}-${file.role}`} className="rounded border border-st-border bg-st-sunken p-2">
                           <p className="break-all font-mono text-[10px] text-st-text">{file.path}</p>
-                          <p className="mt-0.5 text-[10px] text-st-text-faint">Undo will {humanize(file.action)} this file.</p>
+                          <p className="mt-0.5 text-[10px] text-st-text-faint">Undo will {humanize(file.action).toLowerCase()} this file.</p>
                           <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-1 text-[10px]">
                             <dt className="text-st-text-faint">Current</dt>
                             <dd className="text-st-text-muted">{undoFileState(file.before)}</dd>
@@ -442,6 +449,7 @@ export function RecoveryPanel({
                     <button
                       type="button"
                       autoFocus
+                      onFocus={event => event.currentTarget.closest('[role="group"]')?.scrollIntoView?.({ block: 'end' })}
                       disabled={pendingUndoId !== null}
                       onClick={() => cancelUndoPreview(operation.operation_id)}
                       className="rounded-md px-2.5 py-1.5 text-[10px] text-st-text-muted hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-50"

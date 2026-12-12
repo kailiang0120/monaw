@@ -96,6 +96,7 @@ TEST_GROUPS = {
         "test_browser_extension_tools.py",
         "test_playbooks.py",
         "test_report_workflows.py",
+        "test_report_export_undo.py",
         "test_browser_locator_metadata.py",
         "test_browser_playbook_real_chrome.py",
         "test_browser_real_chrome.py",

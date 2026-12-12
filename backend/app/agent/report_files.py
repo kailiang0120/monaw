@@ -4,7 +4,6 @@ from __future__ import annotations
 import csv
 import hashlib
 import io
-import os
 from collections import Counter
 from pathlib import Path, PureWindowsPath
 
@@ -122,7 +121,7 @@ def verify_output(path: Path, expected: bytes):
         raise ValueError(f"Output verification failed. Cannot reopen {path.name}.") from exc
 
 
-def write_result(directory: Path | None, result: dict, batch: str, confirm_write: bool):
+def prepare_result(directory: Path | None, result: dict, batch: str, confirm_write: bool) -> tuple[Path | None, bytes]:
     expected = evidence_csv(result)
     # Reparse the export even for a sample so the download is a checked artifact.
     parsed = csv.reader(io.StringIO(expected.decode("utf-8-sig"), newline=""), strict=True)
@@ -147,20 +146,13 @@ def write_result(directory: Path | None, result: dict, batch: str, confirm_write
         raise ValueError(f"Output verification failed. Cannot parse the CSV: {exc}") from exc
     if directory is None:
         # Samples are downloadable, without creating files in a real workspace.
+        path = None
         result["output"] = ""
     else:
         name = f"inventory-{result['business_date']}-{batch[:16]}.csv"
         path = _inside(directory, name)
         _permitted(path, ActionType.MUTATE, confirm_write)
         _permitted(path, ActionType.READ)
-        try:
-            with path.open("xb") as target:
-                target.write(expected)
-                target.flush()
-                os.fsync(target.fileno())
-        except FileExistsError:
-            # A previous process may have stopped between writing and committing history.
-            pass
-        verify_output(path, expected)
         result["output"] = str(path)
     result["evidence"] = {"sha256": hashlib.sha256(expected).hexdigest(), "rows": len(result["findings"])}
+    return path, expected

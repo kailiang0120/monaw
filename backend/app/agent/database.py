@@ -231,6 +231,7 @@ class Database:
                     (conv_id,),
                 ).fetchall()
             }
+            self._detach_report_exports(conn, conv_id)
             deleted = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
             if deleted.rowcount <= 0:
                 return False
@@ -834,6 +835,23 @@ class Database:
             self.conn.commit()
             self.conn.execute("VACUUM")
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+    def report_output_undone(self, run_id: str, operation_id: str) -> bool:
+        return bool(self.fetchone(
+            """SELECT 1 FROM run_operations WHERE run_id=? AND related_operation_id=?
+               AND operation_kind='undo' AND status='verified'""", (run_id, operation_id)))
+
+    def _detach_report_exports(self, conn: sqlite3.Connection, conversation_id: str) -> None:
+        """Keep historical downloads and the final Undo state after chat deletion."""
+        reports = conn.execute(
+            """SELECT r.id, json_extract(r.result, '$.export_run.operation_id') AS operation_id
+               FROM agent_runs a JOIN report_runs r ON r.id=a.run_id
+               WHERE a.conversation_id=? AND json_extract(r.result, '$.export_run.run_id')=a.run_id""",
+            (conversation_id,)).fetchall()
+        for row in reports:
+            undone = self.report_output_undone(row["id"], row["operation_id"])
+            conn.execute("UPDATE report_runs SET result=json_patch(result, ?) WHERE id=?",
+                         (json.dumps({"export_run": None, "output_undone": undone}), row["id"]))
 
     def prune_report_results(self, *, max_age_days: int | None = None) -> dict[str, int]:
         """Forget source rows and findings independently of verified definitions and user files."""

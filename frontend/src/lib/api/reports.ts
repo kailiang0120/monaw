@@ -46,6 +46,12 @@ export interface Finding extends Record<Side, Original[]> {
   change: 'new' | 'ongoing' | 'recovered' | ''
 }
 export interface RunSummary { id: string; business_date: string; summary: string; base_version: number }
+export interface ExportRun {
+  run_id: string
+  conversation_id: string
+  operation_id: string
+  source: 'desktop' | 'scheduled'
+}
 export interface ReportResult extends RunSummary {
   config: ReportConfig
   workflow_id: string
@@ -55,6 +61,8 @@ export interface ReportResult extends RunSummary {
   counts: Record<string, number>
   baseline: string
   output: string
+  export_run?: ExportRun
+  output_undone?: boolean
   evidence: { rows: number; sha256: string }
   one_off: boolean
   duplicate: boolean

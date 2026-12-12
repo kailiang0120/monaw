@@ -1506,6 +1506,11 @@ def file_write(
         "encoding": encoding,
         "dry_run": dry_run,
     }
+    if _expected_binding_digest:
+        # A caller-bound write is replayed by its owner from the exact plan.
+        # The approval log needs only its identity, never the document body.
+        payload_args.pop("content")
+        payload_args["binding_digest"] = _expected_binding_digest
     execution = _native_file_execution()
     use_preview_plan = execution is not None or dry_run
     if use_preview_plan:

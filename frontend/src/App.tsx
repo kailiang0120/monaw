@@ -627,11 +627,13 @@ export default function App() {
     setShowScheduledTaskDialog(true)
   }
 
-  const handleSelectScheduledRun = (conversationId: string) => {
-    workspaceGenerationRef.current += 1
-    activeConvIdRef.current = conversationId
-    setActiveConvId(conversationId)
-    loadConversations()
+  const openRunConversation = (conversationId: string) => {
+    handleSelectConversation(conversationId)
+    if (conversationId === activeConvId) {
+      refreshMessages()
+      void runController.refresh()
+    }
+    void loadConversations()
   }
 
   const handleToggleScheduledTaskEnabled = async (id: string, enabled: boolean) => {
@@ -749,7 +751,7 @@ export default function App() {
           actionFeedback={actionFeedback}
           onOpenScheduledTaskCreate={openScheduledTaskCreate}
           onOpenScheduledTaskEdit={openScheduledTaskEdit}
-          onSelectScheduledRun={handleSelectScheduledRun}
+          onSelectScheduledRun={openRunConversation}
           onToggleScheduledTaskEnabled={handleToggleScheduledTaskEnabled}
           onDeleteScheduledTask={handleDeleteScheduledTask}
           onRunScheduledTask={handleRunScheduledTask}
@@ -888,6 +890,7 @@ export default function App() {
         onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
       {showReports && <ReportsDialog workspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
         onClose={() => setShowReports(false)}
+        onOpenExportChat={conversationId => { setShowReports(false); openRunConversation(conversationId) }}
         onSchedule={version => { setShowReports(false); setScheduledReport(version); openScheduledTaskCreate() }} />}
 
       {showScheduledTaskDialog && (
@@ -908,8 +911,7 @@ export default function App() {
             }}
             onRunConversation={(conversationId) => {
               if (navigationGeneration !== workspaceGenerationRef.current) return
-              handleSelectScheduledRun(conversationId)
-              void loadConversations()
+              openRunConversation(conversationId)
             }}
           />
         </Suspense>

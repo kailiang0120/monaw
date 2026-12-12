@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { CheckCircle2 } from 'lucide-react'
 import { sides, type Decision, type Finding, type ReportResult, type Rule } from '../../lib/api/reports'
 
@@ -44,7 +44,9 @@ function quantity(rows: Finding['shop']) {
   return (rows[0].quantity || 'Unknown') + ' ' + rows[0].unit
 }
 
-export function ReportFindings({ result, decide, readOnly }: { result: ReportResult; decide: Decide; readOnly: boolean }) {
+export function ReportFindings({ result, decide, readOnly, children }: {
+  result: ReportResult; decide: Decide; readOnly: boolean; children?: ReactNode
+}) {
   const [filter, setFilter] = useState('')
   const [limit, setLimit] = useState(50)
   const { counts, findings } = result
@@ -52,13 +54,16 @@ export function ReportFindings({ result, decide, readOnly }: { result: ReportRes
   return <section aria-label="Comparison results" className="space-y-3">
     <details className="st-hint">
       <summary className="cursor-pointer">
-        <span className="st-badge st-badge-ok"><CheckCircle2 size={12} aria-hidden="true" />Verified CSV</span>
+        <span className="st-badge st-badge-ok"><CheckCircle2 size={12} aria-hidden="true" />{result.output_undone ? 'Verified result' : 'Verified CSV'}</span>
         <span className="st-desc ml-2 tabular-nums">{result.business_date} · {findings.length - (counts.review ?? 0)} of {findings.length} keys compared</span>
         {result.duplicate && <span className="st-hint ml-2">Existing batch</span>}
       </summary>
       <p className="mt-2 break-all">{result.evidence.rows} rows · SHA-256 {result.evidence.sha256}</p>
-      {result.output && <p className="mt-1 break-all">Saved to {result.output}</p>}
+      {result.output && !result.output_undone && <p className="mt-1 break-all">Saved to {result.output}</p>}
     </details>
+    {!result.export_run && result.output_undone &&
+      <p role="status" className="st-desc">CSV removed. You can still download the verified result.</p>}
+    {children}
     <p role="status" className="st-label">
       {counts.new ?? 0} new stockouts · {counts.ongoing ?? 0} ongoing · {counts.recovered ?? 0} recovered
       <span className="st-hint ml-2">{result.baseline ? 'Compared with ' + result.baseline : 'First batch for these rules'}</span>

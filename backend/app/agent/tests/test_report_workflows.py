@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 from pathlib import Path
 from shutil import copyfile
@@ -72,8 +74,16 @@ def test_two_days_and_reversible_rules(service):
 
 @pytest.fixture
 def local(tmp_path, monkeypatch):
-    monkeypatch.setattr(report_files, "resolve_permission", lambda *a, **k: SimpleNamespace(
-        allowed=True, requires_confirmation=False))
+    from app.agent import controller_policy
+    from app.agent.settings_store import AgentSettings, PathRule
+
+    settings = AgentSettings()
+    settings.permissions.mode = "custom"
+    settings.permissions.path_rules = [PathRule(path=str(tmp_path), read=True, write=True, delete=False)]
+    settings.permissions.blocked_roots = []
+    settings.permissions.confirmations.mutate = False
+    monkeypatch.setattr(controller_policy, "WORKSPACE_DIR", tmp_path)
+    monkeypatch.setattr(controller_policy, "_load_runtime_settings", lambda: settings)
     for day in SAMPLE_DATES:
         for side in ("shop", "warehouse"):
             (tmp_path / f"{side}-{day}.csv").write_bytes(sample_bytes(side, day))
@@ -115,6 +125,49 @@ def test_failed_verification_does_not_advance_history(service, local, monkeypatc
     with pytest.raises(ValueError, match="verification failed"):
         run(service, local, D2, first)
     assert len(service.history(first["workflow_id"])) == 1
+
+
+def test_pilot_files_and_simultaneous_second_day_exports(service, local, tmp_path):
+    """Follow the participant card and race two requests for the same pinned batch."""
+    inputs = Path(__file__).resolve().parents[4] / "docs" / "pilots" / "monaw-v1.3" / "inputs"
+    originals = {p.name: p.read_bytes() for p in inputs.glob("*.csv")}
+    assert len(originals) == 4
+    for name, data in originals.items():
+        (tmp_path / name).write_bytes(data)
+    local.shop.columns.supplier = local.warehouse.columns.supplier = "Supplier"
+    local.warehouse.columns.quantity = "Available"
+    first = run(service, local)
+    assert first["counts"]["review"] == 5
+    trials = [first]
+    decisions = confirm(first)
+    assert len(decisions) == 4
+    for key, decision in decisions.items():
+        prior = trials[-1]
+        trials.append(run(service, InventoryConfig.model_validate(prior["config"]),
+                          prior=prior, decisions={key: decision}))
+    verified = trials[-1]
+    assert verified["counts"]["review"] == 1 and verified["counts"]["match"] == 6
+    saved = service.save(verified["id"], "Pilot", 0)
+    binding = WorkflowBinding(workflow_id=saved["workflow_id"], version=1)
+    config = InventoryConfig.model_validate(saved["config"])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: run(service, config, D2, binding=binding), range(2)))
+    assert sorted(r["duplicate"] for r in results) == [False, True]
+    assert results[0]["export_run"] == results[1]["export_run"]
+    second = results[0]
+    assert second["counts"] == {"risk": 2, "difference": 1, "review": 2, "match": 5,
+                                "ongoing": 1, "new": 1, "recovered": 1}
+    assert any(i["sku"] == "TEA-06" and i["location"] == "WH2" and i["status"] == "review"
+               for i in second["findings"])
+    with pytest.raises(ValueError, match=f"Last valid date: {D2}"):
+        run(service, config, "2026-12-12", binding=binding)
+    trials.append(second)
+    assert len(service.history(binding.workflow_id)) == len(list(tmp_path.glob("inventory-*.csv"))) == 6
+    assert len({r["export_run"]["conversation_id"] for r in trials}) == 1
+    assert service.db.fetchone("SELECT COUNT(*) FROM run_operations WHERE status='verified'")[0] == 6
+    for trial in trials:
+        assert hashlib.sha256(Path(trial["output"]).read_bytes()).hexdigest() == trial["evidence"]["sha256"]
+    assert all((tmp_path / name).read_bytes() == data for name, data in originals.items())
 
 
 @pytest.mark.parametrize("original,replacement", [(b"Warehouse rows", b"Invalid header"),
@@ -263,9 +316,15 @@ def test_scheduled_runtime_does_not_plan_or_fallback(service, local, monkeypatch
     async def replay():
         return [event async for event in runtime.run_agent_stream(
             "", "test-schedule", None, interactive=False, execution_source="scheduled",
-            workflow_binding=binding, business_date=date(2026, 12, 12))]
+            workflow_binding=binding, business_date=date(2026, 12, 12), durable_run_id="scheduled-42")]
     result = asyncio.run(replay())[0]["data"]
     assert "v1" in result["summary"] and result["notify"]
+    link = service.result(result["report_run_id"])["export_run"]
+    assert link["source"] == "scheduled" and link["conversation_id"] == "test-schedule"
+    assert link["run_id"] == "scheduled-42"
+    assert service.db.fetchone(
+        "SELECT COUNT(*) FROM messages WHERE conversation_id=? AND role='assistant'", ("test-schedule",)
+    )[0] == 1
     assert asyncio.run(replay())[0]["data"]["notify"] is False
     service.delete(binding.workflow_id)
     with pytest.raises(ValueError, match="unavailable"):

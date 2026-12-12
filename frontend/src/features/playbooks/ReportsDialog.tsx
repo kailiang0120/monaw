@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CalendarClock, Download, History, X } from 'lucide-react'
+import { CalendarClock, Download, History, MessageSquare, X } from 'lucide-react'
 import { DialogShell } from '../../components/ui/DialogShell'
 import * as reports from '../../lib/api/reports'
 import type { WorkflowBinding } from '../../lib/api/types'
 import { ReportFindings } from './ReportFindings'
+import { ReportExportRecovery } from './ReportExportRecovery'
 import { initialConfig, ReportSources, sampleDates } from './ReportSources'
 
 interface Props {
@@ -11,13 +12,14 @@ interface Props {
   initialBinding?: WorkflowBinding
   initialDate?: string
   onSchedule?: (version: reports.Version) => void
+  onOpenExportChat?: (conversationId: string) => void
   onClose: () => void
 }
 
 const keyOf = (version: reports.Version) => version.workflow_id + '/' + version.version
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : 'Could not complete the comparison.'
 
-export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedule, onClose }: Props) {
+export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedule, onOpenExportChat, onClose }: Props) {
   const id = useId()
   const focusTarget = useRef<HTMLHeadingElement>(null)
   const scrollArea = useRef<HTMLDivElement>(null)
@@ -128,6 +130,7 @@ export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedu
   })
 
   const changed = selected && JSON.stringify(selected.config) !== JSON.stringify(config)
+  const exportRun = result && !result.config.sample ? result.export_run : undefined
   const latest = !selected || !versions.some(v => v.workflow_id === selected.workflow_id && v.version > selected.version)
   const edit = () => { setPanel('inputs'); setError(''); setResult(undefined); setDecisions({}) }
   const headings = { inputs: 'Compare reports', results: 'Inventory comparison', history: 'Verified batches',
@@ -150,7 +153,7 @@ export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedu
         <X size={16} aria-hidden="true" />
       </button>
     </header>
-    <div ref={scrollArea} className="st-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain p-5" aria-busy={busy}>
+    <div ref={scrollArea} className="st-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-24 p-5" aria-busy={busy}>
       {error && <p role="alert" className="mb-3 break-words text-sm text-st-danger">{error}</p>}
       <fieldset disabled={busy} className="min-w-0">
         <legend className="sr-only">{headings[panel]}</legend>
@@ -193,11 +196,19 @@ export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedu
         </div>}
         {result && (panel === 'results' || panel === 'snapshot') && <>
           {saved && <p role="status" className="st-label">Saved version {selected?.version}. Existing schedules keep their current version.</p>}
-          <ReportFindings result={result} decide={decide} readOnly={panel === 'snapshot'} />
+          <ReportFindings result={result} decide={decide} readOnly={panel === 'snapshot'}>
+            {exportRun?.source === 'desktop' && <ReportExportRecovery key={result.id} run={exportRun}
+              undone={result.output_undone} setBusy={setBusy}
+              onUndone={() => setResult(current => current?.id === result.id ? { ...current, output_undone: true } : current)} />}
+          </ReportFindings>
           <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-2 rounded-lg bg-st-surface px-1 py-1">
             <button type="button" className="st-btn st-btn-ghost" onClick={() => void perform(() => reports.download(result))}>
               <Download size={14} aria-hidden="true" />Download CSV
             </button>
+            {exportRun?.conversation_id && onOpenExportChat && <button type="button" className="st-btn st-btn-ghost"
+              onClick={() => onOpenExportChat(exportRun.conversation_id)}>
+              <MessageSquare size={14} aria-hidden="true" />Open export chat
+            </button>}
             {panel === 'snapshot' ? <button type="button" className="st-btn st-btn-secondary ml-auto" onClick={() => setPanel('history')}>Back to history</button>
               : <>
                 <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Change inputs</button>

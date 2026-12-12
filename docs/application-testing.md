@@ -26,7 +26,7 @@ in the [Playwright Electron API](https://playwright.dev/docs/api/class-electron)
 
 ## Workflow evidence
 
-The [report workflow test](../frontend/e2e/reports.spec.ts) compares two sample days, checks row provenance and a saved pack conversion, then reads local CSV files, verifies unchanged source content and creates a schedule pinned to the verified version.
+The [report workflow test](../frontend/e2e/reports.spec.ts) compares two sample days, checks row provenance and a saved pack conversion, then reads local CSV files and creates a schedule pinned to the verified version. It reopens the first batch from history, checks the Undo preview and keyboard focus, and removes only that CSV. The test verifies the source files and second export byte for byte, then opens the export chat. [Signed API tests](../backend/app/agent/tests/test_report_export_undo.py) also cover changed permissions, edits after preview, ownership after restart, failed verification and rollback.
 
 | Workflow | Assertions |
 | --- | --- |

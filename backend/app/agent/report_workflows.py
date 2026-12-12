@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from collections import Counter
 from collections.abc import Callable
@@ -12,7 +13,11 @@ from pydantic import Field
 
 from app.agent.database import Database
 from app.agent.inventory import Decision, InventoryConfig, StrictModel, compare, digest
-from app.agent.report_files import evidence_csv, prepare, verify_output, write_result
+from app.agent.report_files import evidence_csv, prepare, prepare_result, verify_output
+
+# Each native operation journals its own transactions. Serialize publication
+# without holding an open SQLite transaction across the filesystem operation.
+_publication_lock = threading.Lock()
 
 
 class WorkflowBinding(StrictModel):
@@ -95,7 +100,10 @@ class ReportWorkflows:
         row = self.db.fetchone("SELECT result FROM report_runs WHERE id=?", (run_id,))
         if not row:
             raise ValueError("This verified result is unavailable. Run the comparison again.")
-        return json.loads(row["result"])
+        result = json.loads(row["result"])
+        if link := result.get("export_run"):
+            result["output_undone"] = self.db.report_output_undone(link["run_id"], link["operation_id"])
+        return result
 
     def history(self, workflow_id):
         rows = self.db.fetchall(
@@ -109,7 +117,8 @@ class ReportWorkflows:
                ORDER BY business_date DESC, created_at DESC LIMIT 1""", (workflow_id, key, day))
         return json.loads(row["result"]) if row else {}
 
-    def run(self, trial: Trial, *, guard: Callable[[], None] | None = None):
+    def run(self, trial: Trial, *, guard: Callable[[], None] | None = None,
+            scheduled_chat: str = "", scheduled_run_id: str | None = None):
         binding, config = trial.binding, trial.config
         verified = self.version(binding) if binding else None
         previous = self.result(trial.previous_run) if trial.previous_run else None
@@ -139,41 +148,60 @@ class ReportWorkflows:
             one_off = {k: d.value for k, d in trial.decisions.items() if not d.remember}
             key = digest([config.model_dump(exclude={"output_dir"}), one_off])
             batch = digest([workflow_id, input_id, key])
-            with self.db.transaction() as conn:
+            with _publication_lock:
                 if guard:
                     guard()
                 if binding:
                     self.version(binding)
-                existing = conn.execute("SELECT result FROM report_runs WHERE batch=?", (batch,)).fetchone()
+                existing = self.db.fetchone("SELECT id FROM report_runs WHERE batch=?", (batch,))
                 if existing:
-                    cached = json.loads(existing["result"])
+                    cached = self.result(existing["id"])
+                    if cached.get("output_undone"):
+                        raise ValueError("The CSV was undone. Download the verified CSV from history instead.")
                     if cached["output"]:
                         verify_output(Path(cached["output"]), evidence_csv(cached))
-                    conn.execute("UPDATE report_runs SET tested_version=max(tested_version, ?) WHERE batch=?",
-                                 (version, batch))
+                    with self.db.transaction() as conn:
+                        if guard:
+                            guard()
+                        conn.execute("UPDATE report_runs SET tested_version=max(tested_version, ?) WHERE batch=?",
+                                     (version, batch))
                     return {**cached, "duplicate": True}
                 baseline = self._baseline(workflow_id, key, day)
                 counts, open_risks = _changes(findings, baseline)
                 result = {
-                    "id": uuid.uuid4().hex, "workflow_id": workflow_id, "base_version": version,
+                    "id": scheduled_run_id or uuid.uuid4().hex, "workflow_id": workflow_id, "base_version": version,
                     "business_date": day, "input_id": input_id, "config": config.model_dump(mode="json"),
                     "sources": names, "findings": findings, "counts": counts, "open_risks": open_risks,
                     "baseline": baseline.get("business_date", ""), "one_off": bool(one_off),
                     "status": "completed", "verification": "verified", "duplicate": False,
                 }
                 result["summary"] = summary(result)
-                write_result(directory, result, batch, trial.confirm_write)
-                config_json = json.dumps(result["config"], sort_keys=True)
-                conn.execute(
-                    """INSERT INTO report_runs
-                       (id, workflow_id, base_version, tested_version, business_date, created_at, config,
-                        comparison_key, batch, result) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-                    (result["id"], workflow_id, version, version, day, _now(), config_json, key, batch,
-                     json.dumps(result, ensure_ascii=False)))
-                if not one_off:
-                    conn.execute("""UPDATE report_versions SET schedule_ready=1
-                                 WHERE workflow_id=? AND config=? AND verified_date<>? AND schedule_ready=0""",
-                                 (workflow_id, config_json, day))
+                path, expected = prepare_result(directory, result, batch, trial.confirm_write)
+
+                def save_result(conn):
+                    if guard:
+                        guard()
+                    if binding:
+                        self.version(binding)
+                    config_json = json.dumps(result["config"], sort_keys=True)
+                    conn.execute(
+                        """INSERT INTO report_runs
+                           (id, workflow_id, base_version, tested_version, business_date, created_at, config,
+                            comparison_key, batch, result) VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                        (result["id"], workflow_id, version, version, day, _now(), config_json, key, batch,
+                         json.dumps(result, ensure_ascii=False)))
+                    if not one_off:
+                        conn.execute("""UPDATE report_versions SET schedule_ready=1
+                                     WHERE workflow_id=? AND config=? AND verified_date<>? AND schedule_ready=0""",
+                                     (workflow_id, config_json, day))
+
+                if path is None:
+                    with self.db.transaction() as conn:
+                        save_result(conn)
+                else:
+                    from app.agent.report_export import publish_export
+                    publish_export(self.db, result, path, expected, save_result, confirm=trial.confirm_write,
+                                   scheduled_chat=scheduled_chat, guard=guard)
                 return result
         except (OSError, ValueError) as exc:
             baseline = self._baseline(workflow_id, digest([config.model_dump(exclude={"output_dir"}), {}]), day)
@@ -209,20 +237,24 @@ class ReportWorkflows:
         return self.version(WorkflowBinding(workflow_id=workflow_id, version=version))
 
     def delete(self, workflow_id):
-        with self.db.transaction() as conn:
+        with _publication_lock, self.db.transaction() as conn:
             conn.execute("DELETE FROM report_versions WHERE workflow_id=?", (workflow_id,))
             conn.execute("DELETE FROM report_runs WHERE workflow_id=?", (workflow_id,))
 
-    def scheduled(self, binding: WorkflowBinding, day: date, workspace: str, *, guard: Callable[[], None] | None = None):
+    def scheduled(self, binding: WorkflowBinding, day: date, workspace: str, *,
+                  guard: Callable[[], None] | None = None, conversation_id: str = "",
+                  durable_run_id: str | None = None):
         version = self.version(binding)
         config = InventoryConfig.model_validate(version["config"])
         if config.sample or not workspace or config.workspace_dir != workspace:
             raise ValueError("Select a verified file workflow with the same workspace.")
         if not version["schedule_ready"]:
             raise ValueError("Test this workflow on a second business date before scheduling.")
-        result = self.run(Trial(binding=binding, config=config, business_date=day), guard=guard)
+        result = self.run(Trial(binding=binding, config=config, business_date=day), guard=guard,
+                          scheduled_chat=conversation_id, scheduled_run_id=durable_run_id)
         return {
             "summary": f"{version['name']} v{binding.version} · {result['summary']}\n{result['output']}",
             "notify": not result["duplicate"] and bool(result["counts"].get("new") or result["counts"].get("review")),
             "report_run_id": result["id"],
+            "duplicate": result["duplicate"],
         }
