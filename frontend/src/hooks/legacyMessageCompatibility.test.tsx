@@ -1,4 +1,4 @@
-import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { fetchMessages } from '../lib/api/conversations'
@@ -65,7 +65,9 @@ describe('legacy chat messages', () => {
 
     render(<MessageBubble message={message} />)
     expect(screen.getByText('I checked the project files.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Used tool' })).not.toBeInTheDocument()
     expect(screen.queryByText('Project notes')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '1 tool call' }))
+    fireEvent.click(screen.getByRole('button', { name: /fs_read/ }))
+    expect(screen.getByText('Project notes')).toBeVisible()
   })
 })

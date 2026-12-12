@@ -16,17 +16,27 @@ describe('TurnChanges', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('lists the files a reply wrote and expands long lists', () => {
+  it('keeps the first filename visible when folded and expands long lists', () => {
     render(<TurnChanges toolCalls={Array.from({ length: 8 }, (_, index) => write(`src/file-${index}.ts`))} />)
-    expect(screen.getByLabelText('Changes in this reply')).toHaveTextContent('8 files changed')
-    expect(screen.getByText('file-0.ts')).toBeInTheDocument()
+    const region = screen.getByRole('region', { name: 'Changes in this reply' })
+    expect(region).toHaveTextContent('8 files changed')
+    expect(screen.getByText('file-0.ts …')).toBeVisible()
+    expect(screen.getByText('file-1.ts')).not.toBeVisible()
+    fireEvent.click(screen.getByText('8 files changed'))
+    expect(screen.getByText('file-1.ts')).toBeVisible()
     expect(screen.queryByText('file-7.ts')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Show 2 more/ }))
-    expect(screen.getByText('file-7.ts')).toBeInTheDocument()
+    expect(screen.getByText('file-7.ts')).toBeVisible()
+    fireEvent.click(screen.getByText('8 files changed'))
+    expect(screen.getByText('file-1.ts')).not.toBeVisible()
   })
 
-  it('says shell commands ran when it cannot list their files', () => {
-    render(<TurnChanges toolCalls={[{ tool: 'exec', input: '{"command":"npx create-next-app ."}', status: 'ok', output: 'done' }]} />)
-    expect(screen.getByLabelText('Changes in this reply')).toHaveTextContent('Ran 1 command; files changed by commands are not listed.')
+  it('only claims known file writes and discloses the shell boundary', () => {
+    const command = { tool: 'exec', input: '{"command":"npm run build"}', status: 'ok', output: 'done' }
+    const { rerender } = render(<TurnChanges toolCalls={[command]} />)
+    expect(screen.queryByLabelText('Changes in this reply')).not.toBeInTheDocument()
+    rerender(<TurnChanges toolCalls={[command, write('src/entry.ts')]} />)
+    fireEvent.click(screen.getByText('1 file changed'))
+    expect(screen.getByText('Files changed by shell commands are not listed.')).toBeVisible()
   })
 })

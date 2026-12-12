@@ -13,19 +13,19 @@ const EXECUTION_DETAIL_CHOICES: Array<{
     value: 'simple',
     title: 'Concise',
     summary: 'Keep the chat focused.',
-    description: 'Show tool activity and essential controls without an execution diagnostics panel.',
+    description: 'Show progress, approvals and essential controls.',
   },
   {
     value: 'detailed',
     title: 'Detailed',
     summary: 'Inspect timing and operations.',
-    description: 'Adds an expandable Execution details section below the conversation.',
+    description: 'Expand Execution details below the chat to review current or previous runs.',
   },
   {
     value: 'developer',
     title: 'Developer',
     summary: 'Troubleshoot a run.',
-    description: 'Includes Detailed mode plus technical IDs, event history and operation metadata inside the same section.',
+    description: 'Adds technical diagnostics, recent events and operation IDs to Detailed mode.',
   },
 ]
 
@@ -39,7 +39,7 @@ export function ExecutionDetailSetting({
   return (
     <SettingsCard
       title="Execution detail"
-      description="Choose how much information appears in execution cards."
+      description="Choose how much execution information to show in chat."
       footnote="This changes display only. It does not change permissions or how a Run executes."
     >
       <div className="grid gap-2 p-4 sm:grid-cols-3" role="group" aria-label="Execution detail mode">

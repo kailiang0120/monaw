@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, CircleDashed, Clock, Loader2, Pause, Play, Square, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ChevronDown, CircleDashed, Clock, Loader2, Pause, Play, Square, XCircle } from 'lucide-react'
 import type { OperationResolution, RecoveryReport, RunAction as ApiRunAction, RunEvent, RunOperation, RunSnapshot } from '../lib/api/runs'
 import type { FileMutationUndoResult, UndoCapability } from '../lib/api/fileMutations'
 import type { AgentSettings } from '../lib/api/types'
@@ -101,8 +101,18 @@ function OperationIcon({ status }: { status: RunOperation['status'] }) {
   return <Clock size={14} className="text-st-text-faint" aria-hidden="true" />
 }
 
-function formatRunChoice(run: RunSnapshot): string {
-  return `Attempt ${run.attempt} · ${RUN_STATUS_LABELS[run.status]}`
+function runChoices(runs: RunSnapshot[]) {
+  const labels = runs.map((run) => `Attempt ${run.attempt} · ${RUN_STATUS_LABELS[run.status]}`)
+  const repeated = new Set<string>()
+  const seen = new Set<string>()
+  for (const label of labels) {
+    if (seen.has(label)) repeated.add(label)
+    seen.add(label)
+  }
+  return runs.map((run, index) => ({
+    value: run.run_id,
+    label: repeated.has(labels[index]) ? `#${runs.length - index} · ${labels[index]}` : labels[index],
+  }))
 }
 
 function formatRunTime(value: string | null): string {
@@ -113,16 +123,24 @@ function formatRunTime(value: string | null): string {
 
 /** Keep diagnostics in the transcript, available on demand without crowding the composer. */
 export function ExecutionDetails(props: ExecutionTimelineProps) {
+  const [expanded, setExpanded] = useState(false)
   const { snapshot, operations = [] } = props
   if (!snapshot) return null
   const operationCount = operations.filter((operation) => operation.run_id === snapshot.run_id).length
   return (
-    <details key={snapshot.run_id} className="mt-3 mb-4 rounded-xl border border-st-border bg-st-sunken">
-      <summary className="cursor-pointer rounded-xl px-3 py-3 text-xs text-st-text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-        <span className="font-medium text-st-text">Execution details</span>
-        <span className="ml-3 text-st-text-faint">{RUN_STATUS_LABELS[snapshot.status]} · {operationCount} operation{operationCount === 1 ? '' : 's'}</span>
+    <details open={expanded} className="mt-2">
+      <summary
+        onClick={(event) => {
+          event.preventDefault()
+          setExpanded((shown) => !shown)
+        }}
+        className="inline-flex cursor-pointer list-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-st-text-muted hover:bg-st-hover hover:text-st-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <span className="font-medium">Execution details</span>
+        <span className="text-st-text-faint">{RUN_STATUS_LABELS[snapshot.status]} · {operationCount} operation{operationCount === 1 ? '' : 's'}</span>
+        <ChevronDown size={13} aria-hidden="true" className={expanded ? 'rotate-180' : ''} />
       </summary>
-      <div className="pb-3"><ExecutionTimeline {...props} /></div>
+      {expanded && <ExecutionTimeline key={snapshot.run_id} {...props} />}
     </details>
   )
 }
@@ -200,7 +218,7 @@ export function ExecutionTimeline({
       <Dropdown
         ariaLabel="Choose execution"
         value={snapshot.run_id}
-        options={runs.map((run) => ({ value: run.run_id, label: formatRunChoice(run) }))}
+        options={runChoices(runs)}
         onChange={onSelectRun}
         size="sm"
         className="max-w-44"
@@ -229,7 +247,7 @@ export function ExecutionTimeline({
     <section
       aria-label="Execution timeline"
       aria-busy={loading || busy || pendingAction !== null}
-      className="mx-auto w-full max-w-3xl px-4 pt-3"
+      className="mx-auto w-full max-w-3xl pt-1.5"
     >
       <div className="overflow-hidden rounded-xl border border-st-border bg-st-sunken">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
@@ -340,7 +358,7 @@ export function ExecutionTimeline({
           </div>
         )}
 
-        {hasRecovery && (
+        {hasRecovery && (onResolveOperation || onUndo) && (
           <div className="border-t border-st-border px-3 py-2.5">
             <RecoveryPanel
               snapshot={snapshot}

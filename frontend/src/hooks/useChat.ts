@@ -1,5 +1,5 @@
-import { useState, useCallback, useRef, useEffect } from 'react'
-import { chatStream, type PlaybookStreamEvent } from '../lib/api/chatStream'
+import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
+import { chatStream, type BrowserPreview, type PlaybookStreamEvent } from '../lib/api/chatStream'
 import { ApiError } from '../lib/api/client'
 import { fetchChatRuns, newRunId, sendSteeringMessage, stopChatRun } from '../lib/api/steering'
 import { fetchMessages } from '../lib/api/conversations'
@@ -29,6 +29,7 @@ export interface ToolCall {
   pending?: boolean
   status?: string
   previewOnly?: boolean
+  browserPreview?: BrowserPreview
   // From history, where the output may be a preview too short to parse.
   onHost?: boolean
 }
@@ -271,10 +272,21 @@ export function useChat(conversationId: string | null) {
     }
   }, [conversationId, hasMoreHistory, isLoadingOlderHistory, isStreaming, messages])
 
-  const refreshMessages = useCallback(() => {
-    if (!conversationId || isStreaming) return
+  // Keep App's SSE subscription stable. Reconnecting on each turn replays old
+  // events and replaces streamed verification and playbook data with previews.
+  const lastMessage = messages[messages.length - 1]
+  const completedRunId = lastMessage?.runStatus === 'complete' ? lastMessage.runId : undefined
+  const refreshState = useRef({ conversationId, isStreaming, completedRunId })
+  useLayoutEffect(() => {
+    refreshState.current = { conversationId, isStreaming, completedRunId }
+  }, [conversationId, isStreaming, completedRunId])
+
+  const refreshMessages = useCallback((changedRunId?: string) => {
+    const current = refreshState.current
+    if (!current.conversationId || current.isStreaming) return
+    if (changedRunId && changedRunId === current.completedRunId) return
     setRefreshNonce((value) => value + 1)
-  }, [conversationId, isStreaming])
+  }, [])
 
   const queueMessage = useCallback((text: string, attachments: UploadedAttachment[] = []) => {
     const conversation = steeringTargetRef.current?.conversationId ?? conversationIdRef.current
@@ -700,6 +712,7 @@ export function useChat(conversationId: string | null) {
                   output: data.output,
                   pending: false,
                   status: data.status,
+                  browserPreview: data.browser_preview,
                 }
               }
               return {

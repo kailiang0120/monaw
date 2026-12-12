@@ -29,7 +29,7 @@ describe('MessageBubble', () => {
     vi.restoreAllMocks()
   })
 
-  it('hides playbook replay status cards from the chat transcript', () => {
+  it('shows where a playbook needs review and which step was repaired', () => {
     render(<MessageBubble message={{
       id: 'playbook-status',
       role: 'assistant',
@@ -43,9 +43,8 @@ describe('MessageBubble', () => {
       },
     }} />)
     expect(screen.getByText('Report ready.')).toBeInTheDocument()
-    expect(screen.queryByLabelText('Playbook replay status')).not.toBeInTheDocument()
-    expect(screen.queryByText(/Playbook needs review/)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Repaired steps/)).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Playbook replay status')).toHaveTextContent('Playbook needs review at step 3')
+    expect(screen.getByText('Repaired step 1 (version 2)')).toBeInTheDocument()
   })
 
   it('renders assistant content without evidence cards', () => {
@@ -79,7 +78,7 @@ describe('MessageBubble', () => {
     expect(approveTicket).toHaveBeenCalledWith('exact-ticket')
   })
 
-  it('hides browser and tool call internals from chat replies', () => {
+  it('summarizes verification while keeping browser steps folded', () => {
     const message: Message = {
       id: 'browser-status',
       role: 'assistant',
@@ -95,7 +94,8 @@ describe('MessageBubble', () => {
     }
     render(<MessageBubble message={message} />)
     expect(screen.getByText('Done checking the page.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Browser details' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('1 verified')).toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Changes in this reply')).not.toBeInTheDocument()
   })
@@ -182,7 +182,7 @@ describe('MessageBubble', () => {
     expect(screen.getByRole('article', { name: 'Hermes response' })).toBeInTheDocument()
   })
 
-  it('shows elapsed work time quietly without rendering tool activity buttons', () => {
+  it('shows elapsed work time alongside a folded legacy browser summary', () => {
     render(
       <MessageBubble
         message={{
@@ -203,7 +203,7 @@ describe('MessageBubble', () => {
     )
 
     expect(screen.getByText('Worked for 1.5s')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Browser details' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText('Response time 1.5s')).not.toBeInTheDocument()
   })
 
@@ -487,7 +487,7 @@ const answer = 42
 
     expect(screen.getByText('Inspecting the page.')).toBeInTheDocument()
     expect(screen.queryByText('Opening the browser.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Used browser' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Browser details' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('list', { name: 'Tool calls' })).not.toBeInTheDocument()
 
     rerender(
@@ -511,8 +511,8 @@ const answer = 42
 
     expect(screen.getByText('Here is what I found on the page.')).toBeInTheDocument()
     expect(screen.queryByText('Inspecting the page.')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Ran command' })).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Changes in this reply')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '2 tool calls' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByLabelText('Changes in this reply')).toHaveTextContent('notes.txt')
   })
 
   it('does not show a reasoning summary', () => {

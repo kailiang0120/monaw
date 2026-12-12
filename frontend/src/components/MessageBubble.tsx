@@ -12,14 +12,18 @@ import type { ActivityItem, Message } from '../hooks/useChat'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
 import { downloadAttachment } from '../lib/api/files'
 import type { UploadedAttachment } from '../lib/api/types'
+import { isBrowserAction } from '../lib/browserActivity'
 import { chatMarkdownUrlTransform, resolveChatLink } from '../lib/chatLinks'
 import { formatAgentResponse } from '../lib/formatAgentResponse'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../lib/identity'
+import { CompletedRunActions } from './CompilePlaybookAction'
 import { FoldableMessage } from './FoldableMessage'
 import { ImagePreviewDialog } from './ImagePreviewDialog'
+import { PhantomLiveView } from './PhantomLiveView'
 import { ApprovalCard } from './chat/MessageApprovalCard'
 import { AttachmentStrip } from './chat/MessageAttachments'
 import { CopyButton } from './chat/CopyButton'
+import { ReplyActivity } from './chat/ReplyActivity'
 
 const FORMATTED_RESPONSE_CACHE_LIMIT = 300
 const formattedResponseCache = new Map<string, string>()
@@ -130,6 +134,8 @@ export const MessageBubble = memo(function MessageBubble({
   const mascotStillSrc = runStatus === 'streaming' ? mascotThinkingStill
     : runStatus === 'complete' ? mascotSuccessStill : mascotAlertStill
   const latestProgress = latestProgressActivity(message.activityItems, visibleContent)
+  const waitingForApproval = message.approvals?.some(item => item.type === 'required')
+  const browserActive = message.toolCalls?.length && isBrowserAction(message.toolCalls[message.toolCalls.length - 1].tool)
 
   return (
     <article className="chat-assistant-turn mb-7 space-y-3" aria-label={`${assistantLabel} response`}>
@@ -153,7 +159,7 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
 
       {message.streaming ? (
-        !hasBody ? (
+        !hasBody && !browserActive && !waitingForApproval ? (
           <div className="flex items-center gap-2 text-[13px] text-st-text-muted" role="status" aria-live="polite">
             <span className="chat-working-dot" aria-hidden="true" />
             <span>{latestProgress || 'Thinking…'}</span>
@@ -171,14 +177,6 @@ export const MessageBubble = memo(function MessageBubble({
         <p className={runStatus === 'error' ? 'text-xs text-st-danger' : 'text-xs text-st-warn'}>
           {runStatus === 'error' ? 'Stopped with an error' : 'Paused'}
         </p>
-      )}
-
-      {message.approvals && message.approvals.length > 0 && (
-        <div className="space-y-2.5">
-          {message.approvals.map((a, i) => (
-            <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} />
-          ))}
-        </div>
       )}
 
       {hasBody && (
@@ -277,9 +275,19 @@ export const MessageBubble = memo(function MessageBubble({
       )}
 
       <AttachmentStrip attachments={message.attachments} onPreview={setPreviewAttachment} />
-      {!message.streaming && hasBody && (
+      <PhantomLiveView message={message} />
+      <ReplyActivity message={message} />
+      {message.approvals && message.approvals.length > 0 && (
+        <div className="space-y-2.5">
+          {message.approvals.map((a, i) => (
+            <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} />
+          ))}
+        </div>
+      )}
+      {!message.streaming && (hasBody || Boolean(message.toolCalls?.length)) && (
         <div className="chat-message-actions flex items-center pt-0.5">
-          <CopyButton text={visibleContent} label="Copy response" />
+          {hasBody && <CopyButton text={visibleContent} label="Copy response" />}
+          <CompletedRunActions message={message} />
         </div>
       )}
       {previewDialog}

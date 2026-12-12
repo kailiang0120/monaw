@@ -21,13 +21,19 @@ const DEBUG_HEADERS = {
   ...(DEBUG_SESSION_ID ? { 'X-Debug-Session-Id': DEBUG_SESSION_ID } : {}),
 }
 
+/** Set only by the run that registered a live browser capture. */
+export interface BrowserPreview {
+  page_id: string
+  origin: string
+}
+
 interface ChatStreamHandlers {
   onResponsePreview?: (data: { content: string; reset?: boolean }) => void
   onTurnStarted?: (data: TurnStartedEvent) => void
   onSteeringApplied?: (data: SteeringAppliedEvent) => void
   onToken: (token: string) => void
   onToolStart: (data: { tool: string; input: unknown; call_id?: string }) => void
-  onToolEnd: (data: { output: string; call_id?: string; status?: string }) => void
+  onToolEnd: (data: { output: string; call_id?: string; status?: string; browser_preview?: BrowserPreview }) => void
   onDone: (data: DoneEvent) => void
   onError: (msg: string, data?: StreamErrorEvent) => void
   onApprovalRequired?: (data: ApprovalEvent) => void
@@ -252,7 +258,7 @@ export function chatStream(
   attachments: UploadedAttachment[],
   onToken: (token: string) => void,
   onToolStart: (data: { tool: string; input: unknown; call_id?: string }) => void,
-  onToolEnd: (data: { output: string; call_id?: string; status?: string }) => void,
+  onToolEnd: ChatStreamHandlers['onToolEnd'],
   onDone: (data: DoneEvent) => void,
   onError: (msg: string, data?: StreamErrorEvent) => void,
   onApprovalRequired?: (data: ApprovalEvent) => void,

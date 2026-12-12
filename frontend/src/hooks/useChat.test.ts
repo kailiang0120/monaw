@@ -436,6 +436,24 @@ describe('useChat answer handoff', () => {
     expect(vi.mocked(fetchMessages)).toHaveBeenCalledTimes(historyFetches)
   })
 
+  it('keeps the event subscription stable and ignores only the completed stream’s own notifications', async () => {
+    vi.mocked(fetchMessages).mockResolvedValue({ messages: [], has_more: false, next_before_id: null })
+    vi.mocked(newRunId).mockReturnValue('local-turn')
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    const { result } = renderHook(() => useChat('chat'))
+    await waitFor(() => expect(result.current.isLoadingHistory).toBe(false))
+    const refresh = result.current.refreshMessages
+    act(() => result.current.sendMessage('Open the page', [], vi.fn()))
+    expect(result.current.refreshMessages).toBe(refresh)
+    const stream = vi.mocked(chatStream).mock.calls[0]
+    act(() => stream[6]({ conversation_id: 'chat', status: 'complete' }))
+    expect(result.current.refreshMessages).toBe(refresh)
+    act(() => refresh('local-turn'))
+    expect(fetchMessages).toHaveBeenCalledTimes(1)
+    act(() => refresh('another-turn'))
+    await waitFor(() => expect(fetchMessages).toHaveBeenCalledTimes(2))
+  })
+
   it('keeps a tool failure status for the activity display', async () => {
     vi.mocked(fetchMessages).mockResolvedValue({
       messages: [savedMessage(10)],

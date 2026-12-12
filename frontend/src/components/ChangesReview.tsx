@@ -68,10 +68,10 @@ export function ChangesReview({ conversationId, runs, snapshot, legacyUndo }: {
   const refreshChanges = () => { setError(''); setRefresh(value => value + 1) }
 
   return <>
-    <button ref={triggerRef} type="button" aria-label="Changes" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
+    <button ref={triggerRef} type="button" aria-label="Changes" title="Changes" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}
       className="no-drag st-btn st-btn-secondary st-btn-sm mr-2">
-      <FileDiff size={14} aria-hidden="true" /> Changes
-      {totals && !data?.unavailable && <span className="hidden sm:inline"><Counts {...totals} /></span>}
+      <FileDiff size={14} aria-hidden="true" /><span className="hidden min-[900px]:inline">Changes</span>
+      {totals && !data?.unavailable && <span className="hidden min-[900px]:inline"><Counts {...totals} /></span>}
     </button>
     {open && createPortal(<section ref={dialogRef} role="dialog" aria-modal="true" aria-label="Workspace changes" tabIndex={-1}
       className="below-app-bar no-drag chat-surface fixed inset-0 z-40 flex select-text flex-col bg-st-nav text-sm font-normal text-st-text-muted">
