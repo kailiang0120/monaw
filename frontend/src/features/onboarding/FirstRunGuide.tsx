@@ -40,17 +40,18 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
           <Play size={14} className="mt-0.5 shrink-0 text-st-text-faint" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-[12px] font-medium text-st-text">Try a first task</p>
-            <p className="mt-0.5 text-[11px] text-st-text-muted">“{EXAMPLE_PROMPT}” It only reads files.</p>
+            <p className="mt-0.5 text-[11px] text-st-text-muted">Summarize this workspace without changing any files.</p>
             {!modelReady && <p className="mt-0.5 text-[11px] text-st-text-faint">Connect a model first.</p>}
+            <button
+              type="button"
+              title={EXAMPLE_PROMPT}
+              disabled={!modelReady || exampleDisabled}
+              onClick={() => onRunExample(EXAMPLE_PROMPT)}
+              className="mt-2 rounded-md border border-accent-border px-2 py-1 text-[11px] text-accent-light transition-colors hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Run example
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={!modelReady || exampleDisabled}
-            onClick={() => onRunExample(EXAMPLE_PROMPT)}
-            className="shrink-0 rounded-md border border-accent-border px-2 py-1 text-[11px] text-accent-light transition-colors hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Run example
-          </button>
         </li>
       </ol>
 

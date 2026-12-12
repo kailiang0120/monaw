@@ -77,8 +77,10 @@ export function ChatWindow({
     height: VIRTUAL_VIEWPORT_FALLBACK_PX,
   })
   const assistantLabel = resolveAgentName(agentName)
+  const hasTranscript = messages.length > 0
   const latestMessage = messages[messages.length - 1]
   const latestMessageId = latestMessage?.id
+  const pendingApproval = latestMessage?.streaming && latestMessage.approvals?.some((notice) => notice.type === 'required')
   const latestMessageStartsTurn = latestMessage?.role === 'assistant'
     && latestMessage.streaming === true
     && messages[messages.length - 2]?.role === 'user'
@@ -137,14 +139,29 @@ export function ChatWindow({
   }, [hideJumpToLatest])
 
   useLayoutEffect(() => {
+    // The empty and loading views have neither ref. Observe both nodes when
+    // the transcript actually mounts, including the first turn of a new chat.
+    if (!hasTranscript) return
     const container = scrollContainerRef.current
+    const content = contentRef.current
+    if (!container || !content) return
     updateTranscriptViewport(container)
-    if (!container || typeof ResizeObserver === 'undefined') return
+    if (typeof ResizeObserver === 'undefined') return
 
-    const resizeObserver = new ResizeObserver(() => updateTranscriptViewport(container))
+    const resizeObserver = new ResizeObserver(() => {
+      // An approval can grow the current message without changing its ID.
+      // The composer wrapping to another row can also shrink the viewport.
+      if (followLatestRef.current) {
+        updateTranscriptViewport(container)
+        scheduleFollowLatest()
+      } else {
+        handleTranscriptScroll(container)
+      }
+    })
     resizeObserver.observe(container)
+    resizeObserver.observe(content)
     return () => resizeObserver.disconnect()
-  }, [updateTranscriptViewport])
+  }, [hasTranscript, handleTranscriptScroll, scheduleFollowLatest, updateTranscriptViewport])
 
   useEffect(() => {
     if (latestMessageStartsTurn) {
@@ -163,14 +180,6 @@ export function ChatWindow({
   useEffect(() => {
     if (messages.length === 0) hideJumpToLatest()
   }, [hideJumpToLatest, messages.length])
-
-  useEffect(() => {
-    const content = contentRef.current
-    if (!content || typeof ResizeObserver === 'undefined') return
-    const resizeObserver = new ResizeObserver(scheduleFollowLatest)
-    resizeObserver.observe(content)
-    return () => resizeObserver.disconnect()
-  }, [scheduleFollowLatest])
 
   useEffect(() => {
     return () => {
@@ -251,7 +260,7 @@ export function ChatWindow({
             className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-st-border-strong bg-st-surface/95 px-3.5 py-1.5 text-xs font-medium text-st-text shadow-md backdrop-blur-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
           >
             <ArrowDown size={13} aria-hidden="true" />
-            Jump to latest
+            {pendingApproval ? 'Review pending approval' : 'Jump to latest'}
           </button>
         </div>
       )}

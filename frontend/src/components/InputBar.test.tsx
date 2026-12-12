@@ -414,6 +414,23 @@ describe('InputBar clipboard attachments', () => {
     expect(uploadAttachment).not.toHaveBeenCalled()
   })
 
+  it('preserves a Chinese draft, selected connector, and file when adding a suggestion', async () => {
+    const onSend = vi.fn()
+    const { rerender } = render(<InputBar {...props} onSend={onSend} />)
+    const composer = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: '/git' } })
+    fireEvent.click(await screen.findByRole('option', { name: /GitHub \/github/ }))
+    fireEvent.change(composer, { target: { value: '结合项目资料\n请用中文回答' } })
+    composer.setSelectionRange(0, 6)
+    fireEvent.paste(composer, { clipboardData: { files: [new File(['a'], 'notes.txt', { type: 'text/plain' })], items: [] } })
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize this workspace.', key: 1 }} />)
+    expect(composer).toHaveValue('结合项目资料\nSummarize this workspace.\n请用中文回答')
+    await waitFor(() => expect(composer.selectionStart).toBe('结合项目资料\nSummarize this workspace.'.length))
+    expect(screen.getByRole('button', { name: 'Remove GitHub connector' })).toBeInTheDocument()
+    expect(screen.getByText('notes.txt')).toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+  })
+
   it('ignores IME confirmation Enter with keyCode 229 and fills draftFill without sending', async () => {
     const onSend = vi.fn()
     const { rerender } = render(<InputBar {...props} onSend={onSend} />)
@@ -423,7 +440,9 @@ describe('InputBar clipboard attachments', () => {
     expect(onSend).not.toHaveBeenCalled()
 
     rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize the key files.', key: 1 }} />)
-    expect(composer).toHaveValue('Summarize the key files.')
+    expect(composer).toHaveValue('ni hao\nSummarize the key files.')
+    rerender(<InputBar {...props} onSend={onSend} draftFill={{ text: 'Summarize the key files.', key: 1 }} />)
+    expect(composer).toHaveValue('ni hao\nSummarize the key files.')
     await waitFor(() => expect(composer).toHaveFocus())
     expect(onSend).not.toHaveBeenCalled()
   })

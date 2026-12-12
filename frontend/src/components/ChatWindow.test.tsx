@@ -6,6 +6,7 @@ import type { Message } from '../hooks/useChat'
 
 class ControlledResizeObserver implements ResizeObserver {
   static contentObserver: ControlledResizeObserver | null = null
+  static viewportObserver: ControlledResizeObserver | null = null
   readonly callback: ResizeObserverCallback
 
   constructor(callback: ResizeObserverCallback) {
@@ -14,10 +15,14 @@ class ControlledResizeObserver implements ResizeObserver {
 
   observe(target: Element) {
     if (target.classList.contains('max-w-3xl')) ControlledResizeObserver.contentObserver = this
+    if (target.getAttribute('aria-label') === 'Chat transcript') ControlledResizeObserver.viewportObserver = this
   }
 
   unobserve() {}
-  disconnect() {}
+  disconnect() {
+    if (ControlledResizeObserver.contentObserver === this) ControlledResizeObserver.contentObserver = null
+    if (ControlledResizeObserver.viewportObserver === this) ControlledResizeObserver.viewportObserver = null
+  }
 
   trigger() {
     this.callback([], this)
@@ -73,6 +78,73 @@ describe('ChatWindow', () => {
 
     expect(screen.getByText('Transcript message 0')).toBeInTheDocument()
     expect(screen.getByText('Transcript message 5')).toBeInTheDocument()
+  })
+
+  it('follows a newly mounted transcript through approval and composer resizing without moving focus', () => {
+    const frames: FrameRequestCallback[] = []
+    const flushFrames = () => act(() => frames.splice(0).forEach((frame) => frame(0)))
+    vi.stubGlobal('ResizeObserver', ControlledResizeObserver)
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback))
+    const chat = (messages: Message[]) => (
+      <>
+        <ChatWindow messages={messages} />
+        <textarea aria-label="Composer" />
+      </>
+    )
+    const { rerender } = render(chat([]))
+    flushFrames()
+    const composer = screen.getByLabelText('Composer')
+    composer.focus()
+    const user: Message = { id: 'u', role: 'user', content: 'Write a file' }
+    const reply: Message = { id: 'r', role: 'assistant', content: '', streaming: true }
+    rerender(chat([user, reply]))
+    const transcript = screen.getByLabelText('Chat transcript')
+    Object.defineProperties(transcript, {
+      clientHeight: { configurable: true, value: 400 },
+      scrollHeight: { configurable: true, value: 400 },
+    })
+    flushFrames()
+    const pending: Message = { ...reply, approvals: [
+      { ticket_id: 't', type: 'required', action: 'Write file', reason: 'File change' },
+    ] }
+    rerender(chat([user, pending]))
+    Object.defineProperty(transcript, 'scrollHeight', { value: 650 })
+    act(() => ControlledResizeObserver.contentObserver?.trigger())
+    flushFrames()
+    expect(transcript.scrollTop).toBe(650)
+
+    transcript.scrollTop = 250 // settled at the browser's scroll limit
+    fireEvent.scroll(transcript)
+    Object.defineProperty(transcript, 'clientHeight', { value: 300 })
+    act(() => ControlledResizeObserver.viewportObserver?.trigger())
+    flushFrames()
+    expect(transcript.scrollTop).toBe(650)
+    expect(composer).toHaveFocus()
+    rerender(chat([]))
+    expect(ControlledResizeObserver.contentObserver).toBeNull()
+    expect(ControlledResizeObserver.viewportObserver).toBeNull()
+  })
+
+  it('offers a pending approval jump without scrolling the reader away from history', () => {
+    vi.stubGlobal('ResizeObserver', ControlledResizeObserver)
+    vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({ matches: true }))
+    const reply: Message = { id: 'r', role: 'assistant', content: '', streaming: true }
+    const { rerender } = render(<ChatWindow messages={[...makeMessages(5), reply]} />)
+    const transcript = screen.getByLabelText('Chat transcript')
+    Object.defineProperties(transcript, {
+      clientHeight: { configurable: true, value: 300 },
+      scrollHeight: { configurable: true, value: 1000 },
+      scrollTop: { configurable: true, value: 150, writable: true },
+    })
+    fireEvent.scroll(transcript)
+    rerender(<ChatWindow messages={[...makeMessages(5), { ...reply, approvals: [
+      { ticket_id: 't', type: 'required', action: 'Write file', reason: 'File change' },
+    ] }]} />)
+    Object.defineProperty(transcript, 'scrollHeight', { value: 1200 })
+    act(() => ControlledResizeObserver.contentObserver?.trigger())
+    expect(transcript.scrollTop).toBe(150)
+    fireEvent.click(screen.getByRole('button', { name: 'Review pending approval' }))
+    expect(transcript.scrollTop).toBe(1200)
   })
 
   it('follows content growth only while the transcript is near the bottom', () => {

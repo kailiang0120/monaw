@@ -127,9 +127,10 @@ export function InputBar({
     el.style.height = `${Math.min(el.scrollHeight, 180)}px`
   }, [])
 
-  const focusAndResizeTextarea = useCallback(() => {
+  const focusAndResizeTextarea = useCallback((caret?: number) => {
     window.setTimeout(() => {
       textareaRef.current?.focus()
+      if (caret !== undefined) textareaRef.current?.setSelectionRange(caret, caret)
       handleInput()
     }, 0)
   }, [handleInput])
@@ -181,10 +182,15 @@ export function InputBar({
   useEffect(() => {
     if (!draftFill || lastDraftFillKeyRef.current === draftFill.key) return
     lastDraftFillKeyRef.current = draftFill.key
-    setValue(draftFill.text)
+    // Insert after the selection so choosing a suggestion never erases a draft.
+    const end = textareaRef.current?.selectionEnd ?? value.length
+    const before = value.slice(0, end)
+    const after = value.slice(end)
+    const inserted = before + (before && !before.endsWith('\n') ? '\n' : '') + draftFill.text
+    setValue(inserted + (after && !after.startsWith('\n') ? '\n' : '') + after)
     setSlashDismissed(true)
-    focusAndResizeTextarea()
-  }, [draftFill, focusAndResizeTextarea])
+    focusAndResizeTextarea(inserted.length)
+  }, [draftFill, focusAndResizeTextarea, value])
 
   useEffect(() => {
     if (previousFocusRequestKeyRef.current === focusRequestKey) return
