@@ -172,6 +172,74 @@ describe('useChat answer handoff', () => {
     expect(result.current.messages.find((m) => m.role === 'assistant')!.approvals![1].type).toBe('resumed')
   })
 
+  it('keeps a question in place once and resumes the same turn only on steering_applied', async () => {
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    vi.mocked(sendSteeringMessage).mockResolvedValue({ status: 'queued', message_id: 'm', conversation_id: 'chat' })
+    const { result } = renderHook(() => useChat(null))
+    act(() => result.current.sendMessage('Send a report', [], vi.fn()))
+    const stream = vi.mocked(chatStream).mock.calls[0]
+    const question = { request_id: 'q1', question: 'Which month?', kind: 'answer' as const }
+    act(() => {
+      stream[23]?.({ run_id: 'r1', conversation_id: 'chat' })
+      stream[31]?.(question)
+    })
+    expect(result.current.messages[1].inputRequest).toEqual(question)
+    const reply = result.current.steerMessage('June', [], 'q1')
+    const [, messageId] = vi.mocked(sendSteeringMessage).mock.calls[0]
+    expect(sendSteeringMessage).toHaveBeenCalledWith('r1', messageId, 'June', [], 'q1')
+    expect(result.current.messages).toHaveLength(2)
+    await act(async () => {
+      stream[24]?.({ message_id: messageId, message: 'June', reset_response: true })
+      await reply
+    })
+    expect(result.current.messages.map((item) => item.content)).toEqual(['Send a report', 'Which month?', 'June', ''])
+    expect(result.current.messages.every((item) => !item.inputRequest)).toBe(true)
+    expect(result.current.messages[3]).toMatchObject({ streaming: true, role: 'assistant' })
+    expect(result.current.queued).toEqual([])
+    expect(chatStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects stale answers without sending them to a new turn, including when stopped during delivery', async () => {
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    vi.mocked(stopChatRun).mockResolvedValue(true)
+    const { result } = renderHook(() => useChat(null))
+    act(() => result.current.sendMessage('Read a document', [], vi.fn()))
+    const stream = vi.mocked(chatStream).mock.calls[0]
+    act(() => {
+      stream[23]?.({ run_id: 'r1', conversation_id: 'chat' })
+      stream[31]?.({ request_id: 'q2', question: 'Sign in to Chrome.', kind: 'handoff' })
+    })
+    await expect(result.current.steerMessage('June', [], 'q1')).rejects.toThrow(/no longer active/)
+    expect(sendSteeringMessage).not.toHaveBeenCalled()
+    vi.mocked(sendSteeringMessage).mockRejectedValueOnce(new ApiError(new Response(null, { status: 409 }),
+      { code: 'conflict', message: '', request_id: '', details: {} }, 'Expired'))
+    await expect(result.current.steerMessage('Done in Chrome', [], 'q2')).rejects.toThrow(/no longer active/)
+    vi.mocked(sendSteeringMessage).mockResolvedValueOnce({ status: 'queued', message_id: 'm', conversation_id: 'chat' })
+    const reply = result.current.steerMessage('Done in Chrome', [], 'q2')
+    act(() => result.current.stopStreaming())
+    await expect(reply).rejects.toThrow(/no longer active/)
+    expect(result.current.messages[1].inputRequest).toBeUndefined()
+    expect(result.current.messages[1].content).toBe('Sign in to Chrome.')
+    expect(result.current.queued).toEqual([])
+    expect(result.current.messages).toHaveLength(2)
+  })
+
+  it('replays a question and its reply in one batch without a stale prompt on the next assistant', () => {
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    const { result } = renderHook(() => useChat(null))
+    act(() => result.current.sendMessage('Plan a trip', [], vi.fn()))
+    const stream = vi.mocked(chatStream).mock.calls[0]
+    act(() => {
+      stream[23]?.({ run_id: 'r1', conversation_id: 'chat' })
+      stream[31]?.({ request_id: 'q1', question: 'Which city?', kind: 'answer' })
+      stream[24]?.({ message_id: 'm', message: 'Berlin', reset_response: true })
+      stream[31]?.({ request_id: 'q2', question: 'How many days?', kind: 'answer' })
+      stream[6]({ status: 'paused', summary: 'Waiting for the number of days', incomplete: true })
+    })
+    expect(result.current.messages.map((m) => m.content)).toEqual(['Plan a trip', 'Which city?', 'Berlin', 'Waiting for the number of days'])
+    expect(result.current.messages.every((m) => !m.inputRequest)).toBe(true)
+  })
+
   it('steers a new chat, handles applied-before-ack, and keeps one running assistant', async () => {
     vi.mocked(chatStream).mockReturnValue(vi.fn())
     const { result } = renderHook(() => useChat(null))
@@ -278,6 +346,18 @@ describe('useChat answer handoff', () => {
     expect(result.current.queued).toEqual([])
   })
 
+  it.each([20, 21])('only reuses a stored prompt if its ID matches the checkpoint %i', async (checkpoint) => {
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    vi.mocked(fetchMessages).mockResolvedValue({ messages: [savedMessage(20)], has_more: false, next_before_id: null } as any)
+    vi.mocked(fetchChatRuns).mockResolvedValue([{
+      run_id: 'run-bg', conversation_id: 'chat-bg', message: 'message 20', user_message_id: checkpoint,
+      attachments: [], started_at: Date.now() / 1000,
+    }])
+    const { result } = renderHook(() => useChat('chat-bg'))
+    await waitFor(() => expect(result.current.isStreaming).toBe(true))
+    expect(result.current.messages.filter((m) => m.role === 'user')).toHaveLength(checkpoint === 20 ? 1 : 2)
+  })
+
   it('follows a turn still running when its chat is opened, and can stop it', async () => {
     vi.mocked(chatStream).mockReturnValue(vi.fn())
     vi.mocked(stopChatRun).mockResolvedValue(true)
@@ -317,6 +397,27 @@ describe('useChat answer handoff', () => {
     await waitFor(() => expect(fetchMessages).toHaveBeenCalledTimes(2))
     expect(result.current.isStreaming).toBe(false)
     expect(result.current.messages.map((m) => m.content)).toEqual(['message 20'])
+  })
+
+  it.each(['before', 'after'])('keeps an ordinary steering draft when the question event arrives %s the 422', async (timing) => {
+    vi.mocked(chatStream).mockReturnValue(vi.fn())
+    const { result } = renderHook(() => useChat(null))
+    act(() => result.current.sendMessage('Summarize', [], vi.fn()))
+    const stream = vi.mocked(chatStream).mock.calls[0]
+    const question = { request_id: 'q', kind: 'handoff' as const, question: 'Sign in to continue.' }
+    act(() => stream[23]?.({ run_id: 'run-a', conversation_id: 'chat' }))
+    vi.mocked(sendSteeringMessage).mockImplementationOnce(async () => {
+      if (timing === 'before') act(() => stream[31]?.(question))
+      throw new ApiError(new Response(null, { status: 422 }),
+        { code: 'invalid_request', message: 'A question arrived.', request_id: '', details: {} }, 'Rejected')
+    })
+    await expect(result.current.steerMessage('Use a table')).rejects.toThrow('A question arrived.')
+    if (timing === 'after') act(() => stream[31]?.(question))
+    await expect(result.current.steerMessage('Use a table')).rejects.toThrow('A question arrived.')
+    expect(sendSteeringMessage).toHaveBeenCalledTimes(1)
+    expect(result.current.messages[1].inputRequest).toEqual(question)
+    expect(result.current.messages).toHaveLength(2)
+    expect(result.current.queued).toEqual([])
   })
 
   it('queues a steer that reaches a turn that already closed', async () => {

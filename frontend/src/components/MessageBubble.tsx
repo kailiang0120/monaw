@@ -128,10 +128,11 @@ export const MessageBubble = memo(function MessageBubble({
   }
 
   const runStatus = message.streaming ? 'streaming' : message.runStatus ?? 'complete'
-  const mascotSrc = runStatus === 'streaming' ? mascotThinking
+  const inputRequest = message.streaming ? message.inputRequest : undefined
+  const mascotSrc = inputRequest ? mascotCurious : runStatus === 'streaming' ? mascotThinking
     : runStatus === 'complete' ? mascotSuccess
       : runStatus === 'error' ? mascotAlert : mascotCurious
-  const mascotStillSrc = runStatus === 'streaming' ? mascotThinkingStill
+  const mascotStillSrc = inputRequest ? mascotAlertStill : runStatus === 'streaming' ? mascotThinkingStill
     : runStatus === 'complete' ? mascotSuccessStill : mascotAlertStill
   const latestProgress = latestProgressActivity(message.activityItems, visibleContent)
   const waitingForApproval = message.approvals?.some(item => item.type === 'required')
@@ -145,7 +146,7 @@ export const MessageBubble = memo(function MessageBubble({
           <img src={mascotSrc} alt={`${assistantLabel} mascot`} className="h-full w-full object-contain" draggable={false} />
         </picture>
         <span className="text-[13px] font-semibold tracking-[-0.01em] text-st-text">{assistantLabel}</span>
-        {(message.streaming || message.responseDurationMs !== undefined) && (
+        {!inputRequest && (message.streaming || message.responseDurationMs !== undefined) && (
           <>
             <span className="text-st-border-strong" aria-hidden="true">·</span>
             <WorkDuration
@@ -158,7 +159,7 @@ export const MessageBubble = memo(function MessageBubble({
         )}
       </div>
 
-      {message.streaming ? (
+      {inputRequest ? null : message.streaming ? (
         !hasBody && !browserActive && !waitingForApproval ? (
           <div className="flex items-center gap-2 text-[13px] text-st-text-muted" role="status" aria-live="polite">
             <span className="chat-working-dot" aria-hidden="true" />
@@ -277,6 +278,17 @@ export const MessageBubble = memo(function MessageBubble({
       <AttachmentStrip attachments={message.attachments} onPreview={setPreviewAttachment} />
       <PhantomLiveView message={message} />
       <ReplyActivity message={message} />
+      {inputRequest && (
+        <div role="status" aria-label="Needs your input" className="space-y-1.5 border-l-2 border-accent pl-3">
+          <p className="text-xs font-medium text-accent-light">Needs your input</p>
+          <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-st-text">{inputRequest.question}</p>
+          <p className="text-xs leading-relaxed text-st-text-muted">
+            {inputRequest.kind === 'handoff'
+              ? 'Complete this step in Chrome. Keep passwords and verification codes out of chat.'
+              : 'Reply to continue'}
+          </p>
+        </div>
+      )}
       {message.approvals && message.approvals.length > 0 && (
         <div className="space-y-2.5">
           {message.approvals.map((a, i) => (

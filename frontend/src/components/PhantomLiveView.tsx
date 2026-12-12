@@ -173,7 +173,7 @@ export function PhantomLiveView({ message }: { message: Message }) {
   if (!activity.calls.length) return null
   const sameRun = run && run.run_id === message.runId
   const paused = Boolean(sameRun && run.status === 'paused' && run.available_actions.includes('resume'))
-  const active = Boolean(message.streaming && (!run || (sameRun && run.status === 'running'))
+  const active = Boolean(message.streaming && !message.inputRequest && (!run || (sameRun && run.status === 'running'))
     && !message.approvals?.some(item => item.type === 'required'))
   const target = active && message.runId && activity.page ? { runId: message.runId, page: activity.page } : undefined
   const onPause = target && controls && sameRun && run.available_actions.includes('pause')

@@ -28,6 +28,22 @@ const fetchFrame = vi.mocked(apiFetch)
 describe('inline browser activity', () => {
   afterEach(() => { cleanup(); vi.restoreAllMocks(); fetchFrame.mockReset(); vi.useRealTimers() })
 
+  it('closes a live preview for a handoff and requires a new opt-in after the reply', async () => {
+    fetchFrame.mockImplementation(async () => frame())
+    const { rerender } = render(<PhantomLiveView message={message} />)
+    fireEvent.click(preview())
+    expect(await screen.findByRole('img')).toBeVisible()
+    rerender(<PhantomLiveView message={{ ...message,
+      inputRequest: { request_id: 'q2', kind: 'handoff', question: 'Sign in to continue.' },
+    }} />)
+    expect(fetchFrame.mock.calls[0][1]?.signal?.aborted).toBe(true)
+    expect(screen.queryByRole('img')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Browser preview' })).toBeNull()
+    rerender(<PhantomLiveView message={message} />)
+    expect(preview()).toHaveAttribute('aria-expanded', 'false')
+    expect(fetchFrame).toHaveBeenCalledTimes(1)
+  })
+
   it('keeps the frame opt-in, collapses with Escape and allows reopening', async () => {
     fetchFrame.mockImplementation(async () => frame())
     const { container } = render(<PhantomLiveView message={message} />)

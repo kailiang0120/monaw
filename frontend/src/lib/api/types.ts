@@ -39,6 +39,8 @@ export interface ChatRun {
   started_at: number
   /** A resumed Run: it continues the paused reply and has no user message of its own. */
   continuation?: boolean
+  /** Persisted prompt, if the active run has already saved its recovery checkpoint. */
+  user_message_id?: number | null
 }
 
 export interface TurnStartedEvent {

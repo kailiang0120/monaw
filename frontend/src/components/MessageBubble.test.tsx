@@ -14,6 +14,24 @@ vi.mock('../lib/api/files', () => ({
 }))
 
 describe('MessageBubble', () => {
+  it('shows a single question without working text or a misleading progress announcement', () => {
+    const message: Message = {
+      id: 'input', role: 'assistant', content: '', streaming: true,
+      activityItems: [{ id: 'progress', type: 'progress', content: 'Reading documents' }],
+      inputRequest: { request_id: 'q', kind: 'answer', question: 'Which month?' },
+    }
+    const { rerender } = render(<MessageBubble message={message} />)
+    const prompt = screen.getByRole('status', { name: 'Needs your input' })
+    expect(prompt).toHaveTextContent('Which month?')
+    expect(prompt).toHaveTextContent('Reply to continue')
+    expect(screen.queryByText(/Working|Thinking|Reading documents/)).not.toBeInTheDocument()
+    rerender(<MessageBubble message={{ ...message,
+      inputRequest: { request_id: 'q2', kind: 'handoff', question: 'Sign in to continue.' },
+    }} />)
+    expect(prompt).toHaveTextContent('Complete this step in Chrome.')
+    expect(prompt).toHaveTextContent('Keep passwords and verification codes out of chat.')
+  })
+
   it('renders the live response before the final answer arrives', () => {
     render(<MessageBubble message={{
       id: 'live-preview', role: 'assistant', content: '',

@@ -1,6 +1,7 @@
-import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, ListPlus, Loader2, Mic, Paperclip, Pause, Play, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
 import type { QueuedMessage } from '../hooks/useChat'
+import type { UserInputRequest } from '../lib/api/chatStream'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
 import { useConnectedConnectorCommands, type ConnectorCommand } from '../hooks/useConnectedConnectorCommands'
 import { fetchContextUsage } from '../lib/api/conversations'
@@ -37,7 +38,8 @@ interface Props {
   workspaceIsDefault?: boolean
   onWorkspaceChange?: (path: string) => Promise<void>
   onSend: (text: string, attachments?: UploadedAttachment[]) => void
-  onSteer?: (text: string, attachments?: UploadedAttachment[]) => Promise<void>
+  onSteer?: (text: string, attachments?: UploadedAttachment[], inputRequestId?: string) => Promise<void>
+  inputRequest?: UserInputRequest
   steeringConversationId?: string | null
   queued?: QueuedMessage[]
   queuePaused?: boolean
@@ -74,6 +76,7 @@ export function InputBar({
   onWorkspaceChange,
   onSend,
   onSteer,
+  inputRequest,
   steeringConversationId,
   queued = [],
   queuePaused = false,
@@ -118,6 +121,40 @@ export function InputBar({
   const previousFocusRequestKeyRef = useRef(focusRequestKey)
   const lastDraftFillKeyRef = useRef<number | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const draftId = conversationId ?? steeringConversationId ?? null
+  const activeDraft = useRef({ id: draftId })
+  const drafts = useRef(new Map<string | null, {
+    owner: typeof activeDraft.current
+    value: string
+    files: File[]
+    connectors: ComposerConnector[]
+  }>())
+  const voiceDraft = useRef(activeDraft.current)
+
+  useLayoutEffect(() => {
+    const previous = activeDraft.current
+    if (previous.id === draftId) return
+    // The first turn binds a new chat to its server ID while the user may already be typing.
+    if (previous.id === null && draftId === steeringConversationId) {
+      previous.id = draftId
+      return
+    }
+    if (value || selectedFiles.length || selectedConnectors.length) {
+      drafts.current.set(previous.id, { owner: previous, value, files: selectedFiles, connectors: selectedConnectors })
+    }
+    activeDraft.current = { id: draftId }
+    const saved = drafts.current.get(draftId)
+    drafts.current.delete(draftId)
+    setValue(saved?.value ?? '')
+    setSelectedFiles(saved?.files ?? [])
+    setSelectedConnectors(saved?.connectors ?? [])
+    setUploading(false)
+    setUploadError('')
+    setSlashDismissed(false)
+    setSlashIndex(0)
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    if (textareaRef.current) textareaRef.current.style.height = 'auto'
+  }, [draftId, steeringConversationId, value, selectedFiles, selectedConnectors])
 
   const handleInput = useCallback(() => {
     if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) return
@@ -136,6 +173,7 @@ export function InputBar({
   }, [handleInput])
 
   const appendVoiceTranscript = useCallback((transcript: string) => {
+    if (voiceDraft.current !== activeDraft.current) return
     const text = transcript.trim()
     if (!text) return
     setValue((current) => {
@@ -147,18 +185,28 @@ export function InputBar({
 
   const { recording, transcribing, voiceLevel, startVoiceInput, stopVoiceInput } = useVoiceRecorder({
     onTranscript: appendVoiceTranscript,
-    onError: setUploadError,
+    onError: (error) => { if (voiceDraft.current === activeDraft.current) setUploadError(error) },
   })
 
   const selectedModelAvailable = !modelCatalogLoading
     && modelOptions.providers.find((connection) => connection.id === modelSelection.provider)?.available !== false
   const settingsSaving = modelSelectionDisabled || approvalModeDisabled
   const canSteer = Boolean(isStreaming && onSteer && steeringConversationId)
-  const canQueue = Boolean(isStreaming && onQueue)
+  const handoff = inputRequest?.kind === 'handoff'
+  const canQueue = Boolean(isStreaming && onQueue && !inputRequest)
+  const hasDraft = Boolean(value.trim() || selectedFiles.length)
+  const runLabel = runControl === 'resume' ? 'Continue execution'
+    : runControl === 'pausing' ? 'Pausing safely'
+    : runControl === 'starting' ? 'Starting execution'
+    : 'Pause execution'
+  const runBusy = runControlPending || runControl === 'pausing' || runControl === 'starting'
   const placeholder = disabled && disabledReason
     ? disabledReason
+    : handoff ? 'Finish this step in Chrome'
+    : inputRequest ? 'Reply to continue…'
     : isStreaming
       ? canQueue ? 'Enter to steer · Tab to queue · Shift+Enter for newline' : 'Enter to steer · Shift+Enter for newline'
+      : runControl === 'resume' ? 'Paused · Enter to send a new message'
       : 'Ask anything…'
   const slashInput = value.startsWith('/') && !/\s/.test(value)
   const connectedApps = useConnectedConnectorCommands(slashInput && !slashDismissed && !isStreaming && !disabled)
@@ -232,6 +280,7 @@ export function InputBar({
 
   // Queueing holds the message until the running turn ends, instead of steering it.
   const handleSend = async (queue = false) => {
+    if (handoff) return
     const trimmed = value.trim()
     const connector = connectedApps.commands.find((item) => trimmed === item.command || trimmed.startsWith(`${item.command} `))
     if (connector && trimmed === connector.command) {
@@ -247,24 +296,46 @@ export function InputBar({
       : task
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
+    const owner = activeDraft.current
     setUploadError('')
     setUploading(true)
     try {
       const attachments = selectedFiles.length
         ? await Promise.all(selectedFiles.map((file) => uploadAttachment(file, isStreaming ? steeringConversationId ?? conversationId : conversationId)))
         : []
-      if (queueing && onQueue) onQueue(message, attachments)
+      if (owner !== activeDraft.current) return
+      if (inputRequest && onSteer) await onSteer(message, attachments, inputRequest.request_id)
+      else if (queueing && onQueue) onQueue(message, attachments)
       else if (isStreaming && onSteer) await onSteer(message, attachments)
       else onSend(message, attachments)
+      if (owner !== activeDraft.current) {
+        if (drafts.current.get(owner.id)?.owner === owner) drafts.current.delete(owner.id)
+        return
+      }
       setValue('')
       setSelectedConnectors([])
       setSelectedFiles([])
       if (fileInputRef.current) fileInputRef.current.value = ''
       if (textareaRef.current) textareaRef.current.style.height = 'auto'
     } catch (error) {
-      setUploadError(error instanceof Error ? error.message : 'Upload failed')
+      if (owner === activeDraft.current) setUploadError(error instanceof Error ? error.message : 'Upload failed')
     } finally {
-      setUploading(false)
+      if (owner === activeDraft.current) setUploading(false)
+    }
+  }
+
+  // Keep the existing draft. A private step sends only a fixed acknowledgement.
+  const confirmHandoff = async () => {
+    if (!handoff || !canSteer || !onSteer || uploading || disabled) return
+    const owner = activeDraft.current
+    setUploadError('')
+    setUploading(true)
+    try {
+      await onSteer('Done in Chrome', [], inputRequest.request_id)
+    } catch (error) {
+      if (owner === activeDraft.current) setUploadError(error instanceof Error ? error.message : 'Could not confirm this step.')
+    } finally {
+      if (owner === activeDraft.current) setUploading(false)
     }
   }
 
@@ -367,7 +438,7 @@ export function InputBar({
     }
     if (!files.length) return
     event.preventDefault()
-    if ((isStreaming && !canSteer) || disabled || uploading || recording || transcribing) return
+    if (handoff || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing) return
     addFiles(files)
   }
 
@@ -382,6 +453,7 @@ export function InputBar({
     }
     if (isStreaming || disabled || uploading || transcribing) return
     setUploadError('')
+    voiceDraft.current = activeDraft.current
     await startVoiceInput()
   }
 
@@ -453,6 +525,7 @@ export function InputBar({
             <input
               ref={fileInputRef}
               type="file"
+              disabled={handoff}
               multiple
               className="hidden"
               accept="image/*,.pdf,.txt,.md,.csv,.json,.docx,.xlsx"
@@ -495,7 +568,7 @@ export function InputBar({
                 aria-activedescendant={showSlashCommands && slashCommandMatches.length > 0 ? `${slashId}-${activeSlashIndex}` : undefined}
                 placeholder={selectedConnectors.length && !disabled && !isStreaming ? 'What would you like to do?' : placeholder}
                 rows={1}
-                disabled={disabled || uploading}
+                disabled={disabled || uploading || handoff}
               />
             )}
           </div>
@@ -508,7 +581,7 @@ export function InputBar({
                   Transcribing voice...
                 </span>
               )}
-              {uploadError && <span className="text-[11px] text-st-danger">{uploadError}</span>}
+              {uploadError && <span role="alert" className="text-[11px] text-st-danger">{uploadError}</span>}
             </div>
           )}
 
@@ -518,7 +591,7 @@ export function InputBar({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                disabled={(isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
+                disabled={handoff || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
                 className="chat-icon-btn"
                 aria-label="Attach files"
                 title="Attach files or paste images and files into the message"
@@ -565,43 +638,11 @@ export function InputBar({
                 compactDisabled={settingsSaving || isStreaming || disabled || uploading || recording || transcribing || !selectedModelAvailable}
               />
 
-              {/* Pause / Continue sit beside Send and Stop: a paused or pausing Run
-                  must never leave the composer without a way to send or stop. */}
-              {runControl && runControl !== 'starting' && (
-                <button
-                  type="button"
-                  disabled={runControlPending || runControl === 'pausing' || !onRunControl}
-                  aria-label={runControl === 'resume' ? 'Continue execution' : runControl === 'pausing' ? 'Pausing safely' : 'Pause execution'}
-                  title={runControl === 'resume' ? 'Continue execution' : runControl === 'pausing' ? 'Pausing safely' : 'Pause execution'}
-                  onClick={() => {
-                    if (!onRunControl || runControlPending) return
-                    setRunControlPending(true)
-                    setRunControlError('')
-                    void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
-                  }}
-                  className="chat-icon-btn"
-                >
-                  {runControlPending || runControl === 'pausing' ? <Loader2 size={14} className="animate-spin" /> : runControl === 'resume' ? <Play size={14} /> : <Pause size={14} />}
-                </button>
-              )}
-
-              {/* Send / Stop */}
-              {isStreaming && (
-                <button
-                  type="button"
-                  onClick={onStop}
-                  aria-label="Stop response"
-                  title="Stop response"
-                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-st-danger-soft text-st-danger ring-1 ring-st-danger-border transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
-                >
-                  <Square size={12} fill="currentColor" />
-                </button>
-              )}
-              {canQueue && (
+              {canQueue && hasDraft && (
                 <button
                   type="button"
                   onClick={() => { void handleSend(true) }}
-                  disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
+                  disabled={!selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
                   className="chat-icon-btn"
                   aria-label="Queue message"
                   title="Queue: send after this reply ends (Tab)"
@@ -609,16 +650,49 @@ export function InputBar({
                   <ListPlus size={15} />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => { void handleSend() }}
-                disabled={(!value.trim() && selectedFiles.length === 0) || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                className="primary-button h-8 w-8 shrink-0 rounded-lg"
-                aria-label={isStreaming ? 'Steer message' : 'Send message'}
-                title={isStreaming ? 'Steer the running task' : 'Send message'}
-              >
-                {uploading ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={15} />}
-              </button>
+              {isStreaming && (
+                <button type="button" onClick={onStop} aria-label="Stop response" title="Stop response"
+                  className="chat-icon-btn group">
+                  <Square size={12} fill="currentColor" className="group-hover:text-st-danger" />
+                </button>
+              )}
+              {/* Keep the primary action in one place. Enter steers while work runs. */}
+              {handoff ? (
+                <button type="button" onClick={() => { void confirmHandoff() }}
+                  disabled={!canSteer || disabled || uploading}
+                  className="primary-button h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium">
+                  {uploading && <Loader2 className="animate-spin" size={14} aria-hidden />}
+                  Done in Chrome
+                </button>
+              ) : runControl && !inputRequest ? (
+                <button
+                  type="button"
+                  disabled={runBusy || !onRunControl}
+                  aria-label={runLabel}
+                  title={runLabel}
+                  onClick={() => {
+                    if (!onRunControl || runBusy) return
+                    setRunControlPending(true)
+                    setRunControlError('')
+                    void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
+                  }}
+                  className="primary-button h-8 w-8 shrink-0 rounded-lg"
+                >
+                  {runBusy ? <Loader2 size={15} className="animate-spin" /> : runControl === 'resume'
+                    ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
+                </button>
+              ) : (!isStreaming || inputRequest) && (
+                <button
+                  type="button"
+                  onClick={() => { void handleSend() }}
+                  disabled={!hasDraft || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
+                  className="primary-button h-8 w-8 shrink-0 rounded-lg"
+                  aria-label={inputRequest ? 'Reply to continue' : 'Send message'}
+                  title={inputRequest ? 'Reply to continue' : 'Send message'}
+                >
+                  {uploading ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={15} />}
+                </button>
+              )}
             </div>
           </div>
           {modelSelectionError && <div role="alert" className="px-4 pb-2.5 text-[11px] text-st-danger">{modelSelectionError}</div>}

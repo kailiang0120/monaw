@@ -823,6 +823,7 @@ export default function App() {
               onWorkspaceChange={activeConvId ? undefined : handleWorkspaceChange}
               onSend={handleSend}
               onSteer={steerMessage}
+              inputRequest={isStreaming ? messages.find((message) => message.streaming)?.inputRequest : undefined}
               steeringConversationId={steeringConversationId}
               queued={chatQueue}
               queuePaused={queuePaused}

@@ -260,7 +260,8 @@ export function ChatWindow({
             className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-st-border-strong bg-st-surface/95 px-3.5 py-1.5 text-xs font-medium text-st-text shadow-md backdrop-blur-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
           >
             <ArrowDown size={13} aria-hidden="true" />
-            {pendingApproval ? 'Review pending approval' : 'Jump to latest'}
+            {pendingApproval ? 'Review pending approval'
+              : latestMessage?.streaming && latestMessage.inputRequest ? 'View question' : 'Jump to latest'}
           </button>
         </div>
       )}

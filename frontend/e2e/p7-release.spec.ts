@@ -28,7 +28,7 @@ async function fileWriteRunFor(desktop: Desktop, conversationId: string) {
   throw new Error('No file write Run was created')
 }
 
-test('Continue resumes a clean pause after an opaque action without replaying it', async ({ desktop }) => {
+test('Continue resumes a clean pause after an opaque action without replaying it', async ({ desktop }, testInfo) => {
   expect((await desktop.api('/api/settings', { permissions: { mode: 'full_access' } }, 'PUT')).status).toBe(200)
   await desktop.send('recover')
   await expect(desktop.page.getByText('Fixture recover completed.', { exact: false }).last()).toBeVisible()
@@ -45,7 +45,11 @@ test('Continue resumes a clean pause after an opaque action without replaying it
     if (isPauseResponse(response)) pauseResponses.push(response)
   })
   const acceptedPause = desktop.page.waitForResponse((response) => isPauseResponse(response) && response.status() === 202)
-  await desktop.page.getByRole('button', { name: 'Pause execution' }).click()
+  const primary = desktop.page.locator('footer button.primary-button')
+  await expect(primary).toHaveAccessibleName('Pause execution')
+  await expect(desktop.page.getByRole('button', { name: 'Steer message' })).toHaveCount(0)
+  await desktop.page.screenshot({ path: testInfo.outputPath('running.png') })
+  await primary.click()
   // Keep the model blocked until Pause is accepted, including a stale-revision retry.
   // Otherwise the test can ask to pause an outcome that is already being saved.
   await acceptedPause
@@ -56,12 +60,15 @@ test('Continue resumes a clean pause after an opaque action without replaying it
   await desktop.signal('opaque-resume.release')
   const continueButton = desktop.page.getByRole('button', { name: 'Continue execution' })
   await expect(continueButton).toBeVisible()
+  await expect(primary).toHaveAccessibleName('Continue execution')
+  await desktop.page.screenshot({ path: testInfo.outputPath('paused.png') })
   expect((await desktop.api(`/api/runs/${run.run_id}`)).data).toMatchObject({
     status: 'paused', available_actions: expect.arrayContaining(['resume']),
   })
   await continueButton.click()
   await expect(desktop.page.getByText('Fixture opaque-resume completed.', { exact: false }).last()).toBeVisible()
   await expect.poll(async () => (await desktop.api(`/api/runs/${run.run_id}`)).data.status).toBe('completed')
+  await expect(primary).toHaveAccessibleName('Send message')
   expect(await operations()).toHaveLength(1)
   expect((await desktop.events()).filter((event) => event.kind === 'model' && event.scenario === 'opaque-resume')
     .map((event) => event.index)).toEqual([0, 1, 2])

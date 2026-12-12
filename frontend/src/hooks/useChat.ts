@@ -1,5 +1,5 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
-import { chatStream, type BrowserPreview, type PlaybookStreamEvent } from '../lib/api/chatStream'
+import { chatStream, type BrowserPreview, type PlaybookStreamEvent, type UserInputRequest } from '../lib/api/chatStream'
 import { ApiError } from '../lib/api/client'
 import { fetchChatRuns, newRunId, sendSteeringMessage, stopChatRun } from '../lib/api/steering'
 import { fetchMessages } from '../lib/api/conversations'
@@ -20,6 +20,8 @@ const TYPEWRITER_INTERVAL_MS = 24
 const INITIAL_HISTORY_LIMIT = 5
 const OLDER_HISTORY_LIMIT = 30
 const HISTORY_LOAD_TIMEOUT_MS = 10_000
+const STALE_QUESTION = 'This question is no longer active. Your reply was not queued.'
+const QUESTION_ARRIVED = 'A question arrived. Check it before sending your reply.'
 
 export interface ToolCall {
   id?: string
@@ -88,6 +90,7 @@ export interface Message {
   contentRevision?: number
   steeringStatus?: 'queued' | 'applied'
   playbookRun?: PlaybookRunProgress
+  inputRequest?: UserInputRequest
 }
 
 /** A message waiting to be sent as the next turn once the current one ends. */
@@ -139,7 +142,16 @@ export function useChat(conversationId: string | null) {
   const [messages, setMessages] = useState<Message[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
   const [steeringConversationId, setSteeringConversationId] = useState<string | null>(null)
-  const steeringTargetRef = useRef<{ runId: string; conversationId: string; assistantId: string } | null>(null)
+  const steeringTargetRef = useRef<{ runId: string; conversationId: string; assistantId: string; inputRequestId?: string } | null>(null)
+  const inputReplyRef = useRef<{ id: string; resolve: () => void; reject: (error: Error) => void } | null>(null)
+  const closeQuestion = useCallback((appliedId?: string) => {
+    const reply = inputReplyRef.current
+    inputReplyRef.current = null
+    if (steeringTargetRef.current) steeringTargetRef.current.inputRequestId = undefined
+    if (!reply) return
+    if (reply.id === appliedId) reply.resolve()
+    else reply.reject(new Error(STALE_QUESTION))
+  }, [])
   const [isLoadingHistory, setIsLoadingHistory] = useState(false)
   const [isLoadingOlderHistory, setIsLoadingOlderHistory] = useState(false)
   const [hasMoreHistory, setHasMoreHistory] = useState(false)
@@ -309,8 +321,24 @@ export function useChat(conversationId: string | null) {
     setQueued((current) => [...late, ...current.filter((item) => !lateIds.has(item.id))])
   }, [])
 
-  const steerMessage = useCallback(async (text: string, attachments: UploadedAttachment[] = []) => {
+  const steerMessage = useCallback(async (text: string, attachments: UploadedAttachment[] = [], inputRequestId?: string) => {
     const target = steeringTargetRef.current
+    if (inputRequestId) {
+      if (!target || !abortRef.current || target.inputRequestId !== inputRequestId) throw new Error(STALE_QUESTION)
+      if (inputReplyRef.current) throw new Error('Already sending a reply to this question.')
+      // The HTTP response can precede or follow steering_applied. Hold the draft
+      // until the stream confirms delivery. An answer belongs only to this turn.
+      const id = crypto.randomUUID()
+      return new Promise<void>((resolve, reject) => {
+        inputReplyRef.current = { id, resolve, reject }
+        void sendSteeringMessage(target.runId, id, text, attachments, inputRequestId).catch((error) => {
+          if (inputReplyRef.current?.id !== id) return
+          inputReplyRef.current = null
+          reject(error instanceof ApiError && error.status === 409 ? new Error(STALE_QUESTION) : error)
+        })
+      })
+    }
+    if (target?.inputRequestId) throw new Error(QUESTION_ARRIVED)
     if (!target || !abortRef.current) {
       queueMessage(text, attachments)
       return
@@ -320,12 +348,13 @@ export function useChat(conversationId: string | null) {
     try {
       response = await sendSteeringMessage(target.runId, messageId, text, attachments)
     } catch (error) {
-      // The turn closed before the message arrived: it runs as the next turn.
-      if (error instanceof ApiError && error.status === 409) {
-        queueMessage(text, attachments)
-        return
-      }
-      throw error
+      // A 422 can arrive before user_input_required. Keep the draft even
+      // when the composer hasn't received the corresponding SSE event yet.
+      if (!(error instanceof ApiError) || error.status !== 409) throw error
+      if (target.inputRequestId) throw new Error(QUESTION_ARRIVED)
+      if (steeringTargetRef.current !== target) throw new Error('The task changed. Your draft has been kept.')
+      queueMessage(text, attachments)
+      return
     }
     if (!abortRef.current) {
       if (response.status !== 'applied') queueMessage(text, attachments)
@@ -389,9 +418,13 @@ export function useChat(conversationId: string | null) {
         responseStartedAtMs: requestStartedAtMs,
       }
 
-      // A resumed Run continues below the paused reply; its prompt is not the user's.
-      const continuation = Boolean(follow?.continuation)
-      setMessages((prev) => continuation ? [...prev, assistantMsg] : [...prev, userMsg, assistantMsg])
+      // History may already include the running turn's checkpoint. Two different
+      // prompts can have identical text, so compare only the durable message ID.
+      setMessages((prev) => {
+        const saved = follow?.user_message_id != null
+          && prev.some((m) => m.role === 'user' && m.id === String(follow.user_message_id))
+        return follow?.continuation || saved ? [...prev, assistantMsg] : [...prev, userMsg, assistantMsg]
+      })
       setIsStreaming(true)
 
       const pendingToolRef = { current: null as ToolCall | null }
@@ -411,14 +444,16 @@ export function useChat(conversationId: string | null) {
 
       const cleanupTypewriter = () => {
         typewriter.stopped = true
+        closeQuestion()
         clearTypewriterTimer()
         // Flush any buffered tokens into the message before discarding the queue
         // so a stream that ends via error/timeout/stop doesn't drop the partial answer.
         const pending = typewriter.queue
         typewriter.queue = ''
         if (pending) appendAssistantContent(pending)
-        setMessages((prev) => prev.map((m) => m.id === assistantId && m.previewContent
-          ? { ...m, content: m.content || m.previewContent, previewContent: '', contentRevision: (m.contentRevision ?? 0) + 1 }
+        setMessages((prev) => prev.map((m) => m.id === assistantId && (m.previewContent || m.inputRequest)
+          ? { ...m, content: m.content || m.inputRequest?.question || m.previewContent || '', previewContent: '',
+              inputRequest: undefined, contentRevision: (m.contentRevision ?? 0) + 1 }
           : m))
         if (typewriterCleanupRef.current === cleanupTypewriter) {
           typewriterCleanupRef.current = null
@@ -448,6 +483,7 @@ export function useChat(conversationId: string | null) {
 
       const finalizeDone = (done: StreamDonePayload) => {
         abortRef.current = null
+        closeQuestion()
         if (typewriterCleanupRef.current === cleanupTypewriter) {
           typewriterCleanupRef.current = null
         }
@@ -459,7 +495,8 @@ export function useChat(conversationId: string | null) {
             m.id === assistantId
               ? {
                   ...m,
-                  content: done.incomplete && done.summary && !m.content ? done.summary : m.content,
+                  content: done.incomplete && done.summary && !m.content ? done.summary : m.content || m.inputRequest?.question || '',
+                  inputRequest: undefined,
                   previewContent: '',
                   contentRevision: (m.contentRevision ?? 0) + 1,
                   attachments: done.attachments?.length ? done.attachments : m.attachments,
@@ -831,6 +868,7 @@ export function useChat(conversationId: string | null) {
           resetIdleTimer()
           pendingSteeringRef.current.delete(data.message_id)
           appliedSteeringIdsRef.current.add(data.message_id)
+          closeQuestion(data.message_id)
           if (data.reset_response) {
             clearTypewriterTimer()
             typewriter.queue = ''
@@ -853,7 +891,9 @@ export function useChat(conversationId: string | null) {
             const index = rest.findIndex((item) => item.id === previousId)
             if (index < 0) return current
             const previous = rest[index]
-            const kept = data.reset_response ? { ...previous, content: '', previewContent: '' } : previous
+            const kept = previous.inputRequest
+              ? { ...previous, content: previous.inputRequest.question, inputRequest: undefined, previewContent: '' }
+              : data.reset_response ? { ...previous, content: '', previewContent: '' } : previous
             // A segment with nothing in it yet (two steers read together) is replaced, not kept.
             const empty = !kept.content && !kept.toolCalls?.length && !kept.activityItems?.length && !kept.approvals?.length
             const next: Message = {
@@ -882,11 +922,27 @@ export function useChat(conversationId: string | null) {
         },
         playbook,
         handlePlaybookEvent,
+        (request) => {
+          if (typewriter.stopped) return
+          const target = steeringTargetRef.current
+          if (!target || target.inputRequestId === request.request_id) return
+          closeQuestion()
+          target.inputRequestId = request.request_id
+          resetIdleTimer()
+          clearTypewriterTimer()
+          typewriter.queue = ''
+          // Several events can be replayed in one render. Pin this question
+          // to the assistant segment that was active when it arrived.
+          const questionMessageId = assistantId
+          setMessages((current) => current.map((m) => m.id === questionMessageId
+            ? { ...m, inputRequest: request, previewContent: '' }
+            : m))
+        },
       )
 
       abortRef.current = abort
     },
-    [conversationId, isStreaming, requeueLateSteering]
+    [conversationId, isStreaming, requeueLateSteering, closeQuestion]
   )
 
   followRunRef.current = (run: ChatRun) =>
