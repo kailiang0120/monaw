@@ -1388,7 +1388,7 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
                 "limit": limit,
                 "method": "uia",
                 "matched_window": matched_window,
-                "coordinate_hint": "Use element.center.x and element.center.y with computer_functions_act, or prefer a fresh state_id UIA action.",
+                "coordinate_hint": "Prefer element_index with a fresh state_id and invoke, set_value or select_option. Centers use screen coordinates.",
                 "policy_source": "settings.json",
             })
 

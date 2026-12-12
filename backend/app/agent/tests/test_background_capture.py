@@ -180,17 +180,18 @@ win32gui.PumpMessages()
         monkeypatch.setattr(tools, "resolve_permission", lambda *_args, **_kwargs: PermissionDecision(allowed=True))
         monkeypatch.setattr("app.agent.action_security.authorize_action", lambda *_args, **_kwargs: None)
         screenshot_window = window_ops._ctrl_screenshot_window
-        # Avoid a screenshot for the initial action; the repair test below
-        # captures the disposable window into the temporary test directory.
-        monkeypatch.setattr(window_ops, "_ctrl_screenshot_window", lambda **_kwargs: '{"status":"skipped"}')
-        state = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd, include_text=True, include_screenshot=False))
+        # The default path must reach the real control without asking for pixels.
+        monkeypatch.setattr(window_ops, "_ctrl_screenshot_window", lambda **kw: pytest.fail("Unexpected window capture"))
+        state = json.loads(tools._computer_functions_get_window_state(hwnd=hwnd))
         assert state["status"] == "ok", state
+        assert state["screenshot"]["status"] == "skipped"
         element = next(item for item in state["uia"]["elements"] if item.get("control_type") == "Edit")
         assert element.get("automation_id")
         action = {"type": "set_value", "element_index": element["index"], "value": "first"}
         args = {"state_id": state["state_id"], "actions": [action]}
         result = json.loads(tools._computer_functions_act(**args))
         assert result["status"] == "ok", result
+        assert result["after_state"]["screenshot"]["status"] == "skipped"
         first_image, _ = background_capture.capture_background_window_image(hwnd)
         record_tool_attempt("real-uia-acceptance", "write fixture", "computer_functions_act", args, json.dumps(result), "ok")
         trace = get_successful_trace("real-uia-acceptance")

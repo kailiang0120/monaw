@@ -34,7 +34,9 @@
 
 ## Background workflows and playbooks
 
-Monaw can open an unfocused Chrome window for a task and use Windows UI Automation controls without moving the pointer. In an active browser task, choose **Preview** in the reply to see a read-only view of the background page. Collapse it to stop refreshing. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.
+Monaw can open an unfocused Chrome window for a task. In an active browser task, choose **Preview** in the reply to see a read-only view of the background page. Collapse it to stop refreshing.
+
+In Windows apps, Monaw reads the UI Automation control tree first so it can use controls without moving the pointer. It takes a window screenshot when no usable controls are available or visual detail is needed. After a successful run, open **More reply actions** to check whether the steps can be saved as a playbook.
 
 ![An isolated browser editor beside a Monaw reply with the browser preview expanded](docs/assets/phantom-demo.gif)
 
@@ -250,7 +252,7 @@ flowchart TB
     subgraph TOOLS["EXECUTION / AUTOMATION"]
       direction LR
       FILES("<b>Files + shell</b><br/>Selected project workspace<br/>Shell sandbox / optional Docker")
-      APPS("<b>Windows computer use</b><br/>Screenshots / accessibility<br/>Mouse + keyboard control")
+      APPS("<b>Windows computer use</b><br/>UI Automation first<br/>Screenshot fallback")
       MCP("<b>MCP bridge</b><br/>Built-in browser server<br/>Custom stdio + HTTP servers")
       WEB("<b>Web tools</b><br/>Scrapling page fetch<br/>Tavily search")
       CHROME[("<b>Your Chrome profile</b><br/>Existing logins + bookmarks")]
