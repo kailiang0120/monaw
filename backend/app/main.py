@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import logging
+from app import __version__
 from app.agent.action_security.sensitive_data import install_logging_redaction
 
 install_logging_redaction()
@@ -162,7 +163,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Monaw Agent API",
-    version="1.2.2",
+    version=__version__,
     lifespan=lifespan,
     docs_url=None,
     redoc_url=None,

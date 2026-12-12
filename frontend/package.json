@@ -1,6 +1,6 @@
 {
   "name": "monaw-agent",
-  "version": "1.2.2",
+  "version": "1.3.0-beta.1",
   "private": true,
   "type": "module",
   "main": "electron/main.js",
@@ -67,7 +67,7 @@
       "provider": "github",
       "owner": "kailiang0120",
       "repo": "monaw",
-      "releaseType": "release"
+      "releaseType": "prerelease"
     },
     "directories": {
       "output": "release",

@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app import __version__
 from app.agent.runtime_paths import RUNTIME_DIR
 from app.agent.sandbox.capabilities import get_sandbox_status
 from app.agent.scheduler import get_scheduled_task_service
@@ -175,7 +176,7 @@ async def get_diagnostics_summary(request: Request):
     return {
         "backend": {
             "name": "Monaw Agent API",
-        "version": "1.2.2",
+            "version": __version__,
             "port": settings.port,
             "runtime_dir": "",
             "database": _runtime_file_status(db_path),

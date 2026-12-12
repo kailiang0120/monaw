@@ -14,7 +14,9 @@ These versions describe the proposed order of work. Feedback from the v1.3 pilot
 | v1.6 | Portable templates | Share reviewed workflows with version history and reconnect each recipient's own data sources. |
 | v2.0 | Team automation | Coordinate shared workflows, approvals and execution across authorized devices. |
 
-## Next up · v1.3
+## In beta · v1.3
+
+[Windows beta 1](v1.3.0-beta.1-release-notes.md) is a manual download. [Try the two-day example](report-workflows.md) without signing into a store or setting up a model. Stable installations remain on the regular update channel.
 
 The first pilot compares two local inventory reports. A user confirms how to match product codes and convert cartons to units. On the next run, Monaw reuses confirmed rules, shows which rows disagree and flags stale or incomplete inputs. The original files and store inventory stay unchanged.
 
