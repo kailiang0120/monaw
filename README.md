@@ -91,9 +91,11 @@ Use **Get started** in a new chat to check your connection, workspace, and permi
 
 > Look through this workspace and summarize what the project does without changing any files.
 
-You can steer or stop Monaw while it works. To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+While Monaw works, press **Enter** to steer the current task or **Tab** to queue a message. The send button changes to **Pause**, then **Continue** when paused. You can still stop the run. When **Needs your input** appears, reply to continue in the same task. Complete sign-in directly in Chrome and choose **Done in Chrome**.
 
-See the [v1.2.1 release notes](docs/v1.2.1-release-notes.md) for the latest interface and connector fixes.
+To use a connected app, type `/`, select the app's row, and enter your task beside its connector chip. Manage connections under **Settings > Tools > Connectors**. For browser tasks, set up the Monaw Chrome extension under **Settings > Browser**.
+
+See the [v1.2.2 release notes](docs/v1.2.2-release-notes.md) for the latest chat, browser, and Full Access changes.
 
 ### Optional integrations
 
