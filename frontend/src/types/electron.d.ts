@@ -13,6 +13,17 @@ declare global {
   }
   interface Window {
     electronAPI?: {
+      isCompanion?: boolean
+      showCompanion?: () => Promise<boolean>
+      hideCompanion?: () => Promise<boolean>
+      expandCompanion?: (expanded: boolean) => Promise<boolean>
+      openMainFromCompanion?: (conversationId?: string) => Promise<boolean>
+      companionDisplays?: () => Promise<Array<{ id: string; label: string }>>
+      captureCompanionScreen?: (displayId: string) => Promise<{ dataUrl: string; displayId: string; capturedAt: string }>
+      ackCompanionHandoff?: (id: string) => Promise<void>
+      onCompanionHidden?: (listener: () => void) => () => void
+      takeCompanionHandoff?: () => Promise<string>
+      onCompanionHandoff?: (listener: () => void) => () => void
       updateStatus?: () => Promise<UpdateState>
       checkForUpdates?: () => Promise<UpdateState>
       installUpdate?: () => Promise<boolean>

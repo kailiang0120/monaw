@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Copy, Minus, PanelLeftClose, PanelLeftOpen, ShieldAlert, ShieldCheck, ShieldHalf, Square, X } from 'lucide-react'
+import { Cat, Copy, Minus, PanelLeftClose, PanelLeftOpen, ShieldAlert, ShieldCheck, ShieldHalf, Square, X } from 'lucide-react'
 import { useInlineRename } from '../hooks/useInlineRename'
 import type { AgentSettings } from '../lib/api/types'
 import { resolveAgentName } from '../lib/identity'
@@ -233,6 +233,9 @@ export function AppBar({
 
       <div className="app-bar-actions">
         {actions}
+        {window.electronAPI?.showCompanion && <button type="button" className="no-drag app-bar-icon-button"
+          aria-label="Open mascot companion" title="Open mascot companion"
+          onClick={() => { void window.electronAPI?.showCompanion?.().catch(() => {}) }}><Cat size={16} /></button>}
         <WindowControls />
       </div>
 

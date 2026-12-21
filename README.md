@@ -71,6 +71,7 @@ Recreate the demo with `uv run --project backend python scripts/capture-phantom-
 
 | Capability | What it means for you |
 | --- | --- |
+| **Keep Monaw nearby** | Open the [mascot companion](docs/companion.md) from the app bar for compact chat and on-demand screen help. |
 | **Work with files and code** | Read and edit project files, run shell commands, and give each conversation its own workspace and `AGENTS.md` instructions. Review Git-tracked changes and Undo from the [Changes page](docs/file-changes.md). |
 | **Use your browser and desktop** | Automate Chrome through the Monaw extension and interact with Windows apps. [Browser automation](docs/browser-automation.md) · [Computer use](docs/computer-use.md) |
 | **Choose your model** | Connect an OpenAI API key, sign in with your ChatGPT account, or use a Google Gemini API key. Switch providers and models from the chat composer. |

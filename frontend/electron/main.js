@@ -1,7 +1,8 @@
 const { installStdioErrorHandlers } = require('./stdio-errors.cjs')
 installStdioErrorHandlers()
 
-const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification, screen, desktopCapturer, Tray, Menu } = require('electron')
+const { createCompanion } = require('./companion.cjs')
 const path = require('path')
 const os = require('os')
 const { spawn, spawnSync } = require('child_process')
@@ -10,6 +11,7 @@ const fs = require('fs')
 const { fileURLToPath } = require('url')
 const runtimeConfig = require('../config/runtime.json')
 const { backendLaunch } = require('./backend-launch.cjs')
+const { stopBackendGroup } = require('./backend-process.cjs')
 const { createUpdateController } = require('./updates.cjs')
 const { portInUse, startupFailureMessage } = require('./backend-startup.cjs')
 const { showStartupMessage } = require('./message-window.cjs')
@@ -47,6 +49,8 @@ const APP_THEME_COLORS = {
 }
 const WINDOW_ACTIONS = new Set(['minimize', 'toggle-maximize', 'close'])
 
+let companion = null
+let companionHandoff = ''
 let mainWindow = null
 let backendProcess = null
 let backendUvCommand = null
@@ -167,6 +171,8 @@ function spawnBackend() {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      // Keep uv and its child in a group owned exclusively by this app.
+      detached: process.platform !== 'win32',
     }
   )
   backendProcess = proc
@@ -266,7 +272,7 @@ function killBackend() {
       }
     }
   } else {
-    proc.kill('SIGTERM')
+    stopBackendGroup(proc)
   }
 }
 
@@ -359,7 +365,7 @@ function isTrustedRendererUrl(value) {
 }
 
 function isTrustedRenderer(webContents, value) {
-  if (!mainWindow || webContents.id !== mainWindow.webContents.id) return false
+  if (webContents.id !== mainWindow?.webContents.id && !companion?.owns(webContents)) return false
   return isTrustedRendererUrl(value || webContents.getURL())
 }
 
@@ -527,6 +533,9 @@ function createWindow() {
   const sendMaximized = () => mainWindow?.webContents.send('window:maximized', mainWindow.isMaximized())
   mainWindow.on('maximize', sendMaximized)
   mainWindow.on('unmaximize', sendMaximized)
+  mainWindow.on('close', event => {
+    if (companion?.enabled() && !appQuitting) { event.preventDefault(); mainWindow.hide() }
+  })
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
@@ -554,6 +563,31 @@ app.whenReady().then(async () => {
   if (!currentBackendLaunch().frozen) backendUvCommand = await pickBackendUv()
   spawnBackend()
   createWindow()
+
+  ipcMain.handle('companion:take-handoff', event => {
+    assertTrustedIpcSender(event)
+    if (event.sender.id !== mainWindow?.webContents.id) throw new Error('Main window required')
+    const id = companionHandoff
+    return id
+  })
+  ipcMain.handle('companion:ack-handoff', (event, id) => {
+    assertTrustedIpcSender(event)
+    if (event.sender.id !== mainWindow?.webContents.id) throw new Error('Main window required')
+    if (id === companionHandoff) companionHandoff = ''
+  })
+  // The tray and window are created only when the user chooses companion mode.
+  companion = createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray, Menu,
+    icon: getAppIconPath(), preload: path.join(__dirname, 'preload.js'), backendBaseUrl: BACKEND_BASE_URL,
+    useDevServer, assertTrusted: assertTrustedIpcSender, trustedUrl: isTrustedRendererUrl,
+    openExternal: openExternalUrl, quitting: () => appQuitting, quit: () => app.quit(),
+    hideMain: () => mainWindow?.hide(),
+    showMain: conversationId => {
+      companionHandoff = conversationId
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show(); mainWindow.focus()
+      if (conversationId) mainWindow.webContents.send('companion:handoff')
+    } })
 
   const updatesEnabled = app.isPackaged && process.platform === 'win32'
   const updater = updatesEnabled ? require('electron-updater').autoUpdater : null
@@ -595,6 +629,7 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   appQuitting = true
+  companion?.dispose()
   killBackend()
 })
 

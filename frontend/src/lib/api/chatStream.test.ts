@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { chatStream } from './chatStream'
+import { chatStream, startChatStream } from './chatStream'
 import { apiFetch } from './client'
 import { sendSteeringMessage } from './steering'
 
@@ -10,6 +10,27 @@ vi.mock('./client', async (importOriginal) => ({
 
 describe('chat stream completion', () => {
   afterEach(() => vi.resetAllMocks())
+
+  it('named companion callbacks preserve run identity and route attention events', async () => {
+    const question = { request_id: 'q1', question: 'Which file?', kind: 'answer' }
+    const approval = { ticket_id: 'approval-1' }
+    vi.mocked(apiFetch).mockResolvedValueOnce(new Response(
+      'event: approval_required\ndata: ' + JSON.stringify(approval) + '\n\n'
+      + 'event: user_input_required\ndata: ' + JSON.stringify(question) + '\n\n'
+      + 'event: done\ndata: {"status":"complete","conversation_id":"companion-chat"}\n\n',
+    ))
+    const onDone = vi.fn(), onQuestion = vi.fn(), onApproval = vi.fn()
+    startChatStream({ message: 'Help', conversationId: 'companion-chat', attachments: [], runId: 'companion-run' }, {
+      onToken: vi.fn(), onToolStart: vi.fn(), onToolEnd: vi.fn(), onDone, onError: vi.fn(),
+      onUserInputRequired: onQuestion, onApprovalRequired: onApproval,
+    })
+    await vi.waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(onQuestion).toHaveBeenCalledWith(question)
+    expect(onApproval).toHaveBeenCalledWith(approval)
+    expect(JSON.parse(String(vi.mocked(apiFetch).mock.calls[0][1]?.body))).toMatchObject({
+      message: 'Help', conversation_id: 'companion-chat', run_id: 'companion-run', attachments: [],
+    })
+  })
 
   it('accepts only structured input requests and binds replies to the matching question', async () => {
     const request = { request_id: 'question-1', question: 'Which folder?', kind: 'answer' }

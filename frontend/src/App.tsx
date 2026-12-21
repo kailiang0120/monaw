@@ -636,6 +636,18 @@ export default function App() {
     void loadConversations()
   }
 
+  const companionHandoffRef = useRef(openRunConversation)
+  companionHandoffRef.current = openRunConversation
+  useEffect(() => {
+    let live = true
+    const receive = () => { void window.electronAPI?.takeCompanionHandoff?.().then(id => {
+      if (live && id) { companionHandoffRef.current(id); void window.electronAPI?.ackCompanionHandoff?.(id).catch(() => {}) }
+    }).catch(() => {}) }
+    const unsubscribe = window.electronAPI?.onCompanionHandoff?.(receive)
+    receive()
+    return () => { live = false; unsubscribe?.() }
+  }, [])
+
   const handleToggleScheduledTaskEnabled = async (id: string, enabled: boolean) => {
     await perform(`task:${id}`, 'Saving schedule', () => updateScheduledTask(id, { enabled }), (updated) => {
       setScheduledTasks((tasks) => tasks.map((task) => (task.id === id ? updated : task)))

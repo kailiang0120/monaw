@@ -417,3 +417,17 @@ export function chatStream(
 
   return () => controller.abort()
 }
+
+/** Named callbacks for small chat surfaces; shares the desktop stream protocol. */
+export function startChatStream(request: {
+  message: string; conversationId: string | null; attachments: UploadedAttachment[]; runId: string
+}, handlers: ChatStreamHandlers): () => void {
+  return chatStream(request.message, request.conversationId, request.attachments,
+    handlers.onToken, handlers.onToolStart, handlers.onToolEnd, handlers.onDone, handlers.onError,
+    handlers.onApprovalRequired, handlers.onApprovalResolved, handlers.onExecutionResumed,
+    handlers.onThinking, handlers.onProgress, handlers.onPlan, handlers.onStepStart,
+    handlers.onStepComplete, handlers.onObservation, handlers.onRetry, handlers.onAccessGrantRequired,
+    handlers.onToolResumed, handlers.onPing, handlers.onHeartbeat, handlers.onActivity,
+    handlers.onTurnStarted, handlers.onSteeringApplied, undefined, request.runId, undefined,
+    handlers.onResponsePreview, undefined, handlers.onPlaybookEvent, handlers.onUserInputRequired)
+}

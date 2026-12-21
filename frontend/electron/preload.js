@@ -66,6 +66,30 @@ function mcpCredential(input) {
 }
 
 const electronAPI = Object.freeze({
+  isCompanion: process.argv.includes('--monaw-companion'),
+  showCompanion: () => ipcRenderer.invoke('companion:show'),
+  hideCompanion: () => ipcRenderer.invoke('companion:hide'),
+  expandCompanion: (expanded) => {
+    if (typeof expanded !== 'boolean') throw new TypeError('Invalid companion size')
+    return ipcRenderer.invoke('companion:expand', expanded)
+  },
+  openMainFromCompanion: (conversationId = '') => ipcRenderer.invoke('companion:open-main', optionalString(conversationId, 'conversation id', 128)),
+  companionDisplays: () => ipcRenderer.invoke('companion:displays'),
+  captureCompanionScreen: (displayId) => ipcRenderer.invoke('companion:capture', safeString(displayId, 'display id', 128)),
+  ackCompanionHandoff: (id) => ipcRenderer.invoke('companion:ack-handoff', safeString(id, 'conversation id', 128)),
+  takeCompanionHandoff: () => ipcRenderer.invoke('companion:take-handoff'),
+  onCompanionHidden: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid companion listener')
+    const handler = () => listener()
+    ipcRenderer.on('companion:hidden', handler)
+    return () => ipcRenderer.removeListener('companion:hidden', handler)
+  },
+  onCompanionHandoff: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid handoff listener')
+    const handler = () => listener()
+    ipcRenderer.on('companion:handoff', handler)
+    return () => ipcRenderer.removeListener('companion:handoff', handler)
+  },
   updateStatus: () => ipcRenderer.invoke('updates:status'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
