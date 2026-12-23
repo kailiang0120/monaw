@@ -16,6 +16,11 @@ export interface SettingsPageCopy {
 }
 
 export const PAGE_COPY = {
+  appearance: {
+    label: 'Appearance',
+    blurb: 'Choose light, dark, or system theme and pick an ink palette.',
+    keywords: 'theme dark light system color palette ink living-ink appearance style',
+  },
   about: {
     label: 'About',
     blurb: 'See the installed version and check for updates.',

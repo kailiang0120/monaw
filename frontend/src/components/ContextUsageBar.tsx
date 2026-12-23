@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Minimize2 } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import type { ContextUsage } from '../lib/api/types'
 
 interface Props {
@@ -9,10 +9,10 @@ interface Props {
 }
 
 const COLOR_STOPS = {
-  safe: 'var(--st-ok)',
-  warm: 'var(--st-warn)',
-  near: 'var(--st-warn)',
-  danger: 'var(--st-danger)',
+  safe: 'var(--ok)',
+  warm: 'var(--warn)',
+  near: 'var(--warn)',
+  danger: 'var(--danger)',
 } as const
 
 function clampPercentage(value: number): number {
@@ -42,7 +42,7 @@ function getStatusBadge(percentage: number): { label: string; className: string 
   return { label: 'Plenty of room', className: 'st-badge st-badge-ok' }
 }
 
-/** Show context as a full-size ring that opens the token breakdown and compact action. */
+/** Show context as a ring button that opens the token breakdown and compact action. */
 export function ContextUsageBar({ usage, onCompact, compactDisabled = false }: Props) {
   const [open, setOpen] = useState(false)
   const panelId = useId()
@@ -87,7 +87,6 @@ export function ContextUsageBar({ usage, onCompact, compactDisabled = false }: P
   const percentage = clampPercentage(usage.percentage)
   const color = getBarColor(percentage)
   const statusBadge = getStatusBadge(percentage)
-  const pulseClass = percentage >= 90 ? 'animate-pulse motion-reduce:animate-none' : ''
 
   const messages = usage.breakdown.find((item) => item.key === 'messages')?.tokens ?? 0
   const system = usage.breakdown
@@ -101,31 +100,30 @@ export function ContextUsageBar({ usage, onCompact, compactDisabled = false }: P
 
   const safeLimit = usage.limit > 0 ? usage.limit : 1
   const segments = [
-    { key: 'messages', value: messages, color: 'var(--st-accent)' },
-    { key: 'system', value: system, color: 'var(--st-info)' },
-    { key: 'tools', value: tools, color: 'var(--st-warn)' },
+    { key: 'messages', value: messages, color: 'var(--accent)' },
+    { key: 'system', value: system, color: 'var(--info)' },
+    { key: 'tools', value: tools, color: 'var(--warn)' },
   ]
 
   const summaryRows = [
-    { label: 'Messages', value: messages, color: 'var(--st-accent)' },
-    { label: 'System', value: system, color: 'var(--st-info)' },
+    { label: 'Messages', value: messages, color: 'var(--accent)' },
+    { label: 'System', value: system, color: 'var(--info)' },
     {
       label: 'Tools',
       value: tools,
-      color: 'var(--st-warn)',
+      color: 'var(--warn)',
       sublabel: toolCalls > 0 ? `${toolCalls} ${toolCalls === 1 ? 'call' : 'calls'}` : undefined,
     },
-    { label: 'Free', value: free, color: 'var(--st-border-strong)' },
+    { label: 'Free', value: free, color: 'var(--line-strong)' },
   ]
 
   return (
-    <div ref={containerRef} className="relative flex items-center">
-      {/* Keep a 28px hit area while the visible ring stays slightly smaller. */}
+    <div ref={containerRef} className="ui-relative ui-flex ui-center">
       <button
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className={`context-usage-ring ${pulseClass}`}
+        className="context-usage-ring"
         aria-label={`Context usage ${Math.round(percentage)}% — click to ${open ? 'hide' : 'show'} breakdown`}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
@@ -134,84 +132,78 @@ export function ContextUsageBar({ usage, onCompact, compactDisabled = false }: P
           className="context-usage-ring-track"
           aria-hidden="true"
           style={{
-            background: `conic-gradient(${color} ${percentage * 3.6}deg, var(--st-border-strong) 0deg)`,
+            background: `conic-gradient(${color} ${percentage * 3.6}deg, var(--line-strong) 0deg)`,
           }}
         />
       </button>
 
-      {/* Upward popover */}
       {open && (
         <div
           id={panelId}
-          className="panel absolute bottom-full right-0 z-40 mb-2.5 w-72 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border-st-border-strong"
+          className="context-usage-popover"
+          style={{ maxWidth: 'calc(100vw - 2rem)', padding: 0, overflow: 'hidden' }}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-st-border px-3.5 py-2.5">
-            <span className="text-xs font-semibold text-st-text">Context window</span>
-            <div className="flex items-center gap-1.5">
+          <div className="ui-flex ui-center ui-justify-between ui-gap-2 ui-border-b ui-px-3 ui-py-2">
+            <span className="ui-text-s ui-font-strong ui-ink">Context window</span>
+            <div className="ui-flex ui-center ui-gap-2">
               <span className={statusBadge.className}>{statusBadge.label}</span>
-              <span className="text-xs font-semibold tabular-nums text-st-text">
+              <span className="ui-text-s ui-font-strong ui-tabular ui-ink">
                 {Math.round(percentage)}%
               </span>
             </div>
           </div>
 
-          <div className="px-3.5 pt-3">
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-st-sunken">
+          <div className="ui-px-3 ui-pt-3" style={{ paddingTop: 'var(--space-3)' }}>
+            <div className="ui-flex ui-w-full ui-overflow-hidden ui-bg-sunken ui-radius" style={{ height: 6 }}>
               {segments.map((segment) => {
                 if (segment.value <= 0) return null
                 const widthPercent = clampPercentage((segment.value / safeLimit) * 100)
                 return (
                   <div
                     key={segment.key}
-                    className="h-full transition-all duration-300 motion-reduce:transition-none"
                     style={{
+                      height: '100%',
                       width: `${widthPercent}%`,
-                      minWidth: '2px',
+                      minWidth: 2,
                       background: segment.color,
                     }}
                   />
                 )
               })}
             </div>
-            <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] tabular-nums">
-              <span className="font-medium text-st-text-muted">
+            <div className="ui-mt-2 ui-flex ui-center ui-justify-between ui-gap-2 ui-text-s ui-tabular">
+              <span className="ui-font-medium ui-ink-2">
                 {formatTokens(usage.used)} / {formatTokens(usage.limit)}
               </span>
-              <span className="text-st-text-faint">Auto at {formatTokens(usage.compaction_at)}</span>
+              <span className="ui-ink-2">Auto at {formatTokens(usage.compaction_at)}</span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 px-3.5 py-3">
+          <div className="ui-grid-2 ui-gap-2 ui-p-3">
             {summaryRows.map((row) => (
-              <div
-                key={row.label}
-                className="rounded-lg border border-st-border bg-st-sunken px-2.5 py-2"
-              >
-                <div className="flex items-center gap-1.5">
+              <div key={row.label} className="ui-border ui-radius ui-bg-sunken ui-px-2 ui-py-2">
+                <div className="ui-flex ui-center ui-gap-1">
                   <span
-                    className="h-2 w-2 shrink-0 rounded-full"
-                    style={{ background: row.color }}
                     aria-hidden="true"
+                    style={{ width: 8, height: 8, borderRadius: '50%', background: row.color, flexShrink: 0 }}
                   />
-                  <span className="text-[10px] font-medium text-st-text-faint">{row.label}</span>
+                  <span className="ui-text-s ui-ink-2">{row.label}</span>
                 </div>
-                <div className="mt-1 flex items-baseline justify-between gap-1.5">
-                  <span className="text-xs font-semibold tabular-nums text-st-text">
+                <div className="ui-mt-1 ui-flex ui-baseline ui-justify-between ui-gap-1">
+                  <span className="ui-text-s ui-font-strong ui-tabular ui-ink">
                     {formatTokens(row.value)}
                   </span>
                   {row.sublabel && (
-                    <span className="text-[10px] tabular-nums text-st-text-faint">
-                      {row.sublabel}
-                    </span>
+                    <span className="ui-text-s ui-tabular ui-ink-2">{row.sublabel}</span>
                   )}
                 </div>
               </div>
             ))}
           </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-st-border bg-st-sunken px-3.5 py-2.5">
+          <div className="ui-flex ui-center ui-justify-between ui-gap-2 ui-border-t ui-bg-sunken ui-px-3 ui-py-2">
             <span
-              className="text-[11px] text-st-text-faint"
+              className="ui-text-s ui-ink-2"
               title={usage.estimator ? 'Approximate tokens used by your messages, instructions, and tools. Actual model usage may vary.' : undefined}
             >
               {usage.estimator ? 'Estimated tokens' : 'Compact chat'}
@@ -225,9 +217,9 @@ export function ContextUsageBar({ usage, onCompact, compactDisabled = false }: P
                 }}
                 disabled={compactDisabled}
                 title="Summarize this chat and use it as future context (/compact)"
-                className="st-btn st-btn-secondary st-btn-sm shrink-0"
+                className="st-btn st-btn-secondary ui-shrink-0"
               >
-                <Minimize2 size={12} aria-hidden="true" />
+                <Icon name="shrink" size={14} />
                 Auto compact
               </button>
             )}

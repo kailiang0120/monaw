@@ -51,36 +51,36 @@ export function ActionApprovalCard({
     unknown: 'Effects cannot be fully inspected before execution',
   }
   return (
-    <div className="my-3 space-y-2 rounded-lg border border-[var(--st-warn-border)] p-3 text-xs text-[var(--st-text)]">
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2">
-        <dt className="text-[var(--st-text-muted)]">Action</dt>
-        <dd className="break-words">{action.action_kind.replace(/_/g, ' ')}</dd>
-        <dt className="text-[var(--st-text-muted)]">Destination</dt>
-        <dd className="break-all">{destination || 'Not known'}</dd>
+    <div className="action-card action-card--warn ui-stack-2 ui-text-s ui-ink" style={{ padding: 'var(--space-3)' }}>
+      <dl className="ui-grid ui-gap-2" style={{ gridTemplateColumns: 'auto 1fr', margin: 0 }}>
+        <dt className="ui-ink-2">Action</dt>
+        <dd className="ui-break-words" style={{ margin: 0 }}>{action.action_kind.replace(/_/g, ' ')}</dd>
+        <dt className="ui-ink-2">Destination</dt>
+        <dd className="ui-break-all" style={{ margin: 0 }}>{destination || 'Not known'}</dd>
         {!!action.also_sends_to?.length && (
           <>
-            <dt className="text-[var(--st-text-muted)]">Also sends to</dt>
-            <dd className="break-all">{action.also_sends_to.join(', ')}</dd>
+            <dt className="ui-ink-2">Also sends to</dt>
+            <dd className="ui-break-all" style={{ margin: 0 }}>{action.also_sends_to.join(', ')}</dd>
           </>
         )}
         {target?.page_id !== undefined && (
           <>
-            <dt className="text-[var(--st-text-muted)]">Tab</dt>
-            <dd>{target.page_id}</dd>
+            <dt className="ui-ink-2">Tab</dt>
+            <dd style={{ margin: 0 }}>{target.page_id}</dd>
           </>
         )}
         {action.side_effect && (
           <>
-            <dt className="text-[var(--st-text-muted)]">Effect</dt>
-            <dd className="break-words">
+            <dt className="ui-ink-2">Effect</dt>
+            <dd className="ui-break-words" style={{ margin: 0 }}>
               {effects[action.side_effect] || action.side_effect.replace(/_/g, ' ')}
             </dd>
           </>
         )}
         {!!scope?.file_count && (
           <>
-            <dt className="text-[var(--st-text-muted)]">Files</dt>
-            <dd>
+            <dt className="ui-ink-2">Files</dt>
+            <dd style={{ margin: 0 }}>
               {scope.file_count} selected
               {scope.size_bytes !== undefined
                 ? ` · ${scope.size_bytes.toLocaleString()} bytes`
@@ -90,15 +90,18 @@ export function ActionApprovalCard({
         )}
       </dl>
       {ticketId && action.preview_required && (
-        <section aria-label="Action details" className="space-y-2">
+        <section aria-label="Action details" className="ui-stack-2">
           {preview ? (
             <>
-              <dl className="max-h-64 space-y-2 overflow-auto rounded-lg bg-[var(--st-surface-sunken)] p-3">
+              <dl
+                className="ui-stack-2 ui-overflow-y-auto ui-radius ui-bg-sunken ui-p-3"
+                style={{ maxHeight: '16rem', margin: 0 }}
+              >
                 {Object.entries(preview).map(([key, value]) => (
                   <div key={key}>
-                    <dt className="st-label capitalize">{key.replace(/_/g, ' ')}</dt>
-                    <dd>
-                      <pre className="whitespace-pre-wrap break-all font-mono text-xs">
+                    <dt className="st-label" style={{ textTransform: 'capitalize' }}>{key.replace(/_/g, ' ')}</dt>
+                    <dd style={{ margin: 0 }}>
+                      <pre className="ui-pre-wrap ui-break-all ui-mono ui-text-s" style={{ margin: 0 }}>
                         {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
                       </pre>
                     </dd>
@@ -117,18 +120,19 @@ export function ActionApprovalCard({
       {!!Object.keys(action.connector_preview || {}).length && (
         <dl
           aria-label="GitHub action details"
-          className="max-h-64 space-y-2 overflow-auto rounded-lg bg-[var(--st-surface-sunken)] p-3 text-[var(--st-text)]"
+          className="ui-stack-2 ui-overflow-y-auto ui-radius ui-bg-sunken ui-p-3 ui-ink"
+          style={{ maxHeight: '16rem', margin: 0 }}
         >
           {Object.entries(action.connector_preview || {}).map(([key, value]) => (
             <div key={key}>
-              <dt className="font-medium capitalize">{key.replace(/_/g, ' ')}</dt>
-              <dd className="whitespace-pre-wrap break-words">{String(value)}</dd>
+              <dt className="ui-font-medium" style={{ textTransform: 'capitalize' }}>{key.replace(/_/g, ' ')}</dt>
+              <dd className="ui-pre-wrap ui-break-words" style={{ margin: 0 }}>{String(value)}</dd>
             </div>
           ))}
         </dl>
       )}
       {!!scope?.files?.length && (
-        <ul className="space-y-1 break-all" aria-label="Selected files">
+        <ul className="ui-stack-1 ui-break-all" aria-label="Selected files" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {scope.files.map((file, i) => (
             <li key={i}>
               {file.name || file.path?.split(/[\\/]/).pop() || 'Selected file'}
@@ -138,12 +142,12 @@ export function ActionApprovalCard({
         </ul>
       )}
       {action.opaque ? (
-        <p className="text-[var(--st-warn)]">
+        <p className="ui-warn-text">
           Monaw cannot see everything this action does. Approving lets it run once; it does not
           limit what it sends or where.
         </p>
       ) : (
-        <p className="text-[var(--st-text-muted)]">
+        <p className="ui-ink-2">
           Approval applies once to this action and destination. Changed details require a new check.
           {action.side_effect === 'external_mutation' &&
             action.target?.page_id !== undefined &&
@@ -151,7 +155,7 @@ export function ActionApprovalCard({
         </p>
       )}
       {action.human_only && (
-        <p className="text-[var(--st-warn)]">
+        <p className="ui-warn-text">
           This action needs your decision. Its external effects may not be reversible.
         </p>
       )}

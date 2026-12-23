@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Clock3, MoreHorizontal, Play, Power, Trash2, type LucideIcon } from 'lucide-react'
 import type { ScheduledTask } from '../../lib/api/types'
 import { humanizeSchedule, relativeTime } from '../../lib/scheduling/humanize'
 import type { ItemActionFeedback } from '../../hooks/useItemActions'
+import { Icon, type IconName } from '../ui/Icon'
 import { InlineConfirm } from '../ui/InlineConfirm'
 import { ItemFeedback } from '../ui/ItemFeedback'
 
@@ -86,44 +86,50 @@ export function ScheduledTaskItem({
   }
 
   return (
-    <div className="group relative">
-      <button
-        type="button"
-        onClick={openLastRun}
-        className="flex w-full items-start gap-2 rounded-lg border border-transparent px-2 py-1.5 text-left text-st-text-faint transition-colors hover:border-st-border hover:bg-st-hover hover:text-st-text"
-      >
-        <Clock3
-          size={12}
-          className={`mt-0.5 shrink-0 ${task.enabled ? 'text-accent-light' : 'text-st-text-faint'}`}
-        />
-        <div className="min-w-0 flex-1">
-          <span className="block truncate text-[11px] leading-snug text-st-text">{task.title}</span>
-          <span className="block truncate text-[10px] leading-snug text-st-text-faint">
-            {schedule} · {next}
-          </span>
-        </div>
-        <span
-          className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${statusDot(task)}`}
-          title={statusLabel(task)}
-        />
-        <span className="sr-only">{statusLabel(task)}</span>
-      </button>
+    <div className="ui-relative">
+      <div className="schedule-item ui-flex ui-center ui-gap-1">
+        <button
+          type="button"
+          onClick={openLastRun}
+          className="ui-flex ui-min-w-0 ui-flex-1 ui-start ui-gap-2 ui-p-0 ui-text-left"
+          style={{ border: 0, background: 'transparent', color: 'inherit' }}
+        >
+          <Icon
+            name="clock"
+            size={12}
+            className={`ui-shrink-0 ${task.enabled ? 'ui-accent-text' : 'ui-ink-2'}`}
+            style={{ marginTop: 3 }}
+          />
+          <div className="ui-min-w-0 ui-flex-1">
+            <span className="ui-block ui-truncate ui-text-s ui-ink">{task.title}</span>
+            <span className="ui-block ui-truncate ui-text-s ui-ink-2">
+              {schedule} · {next}
+            </span>
+          </div>
+          <span
+            className={statusDot(task)}
+            style={{ marginTop: 6 }}
+            title={statusLabel(task)}
+          />
+          <span className="sr-only">{statusLabel(task)}</span>
+        </button>
 
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-haspopup="menu"
-        aria-expanded={menuOpen}
-        onClick={(event) => {
-          event.stopPropagation()
-          if (menuOpen) closeMenu({ restoreFocus: false })
-          else setMenuOpen(true)
-        }}
-        className="absolute right-4 top-1.5 flex h-6 w-6 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-st-hover hover:text-st-text group-hover:opacity-100 focus:opacity-100"
-        aria-label={`Scheduled task actions for ${task.title}`}
-      >
-        <MoreHorizontal size={13} />
-      </button>
+        <button
+          ref={triggerRef}
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          onClick={(event) => {
+            event.stopPropagation()
+            if (menuOpen) closeMenu({ restoreFocus: false })
+            else setMenuOpen(true)
+          }}
+          className="st-btn st-btn-icon ui-shrink-0"
+          aria-label={`Scheduled task actions for ${task.title}`}
+        >
+          <Icon name="more" size={13} />
+        </button>
+      </div>
 
       {menuOpen && (
         <div
@@ -131,11 +137,12 @@ export function ScheduledTaskItem({
           role="menu"
           aria-label={`Actions for ${task.title}`}
           onKeyDown={handleMenuKeyDown}
-          className="panel absolute right-1 top-8 z-20 w-36 overflow-hidden rounded-lg p-1 shadow-xl"
+          className="st-menu ui-absolute"
+          style={{ right: 4, top: 'calc(100% + 2px)', width: '10.5rem', zIndex: 20 }}
         >
           {confirmingDelete ? (
-            <div className="flex items-center justify-between gap-1 px-1 py-1">
-              <span className="text-[11px] text-st-text-muted" aria-hidden="true">Delete?</span>
+            <div className="ui-flex ui-center ui-justify-between ui-gap-1 ui-px-1 ui-py-1">
+              <span className="ui-text-s ui-ink-2" aria-hidden="true">Delete?</span>
               <InlineConfirm
                 label={`Delete "${task.title}"?`}
                 onConfirm={() => { closeMenu({ restoreFocus: false }); onDelete(task.id) }}
@@ -145,32 +152,32 @@ export function ScheduledTaskItem({
           ) : (
             <>
               <MenuButton disabled={Boolean(feedback?.pending)} label="Edit" onClick={() => { closeMenu({ restoreFocus: false }); onEdit(task.id) }} />
-              <MenuButton disabled={Boolean(feedback?.pending)} icon={Play} label="Run now" onClick={() => { closeMenu({ restoreFocus: true }); onRunNow(task.id) }} />
+              <MenuButton disabled={Boolean(feedback?.pending)} icon="play" label="Run now" onClick={() => { closeMenu({ restoreFocus: true }); onRunNow(task.id) }} />
               <MenuButton
-                icon={Power}
+                icon="power"
                 label={task.enabled ? 'Disable' : 'Enable'}
                 disabled={Boolean(feedback?.pending)}
                 onClick={() => { closeMenu({ restoreFocus: true }); onToggleEnabled(task.id, !task.enabled) }}
               />
               <MenuButton label="View runs" onClick={() => { closeMenu({ restoreFocus: false }); onViewRuns(task) }} />
-              <MenuButton disabled={Boolean(feedback?.pending)} icon={Trash2} label="Delete" tone="red" onClick={() => setConfirmingDelete(true)} />
+              <MenuButton disabled={Boolean(feedback?.pending)} icon="delete" label="Delete" tone="red" onClick={() => setConfirmingDelete(true)} />
             </>
           )}
         </div>
       )}
-      <ItemFeedback feedback={feedback} className="px-2" />
+      <ItemFeedback feedback={feedback} className="ui-px-2" />
     </div>
   )
 }
 
 function MenuButton({
-  icon: Icon,
+  icon,
   label,
   tone = 'neutral',
   onClick,
   disabled,
 }: {
-  icon?: LucideIcon
+  icon?: IconName
   label: string
   tone?: 'neutral' | 'red'
   onClick: () => void
@@ -183,13 +190,10 @@ function MenuButton({
       tabIndex={-1}
       disabled={disabled}
       onClick={onClick}
-      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus ${
-        tone === 'red'
-          ? 'text-st-danger hover:bg-st-danger-soft'
-          : 'text-st-text-muted hover:bg-st-hover hover:text-st-text'
-      }`}
+      className={`st-menu-item ${tone === 'red' ? 'ui-danger-text' : ''}`.trim()}
+      style={{ justifyContent: 'flex-start' }}
     >
-      {Icon && <Icon size={12} />}
+      {icon && <Icon name={icon} size={12} />}
       {label}
     </button>
   )
@@ -208,11 +212,11 @@ function statusLabel(task: ScheduledTask): string {
 }
 
 function statusDot(task: ScheduledTask): string {
-  if (task.running) return 'animate-pulse bg-st-warn'
-  if (task.queued) return 'bg-st-warn'
-  if (!task.enabled) return 'bg-st-text-faint'
-  if (task.lastRunStatus === 'ok') return 'bg-st-ok'
-  if (task.lastRunStatus === 'error' || task.lastRunStatus === 'disabled_after_failures') return 'bg-st-danger'
-  if (['skipped', 'overlap', 'queue_limit', 'global_concurrency_limit'].includes(task.lastRunStatus)) return 'bg-st-warn'
-  return 'bg-st-text-faint'
+  if (task.running) return 'st-dot st-dot-warn'
+  if (task.queued) return 'st-dot st-dot-warn'
+  if (!task.enabled) return 'st-dot'
+  if (task.lastRunStatus === 'ok') return 'st-dot st-dot-ok'
+  if (task.lastRunStatus === 'error' || task.lastRunStatus === 'disabled_after_failures') return 'st-dot st-dot-danger'
+  if (['skipped', 'overlap', 'queue_limit', 'global_concurrency_limit'].includes(task.lastRunStatus)) return 'st-dot st-dot-warn'
+  return 'st-dot'
 }

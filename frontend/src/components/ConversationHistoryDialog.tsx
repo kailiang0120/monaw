@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import { fetchConversations } from '../lib/api/conversations'
 import type { Conversation } from '../lib/api/types'
 
@@ -22,7 +22,6 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
 
-  /** Discard stale searches and append pages using the last activity cursor. */
   const load = async (search: string, after?: Conversation) => {
     requestRef.current?.abort()
     const controller = new AbortController()
@@ -66,8 +65,7 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
     setHasMore(false)
     const timer = window.setTimeout(() => void load(query), query ? 200 : 0)
     return () => window.clearTimeout(timer)
-  // Search owns the request generation; load reads no changing search state.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query])
 
   return (
@@ -89,12 +87,13 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
       }}
       {...({ closedby: 'any' } as Record<string, string>)}
       aria-labelledby="chat-history-title"
-      className="settings-shell st-dialog-backdrop m-auto w-[min(36rem,90vw)] rounded-2xl p-4"
+      className="settings-shell st-dialog-backdrop dialog-surface"
+      style={{ margin: 'auto', width: 'min(36rem, 90vw)', padding: 'var(--space-4)' }}
     >
-      <div className="mb-3 flex items-center justify-between">
+      <div className="ui-mb-3 ui-flex ui-center ui-justify-between">
         <h2 id="chat-history-title" className="st-title">Chat history</h2>
-        <button type="button" aria-label="Close chat history" className="st-btn st-btn-ghost st-btn-icon" onClick={() => dialogRef.current?.close()}>
-          <X size={16} />
+        <button type="button" aria-label="Close chat history" className="st-btn st-btn-icon" onClick={() => dialogRef.current?.close()}>
+          <Icon name="close" size={16} />
         </button>
       </div>
       <label htmlFor="chat-history-search" className="sr-only">Search all chats</label>
@@ -106,19 +105,20 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
         maxLength={200}
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Search chats, messages, or folders"
-        className="st-input mb-3 w-full"
+        className="st-input ui-mb-3 ui-w-full"
       />
-      <ul className="st-scroll max-h-[55vh] space-y-1 overflow-y-auto" aria-busy={loading}>
+      <ul className="st-scroll ui-stack-1 ui-p-0" style={{ maxHeight: '55vh', listStyle: 'none' }} aria-busy={loading}>
         {chats.map((chat) => (
           <li key={chat.id}>
             <button
               type="button"
-              className="st-nav-item w-full rounded-lg px-3 py-2 text-left"
+              className="st-nav-item ui-w-full"
+              style={{ height: 'auto', padding: 'var(--space-2) var(--space-3)' }}
               onClick={() => { onSelect(chat); dialogRef.current?.close() }}
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{chat.title}</span>
-                <span className="st-hint block truncate">
+              <span className="ui-min-w-0 ui-flex-1">
+                <span className="ui-block ui-truncate ui-text-control ui-ink">{chat.title}</span>
+                <span className="st-hint ui-block ui-truncate">
                   {new Date(chat.updated_at ?? chat.created_at).toLocaleDateString()}
                   {chat.workspace_is_default
                     ? ' · Default workspace'
@@ -129,10 +129,15 @@ export function ConversationHistoryDialog({ onClose, onSelect }: Props) {
           </li>
         ))}
       </ul>
-      {error && <p role="alert" className="py-2 text-sm text-st-danger">{error}</p>}
-      {!loading && !error && chats.length === 0 && <p className="st-desc py-3">No chats found.</p>}
+      {error && <p role="alert" className="ui-py-2 ui-text-control ui-danger-text">{error}</p>}
+      {!loading && !error && chats.length === 0 && <p className="st-desc ui-py-3">No chats found.</p>}
       {(hasMore || error) && (
-        <button type="button" className="st-btn st-btn-ghost mt-2 min-h-9 w-full" disabled={loading} onClick={() => void load(query, chats[chats.length - 1])}>
+        <button
+          type="button"
+          className="st-btn st-btn-ghost ui-mt-2 ui-w-full"
+          disabled={loading}
+          onClick={() => void load(query, chats[chats.length - 1])}
+        >
           {loading ? 'Loading…' : error ? 'Retry' : 'Load older chats'}
         </button>
       )}

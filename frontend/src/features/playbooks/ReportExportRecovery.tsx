@@ -41,7 +41,7 @@ export function ReportExportRecovery({ run, undone, setBusy, onUndone }: Props) 
 
   const failed = !undone && details === null
   return <>
-    <div className={undone || failed ? 'flex flex-wrap items-center gap-2' : 'sr-only'}>
+    <div className={undone || failed ? 'ui-flex ui-wrap ui-center ui-gap-2' : 'sr-only'}>
       <p role="status" className="st-desc">
         {undone && 'CSV removed. You can still download the verified result.'}
         {failed && 'Could not verify the CSV export for Undo.'}

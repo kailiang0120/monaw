@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useRef, useState } from 'react'
-import { BookPlus, Ellipsis, Loader2, X } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import { DialogShell } from './ui/DialogShell'
 import { compilePlaybookFromRun, fetchPlaybookCompileEligibility, type Playbook } from '../lib/api/playbooks'
 import type { RunSnapshot } from '../lib/api/runs'
@@ -34,21 +34,25 @@ function SavePlaybookOption({ runId, onRetry, onSave }: { runId: string; onRetry
   }, [runId])
 
   if (error) return (
-    <div className="p-2">
-      <p role="alert" className="text-st-danger">{error}</p>
-      <button type="button" className="mt-2 underline underline-offset-2" onClick={onRetry}>Retry</button>
+    <div className="ui-p-2">
+      <p role="alert" className="ui-danger-text" style={{ margin: 0 }}>{error}</p>
+      <button type="button" className="st-btn st-btn-secondary ui-mt-2" onClick={onRetry}>Retry</button>
     </div>
   )
-  if (!result) return <p role="status" className="p-2">Checking playbook eligibility…</p>
+  if (!result) return <p role="status" className="ui-p-2" style={{ margin: 0 }}>Checking playbook eligibility…</p>
   if (!result.eligible) return (
-    <div role="status" className="p-2">
-      <p className="font-medium text-st-text">Can't save as playbook</p>
-      <p className="mt-1">{result.reason || 'No supported actions were recorded.'}</p>
+    <div role="status" className="ui-p-2">
+      <p className="ui-font-medium ui-ink" style={{ margin: 0 }}>Can&apos;t save as playbook</p>
+      <p className="ui-mt-1" style={{ margin: 'var(--space-1) 0 0' }}>{result.reason || 'No supported actions were recorded.'}</p>
     </div>
   )
   return (
-    <button type="button" onClick={() => onSave(result.steps ?? [])} className="flex w-full items-center gap-2 rounded-md p-2 text-st-text hover:bg-st-hover focus-visible:ring-2 focus-visible:ring-st-focus">
-      <BookPlus size={14} aria-hidden="true" />
+    <button
+      type="button"
+      onClick={() => onSave(result.steps ?? [])}
+      className="ghost-button ui-w-full ui-justify-start ui-ink"
+    >
+      <Icon name="book" size={14} />
       Save as playbook
     </button>
   )
@@ -95,7 +99,7 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
   return (
     <>
       <div
-        className="relative"
+        className="ui-relative"
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget)) setShowActions(false)
         }}
@@ -116,12 +120,15 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
             trigger.current?.focus()
             setShowActions((shown) => !shown)
           }}
-          className="flex h-6 items-center rounded-md px-1.5 text-st-text-faint hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus aria-expanded:bg-st-hover"
+          className="icon-btn"
         >
-          <Ellipsis size={14} aria-hidden="true" />
+          <Icon name="more" size={14} />
         </button>
         {showActions && (
-          <div className="absolute bottom-full left-0 z-30 mb-1 w-52 max-w-[65vw] break-words rounded-xl border border-st-border bg-st-surface p-1 text-xs text-st-text-muted shadow-lg">
+          <div
+            className="panel-floating ui-absolute ui-p-1 ui-text-s ui-ink-2 ui-break-words"
+            style={{ bottom: 'calc(100% + var(--space-1))', left: 0, zIndex: 30, width: '13rem', maxWidth: '65vw' }}
+          >
             <SavePlaybookOption key={checkAttempt} runId={run.run_id} onSave={openDialog} onRetry={() => {
               trigger.current?.focus()
               setCheckAttempt((current) => current + 1)
@@ -138,27 +145,33 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
             if (!busy) setOpen(false)
           }}
           onSubmit={(event) => void compile(event)}
-          className="w-full max-w-md p-5"
+          className="dialog-surface--narrow ui-p-5"
         >
-          <div className="mb-4 flex items-start justify-between gap-3">
+          <div className="ui-mb-4 ui-flex ui-start ui-justify-between ui-gap-3">
             <div>
-              <h2 id={titleId} className="st-title">Save as playbook</h2>
-              <p className="st-desc mt-1">Reuse the successful steps from this run.</p>
+              <h2 id={titleId} className="st-title" style={{ margin: 0 }}>Save as playbook</h2>
+              <p className="st-desc ui-mt-1" style={{ margin: 'var(--space-1) 0 0' }}>Reuse the successful steps from this run.</p>
             </div>
             <button
               type="button"
               onClick={() => setOpen(false)}
               disabled={busy}
               aria-label="Close playbook form"
-              className="st-btn st-btn-ghost st-btn-icon st-btn-sm shrink-0"
+              className="st-btn st-btn-ghost st-btn-icon st-btn-sm ui-shrink-0"
             >
-              <X size={15} aria-hidden="true" />
+              <Icon name="close" size={15} />
             </button>
           </div>
-          {steps.length > 0 && <ol aria-label="Recorded steps" className="st-desc mb-3 max-h-28 list-decimal overflow-auto pl-5">
-            {steps.map((tool, i) => <li key={i}>{tool.split('__').pop()?.replace(/_/g, ' ')}</li>)}
-          </ol>}
-          <label className="st-label mb-3 block">
+          {steps.length > 0 && (
+            <ol
+              aria-label="Recorded steps"
+              className="st-desc ui-mb-3 ui-overflow-y-auto"
+              style={{ maxHeight: '7rem', paddingLeft: '1.25rem', margin: '0 0 var(--space-3)' }}
+            >
+              {steps.map((tool, i) => <li key={i}>{tool.split('__').pop()?.replace(/_/g, ' ')}</li>)}
+            </ol>
+          )}
+          <label className="st-label ui-mb-3 ui-block">
             Name
             <input
               ref={nameInput}
@@ -166,26 +179,28 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
               maxLength={160}
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className="st-input mt-1"
+              className="st-input ui-mt-1"
             />
           </label>
-          <label className="st-label mb-4 block">
+          <label className="st-label ui-mb-4 ui-block">
             Trigger intent
             <input
               required
               maxLength={2000}
               value={intent}
               onChange={(event) => setIntent(event.target.value)}
-              className="st-input mt-1"
+              className="st-input ui-mt-1"
             />
           </label>
-          <p className="st-hint mb-4">Only recorded, successful actions are eligible. Monaw validates the trace before saving.</p>
+          <p className="st-hint ui-mb-4" style={{ margin: '0 0 var(--space-4)' }}>
+            Only recorded, successful actions are eligible. Monaw validates the trace before saving.
+          </p>
           {error && (
-            <p role="alert" className="st-desc mb-3" style={{ color: 'var(--st-danger)' }}>
+            <p role="alert" className="st-desc ui-mb-3 ui-danger-text" style={{ margin: '0 0 var(--space-3)' }}>
               {error}
             </p>
           )}
-          <div className="flex justify-end gap-2">
+          <div className="ui-flex ui-justify-end ui-gap-2">
             <button type="button" disabled={busy} onClick={() => setOpen(false)} className="st-btn st-btn-ghost">
               Cancel
             </button>
@@ -194,7 +209,7 @@ export function CompilePlaybookAction({ run, prompt, onSaved }: CompileProps) {
               disabled={busy || !name.trim() || !intent.trim()}
               className="st-btn st-btn-primary"
             >
-              {busy && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />}
+              {busy && <Spinner size={13} />}
               Save
             </button>
           </div>

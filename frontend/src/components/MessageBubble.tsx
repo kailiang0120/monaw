@@ -110,14 +110,14 @@ export const MessageBubble = memo(function MessageBubble({
 
   if (isUser) {
     return (
-      <div className="mb-5 mt-6 flex justify-end animate-slide-up first:mt-0">
-        <div className="max-w-[78%] rounded-2xl rounded-tr-md bg-accent px-4 py-2.5 text-[14.5px] leading-[1.6] text-accent-on shadow-sm">
+      <div className="msg-user-row">
+        <div className="msg-user-bubble">
           <FoldableMessage content={message.content} eligible={foldLongContent}>
-            <div className="whitespace-pre-wrap break-words">{message.content}</div>
+            <div className="ui-pre-wrap ui-break-words">{message.content}</div>
           </FoldableMessage>
           <AttachmentStrip attachments={message.attachments} compact onPreview={setPreviewAttachment} />
           {message.steeringStatus && (
-            <p className="mt-1 text-[10px] text-accent-on">
+            <p className="ui-mt-1 ui-text-s" style={{ opacity: 0.9 }}>
               {message.steeringStatus === 'applied' ? 'Applied to the running task' : 'Waiting for the next step'}
             </p>
           )}
@@ -139,16 +139,22 @@ export const MessageBubble = memo(function MessageBubble({
   const browserActive = message.toolCalls?.length && isBrowserAction(message.toolCalls[message.toolCalls.length - 1].tool)
 
   return (
-    <article className="chat-assistant-turn mb-7 space-y-3" aria-label={`${assistantLabel} response`}>
-      <div className="flex items-center gap-2.5">
-        <picture className="h-7 w-7 shrink-0">
+    <article className="chat-assistant-turn msg-assistant-turn ui-stack-3" aria-label={`${assistantLabel} response`}>
+      <div className="msg-assistant-head" style={{ marginBottom: 0 }}>
+        <picture className="msg-assistant-mascot">
           <source media="(prefers-reduced-motion: reduce)" srcSet={mascotStillSrc} />
-          <img src={mascotSrc} alt={`${assistantLabel} mascot`} className="h-full w-full object-contain" draggable={false} />
+          <img
+            src={mascotSrc}
+            alt={`${assistantLabel} mascot`}
+            className="ui-w-full ui-h-full"
+            style={{ objectFit: 'contain' }}
+            draggable={false}
+          />
         </picture>
-        <span className="text-[13px] font-semibold tracking-[-0.01em] text-st-text">{assistantLabel}</span>
+        <span className="msg-assistant-name">{assistantLabel}</span>
         {!inputRequest && (message.streaming || message.responseDurationMs !== undefined) && (
           <>
-            <span className="text-st-border-strong" aria-hidden="true">·</span>
+            <span className="ui-ink-2" aria-hidden="true">·</span>
             <WorkDuration
               streaming={message.streaming === true}
               receivingText={Boolean(message.previewContent)}
@@ -161,28 +167,28 @@ export const MessageBubble = memo(function MessageBubble({
 
       {inputRequest ? null : message.streaming ? (
         !hasBody && !browserActive && !waitingForApproval ? (
-          <div className="flex items-center gap-2 text-[13px] text-st-text-muted" role="status" aria-live="polite">
+          <div className="ui-flex ui-center ui-gap-2 ui-text-s ui-ink-2" role="status" aria-live="polite">
             <span className="chat-working-dot" aria-hidden="true" />
             <span>{latestProgress || 'Thinking…'}</span>
           </div>
         ) : latestProgress ? (
-          <p className="text-[13px] leading-relaxed text-st-text-muted" role="status" aria-live="polite">
+          <p className="ui-text-s ui-ink-2" role="status" aria-live="polite">
             {latestProgress}
           </p>
         ) : null
       ) : (!hasBody && latestProgress) ? (
-        <p className="text-[14.5px] leading-[1.6] text-st-text-muted">{latestProgress}</p>
+        <p className="ui-text-m ui-ink-2">{latestProgress}</p>
       ) : null}
 
       {(runStatus === 'paused' || runStatus === 'error') && (
-        <p className={runStatus === 'error' ? 'text-xs text-st-danger' : 'text-xs text-st-warn'}>
+        <p className={runStatus === 'error' ? 'ui-text-s ui-danger-text' : 'ui-text-s ui-warn-text'}>
           {runStatus === 'error' ? 'Stopped with an error' : 'Paused'}
         </p>
       )}
 
       {hasBody && (
         <FoldableMessage content={visibleContent} eligible={foldLongContent && !message.streaming}>
-          <div className="agent-prose max-w-none leading-relaxed text-st-text">
+          <div className="agent-prose ui-full-measure ui-ink">
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               urlTransform={chatMarkdownUrlTransform}
@@ -191,12 +197,12 @@ export const MessageBubble = memo(function MessageBubble({
                   const codeText = extractTextContent(children).replace(/\n$/, '')
                   const language = extractCodeLanguage(children)
                   return (
-                    <div className="my-4 overflow-hidden rounded-xl border border-st-border bg-st-sunken">
-                      <div className="flex items-center justify-between border-b border-st-border bg-st-muted/60 px-3.5 py-1.5">
-                        <span className="font-mono text-[11px] text-st-text-faint">{language}</span>
+                    <div className="code-block-card">
+                      <div className="code-block-head">
+                        <span>{language}</span>
                         {codeText && <CopyButton text={codeText} label="Copy code" />}
                       </div>
-                      <pre className="overflow-x-auto p-4 text-[13px] leading-relaxed">
+                      <pre className="ui-overflow-x-auto ui-p-3 ui-text-s" style={{ margin: 0, border: 0, borderRadius: 0 }}>
                         {children}
                       </pre>
                     </div>
@@ -204,7 +210,7 @@ export const MessageBubble = memo(function MessageBubble({
                 },
                 code({ className, children, ...props }) {
                   return (
-                    <code className={`font-mono ${className ?? ''}`} {...props}>
+                    <code className={className ? `ui-mono ${className}` : 'ui-mono'} {...props}>
                       {children}
                     </code>
                   )
@@ -215,27 +221,19 @@ export const MessageBubble = memo(function MessageBubble({
                       tabIndex={0}
                       role="region"
                       aria-label="Table"
-                      className="my-4 overflow-x-auto rounded-xl border border-st-border bg-st-sunken focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+                      className="ui-table-wrap ui-mt-3 ui-mb-3"
                     >
-                      <table className="min-w-full border-collapse text-left text-xs text-st-text">
+                      <table className="ui-table" style={{ margin: 0 }}>
                         {children}
                       </table>
                     </div>
                   )
                 },
                 th({ children }) {
-                  return (
-                    <th className="border-b border-st-border bg-st-muted px-3.5 py-2.5 font-semibold text-st-text">
-                      {children}
-                    </th>
-                  )
+                  return <th>{children}</th>
                 },
                 td({ children }) {
-                  return (
-                    <td className="border-t border-st-border px-3.5 py-2.5 align-top">
-                      {children}
-                    </td>
-                  )
+                  return <td>{children}</td>
                 },
                 a({ children, href }) {
                   const target = resolveChatLink(href, message.attachments)
@@ -279,10 +277,15 @@ export const MessageBubble = memo(function MessageBubble({
       <PhantomLiveView message={message} />
       <ReplyActivity message={message} />
       {inputRequest && (
-        <div role="status" aria-label="Needs your input" className="space-y-1.5 border-l-2 border-accent pl-3">
-          <p className="text-xs font-medium text-accent-light">Needs your input</p>
-          <p className="whitespace-pre-wrap break-words text-[14.5px] leading-relaxed text-st-text">{inputRequest.question}</p>
-          <p className="text-xs leading-relaxed text-st-text-muted">
+        <div
+          role="status"
+          aria-label="Needs your input"
+          className="ui-stack-1"
+          style={{ borderLeft: '2px solid var(--accent)', paddingLeft: 'var(--space-3)' }}
+        >
+          <p className="ui-text-s ui-font-medium ui-accent-text">Needs your input</p>
+          <p className="ui-pre-wrap ui-break-words ui-text-m ui-ink">{inputRequest.question}</p>
+          <p className="ui-text-s ui-ink-2">
             {inputRequest.kind === 'handoff'
               ? 'Complete this step in Chrome. Keep passwords and verification codes out of chat.'
               : 'Reply to continue'}
@@ -290,14 +293,14 @@ export const MessageBubble = memo(function MessageBubble({
         </div>
       )}
       {message.approvals && message.approvals.length > 0 && (
-        <div className="space-y-2.5">
+        <div className="ui-stack-2">
           {message.approvals.map((a, i) => (
             <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} />
           ))}
         </div>
       )}
       {!message.streaming && (hasBody || Boolean(message.toolCalls?.length)) && (
-        <div className="chat-message-actions flex items-center pt-0.5">
+        <div className="chat-message-actions">
           {hasBody && <CopyButton text={visibleContent} label="Copy response" />}
           <CompletedRunActions message={message} />
         </div>
@@ -327,7 +330,7 @@ function WorkDuration({
   const label = `${activity}${duration ? ` for ${duration}` : ''}`
 
   return (
-    <div className="text-xs tabular-nums text-st-text-faint" role="status" aria-live="off">
+    <div className="msg-assistant-meta" role="status" aria-live="off">
       {label}
     </div>
   )

@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react'
-import { Download, Loader2, X } from 'lucide-react'
+import { Icon, Spinner } from '../../components/ui/Icon'
 import { inspectSkills, installSkills, type SkillImportPreview } from '../../lib/api/skills'
 import type { AgentSettings } from '../../lib/api/types'
 import { FolderInput, SettingsCard } from '../../components/ui/Panel'
@@ -19,7 +19,6 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
   const previewRef = useRef<HTMLFieldSetElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  /** Invalidate the old preview when its source changes. */
   const resetPreview = () => {
     setPreview(null)
     setSelected([])
@@ -27,13 +26,11 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
     setMessage('')
   }
 
-  /** Announce a failed operation and focus its explanation. */
   const showError = (cause: unknown) => {
     setError(cause instanceof Error ? cause.message : 'Could not import skills.')
     requestAnimationFrame(() => errorRef.current?.focus())
   }
 
-  /** Select an existing local skill folder through the desktop bridge. */
   const browse = async () => {
     setBusy(true)
     try {
@@ -51,7 +48,6 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
     }
   }
 
-  /** List source skills before any files are installed. */
   const inspect = async () => {
     setBusy(true)
     setError('')
@@ -79,7 +75,6 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
     }
   }
 
-  /** Activate only the selected skills immediately. */
   const install = async () => {
     if (!preview) return
     setBusy(true)
@@ -101,18 +96,27 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
   }
 
   return (
-    <SettingsCard title="Import skills" action={
-      <button type="button" className={`st-btn ${open ? 'st-btn-ghost' : 'st-btn-secondary'}`} aria-expanded={open} aria-controls={`${fieldId}-panel`}
-        disabled={busy} onClick={() => setOpen((value) => !value)}>
-        {open ? <X size={14} aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
-        {open ? 'Close' : 'Import'}
-      </button>
-    }>
+    <SettingsCard
+      title="Import skills"
+      action={
+        <button
+          type="button"
+          className={`st-btn ${open ? 'st-btn-ghost' : 'st-btn-secondary'}`}
+          aria-expanded={open}
+          aria-controls={`${fieldId}-panel`}
+          disabled={busy}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <Icon name={open ? 'close' : 'download'} size={14} />
+          {open ? 'Close' : 'Import'}
+        </button>
+      }
+    >
       {open && (
-        <div id={`${fieldId}-panel`} className="st-skill-import" aria-busy={busy}>
+        <div id={`${fieldId}-panel`} aria-busy={busy}>
           <form aria-label="Skill source" method="post" onSubmit={(event) => { event.preventDefault(); void inspect() }}>
             <div className="st-row-stacked">
-              <label htmlFor={`${fieldId}-source`} className="st-label mb-2 block">GitHub URL or local folder</label>
+              <label htmlFor={`${fieldId}-source`} className="st-label ui-mb-2 ui-block">GitHub URL or local folder</label>
               <FolderInput
                 id={`${fieldId}-source`}
                 name="source"
@@ -132,44 +136,59 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
               />
             </div>
             <div className="st-row-stacked">
-              <label htmlFor={`${fieldId}-file`} className="st-label mb-2 block">Or import a ZIP or SKILL.md file</label>
-              <input id={`${fieldId}-file`} ref={fileRef} type="file" name="skill_file" accept=".zip,.md"
-                disabled={busy} className="st-skill-file" onChange={(event) => {
+              <label htmlFor={`${fieldId}-file`} className="st-label ui-mb-2 ui-block">Or import a ZIP or SKILL.md file</label>
+              <input
+                id={`${fieldId}-file`}
+                ref={fileRef}
+                type="file"
+                name="skill_file"
+                accept=".zip,.md"
+                disabled={busy}
+                className="st-skill-file"
+                onChange={(event) => {
                   resetPreview()
                   setFile(event.target.files?.[0] ?? null)
                   setSource('')
-                }} />
+                }}
+              />
             </div>
-            <div className="st-card-foot flex justify-end">
+            <div className="st-card-foot ui-flex ui-justify-end">
               <button type="submit" className="st-btn st-btn-primary" disabled={busy}>
-                {busy && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+                {busy && <Spinner size={12} />}
                 Check source
               </button>
             </div>
           </form>
           {preview && (
-            <fieldset ref={previewRef} tabIndex={-1} className="m-3 space-y-2 rounded-lg border border-[var(--st-border)] p-3">
-              <legend className="st-label px-1">Choose skills</legend>
-              <div className="max-h-64 space-y-3 overflow-y-auto">
+            <fieldset ref={previewRef} tabIndex={-1} className="ui-border ui-radius ui-p-3 ui-stack-2" style={{ margin: 'var(--space-3)' }}>
+              <legend className="st-label ui-px-1">Choose skills</legend>
+              <div className="ui-stack-3 ui-overflow-y-auto" style={{ maxHeight: '16rem' }}>
                 {preview.skills.map((skill) => (
-                  <label key={skill.id} className="flex items-start gap-2">
-                    <input type="checkbox" className="mt-1" disabled={busy || skill.installed} checked={selected.includes(skill.id)}
-                      onChange={(event) => setSelected((current) => event.target.checked ? [...current, skill.id] : current.filter((id) => id !== skill.id))} />
-                    <span className="min-w-0">
-                      <span className="st-label block">{skill.name}{skill.installed ? ' · Already installed' : ''}</span>
-                      <span className="st-desc block break-words">{skill.description}</span>
+                  <label key={skill.id} className="ui-flex ui-start ui-gap-2">
+                    <input
+                      type="checkbox"
+                      style={{ marginTop: 3 }}
+                      disabled={busy || skill.installed}
+                      checked={selected.includes(skill.id)}
+                      onChange={(event) => setSelected((current) => event.target.checked ? [...current, skill.id] : current.filter((id) => id !== skill.id))}
+                    />
+                    <span className="ui-min-w-0">
+                      <span className="st-label ui-block">{skill.name}{skill.installed ? ' · Already installed' : ''}</span>
+                      <span className="st-desc ui-block ui-break-words">{skill.description}</span>
                     </span>
                   </label>
                 ))}
               </div>
               <p className="st-hint">Installs skills and their files. Plugin hooks, MCP connections, and dependencies need separate setup.</p>
-              <button type="button" disabled={busy || !selected.length} className="st-btn st-btn-primary" onClick={() => void install()}>
-                Install {selected.length || ''}{selected.length === 1 ? ' skill' : ' skills'}
-              </button>
+              <div>
+                <button type="button" disabled={busy || !selected.length} className="st-btn st-btn-primary" onClick={() => void install()}>
+                  Install {selected.length || ''}{selected.length === 1 ? ' skill' : ' skills'}
+                </button>
+              </div>
             </fieldset>
           )}
-          {error && <p ref={errorRef} tabIndex={-1} role="alert" className="m-3 text-sm text-[var(--st-danger)]">{error}</p>}
-          {message && <p role="status" className="st-desc m-3">{message}</p>}
+          {error && <p ref={errorRef} tabIndex={-1} role="alert" className="ui-p-3 ui-text-control ui-danger-text">{error}</p>}
+          {message && <p role="status" className="st-desc ui-p-3">{message}</p>}
         </div>
       )}
     </SettingsCard>

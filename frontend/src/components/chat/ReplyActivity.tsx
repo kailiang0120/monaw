@@ -1,4 +1,4 @@
-import { BookOpen } from 'lucide-react'
+import { Icon } from '../ui/Icon'
 import type { Message, PlaybookRunProgress } from '../../hooks/useChat'
 import { isBrowserAction } from '../../lib/browserActivity'
 import { TurnChanges } from '../TurnChanges'
@@ -15,12 +15,12 @@ const PLAYBOOK_STATUS = {
 function PlaybookStatus({ run }: { run: PlaybookRunProgress }) {
   const interrupted = run.status === 'needs_review' || run.status === 'error'
   const step = interrupted && run.failedStep !== undefined ? ` at step ${run.failedStep + 1}` : ''
-  const tone = run.status === 'error' ? 'text-st-danger' : interrupted ? 'text-st-warn' : 'text-st-text-muted'
+  const tone = run.status === 'error' ? 'ui-danger-text' : interrupted ? 'ui-warn-text' : 'ui-ink-2'
   return (
-    <div role="status" aria-label="Playbook replay status" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-1 text-xs text-st-text-muted">
-      <BookOpen size={14} aria-hidden className={tone} />
-      <span className={`font-medium ${tone}`}>{PLAYBOOK_STATUS[run.status]}{step}</span>
-      {run.name && <span className="min-w-0 break-words">{run.name}</span>}
+    <div role="status" aria-label="Playbook replay status" className="ui-flex ui-wrap ui-center ui-gap-2 ui-py-1 ui-text-s ui-ink-2">
+      <Icon name="book" size={14} className={tone} />
+      <span className={`ui-font-medium ${tone}`}>{PLAYBOOK_STATUS[run.status]}{step}</span>
+      {run.name && <span className="ui-min-w-0 ui-break-words">{run.name}</span>}
       {run.match === 'semantic' && <span>Matched by meaning using the model.</span>}
       {run.healedSteps.length > 0 && (
         <span>
@@ -42,7 +42,7 @@ export function ReplyActivity({ message }: { message: Message }) {
   if (!playbook && !calls.length) return null
 
   return (
-    <div className="min-w-0 space-y-1">
+    <div className="ui-min-w-0 ui-stack-1">
       {playbook && <PlaybookStatus run={playbook} />}
       {calls.length > 0 && (
         <>

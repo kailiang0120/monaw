@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { RefreshCw, Trash2 } from 'lucide-react'
+import { Icon, Spinner } from '../../../components/ui/Icon'
 import { Disclosure, SettingsCard } from '../../../components/ui/Panel'
 import type { ObservabilitySummary } from '../../../lib/api/types'
 import { formatBytes } from '../../../lib/formatBytes'
@@ -36,23 +36,23 @@ export function ObservabilityOverview({
     <SettingsCard
       title="Overview"
       action={
-        <div className="flex items-center gap-1.5">
+        <div className="ui-flex ui-center ui-gap-2">
           <button
             type="button"
             onClick={onRefresh}
             disabled={loading || deletingData}
-            className="st-btn st-btn-ghost st-btn-sm"
+            className="st-btn st-btn-ghost"
           >
-            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+            {loading ? <Spinner size={12} /> : <Icon name="refresh" size={14} />}
             Refresh
           </button>
           <button
             type="button"
             onClick={onRequestDelete}
             disabled={loading || deletingData}
-            className="st-btn st-btn-danger st-btn-sm"
+            className="st-btn st-btn-danger"
           >
-            <Trash2 size={13} />
+            <Icon name="delete" size={14} />
             Delete Data
           </button>
         </div>
@@ -61,49 +61,33 @@ export function ObservabilityOverview({
       <div className="st-obs-stat-grid">
         <div className="st-obs-stat">
           <p className="st-hint">Total runs</p>
-          <p className="mt-1 text-lg font-semibold" style={{ color: 'var(--st-text)' }}>
-            {formatNumber(summary.total_runs)}
-          </p>
-          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--st-text-muted)' }}>
+          <p className="ui-mt-1 ui-text-l ui-font-strong ui-ink">{formatNumber(summary.total_runs)}</p>
+          <p className="ui-mt-1 ui-text-s ui-ink-2">
             {successRatePercent}% success
             {summary.failed_runs > 0 && (
-              <span style={{ color: 'var(--st-warn)' }}> · {formatNumber(summary.failed_runs)} failed</span>
+              <span className="ui-warn-text"> · {formatNumber(summary.failed_runs)} failed</span>
             )}
           </p>
         </div>
 
         <div className="st-obs-stat">
           <p className="st-hint">Total tokens</p>
-          <p className="mt-1 text-lg font-semibold" style={{ color: 'var(--st-text)' }}>
-            {formatNumber(summary.total_tokens)}
-          </p>
-          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--st-text-muted)' }}>
-            {formatCost(summary.estimated_cost_usd)} est.
-          </p>
+          <p className="ui-mt-1 ui-text-l ui-font-strong ui-ink">{formatNumber(summary.total_tokens)}</p>
+          <p className="ui-mt-1 ui-text-s ui-ink-2">{formatCost(summary.estimated_cost_usd)} est.</p>
         </div>
 
         <div className="st-obs-stat">
           <p className="st-hint">Avg duration</p>
-          <p className="mt-1 text-lg font-semibold" style={{ color: 'var(--st-text)' }}>
-            {formatDuration(summary.average_duration_ms)}
-          </p>
-          <p className="mt-0.5 text-[11px]" style={{ color: 'var(--st-text-muted)' }}>
-            per run
-          </p>
+          <p className="ui-mt-1 ui-text-l ui-font-strong ui-ink">{formatDuration(summary.average_duration_ms)}</p>
+          <p className="ui-mt-1 ui-text-s ui-ink-2">per run</p>
         </div>
 
         <div className="st-obs-stat">
           <p className="st-hint">Tool errors</p>
-          <p
-            className="mt-1 text-lg font-semibold"
-            style={{ color: summary.tool_error_count > 0 ? 'var(--st-warn)' : 'var(--st-text)' }}
-          >
+          <p className={`ui-mt-1 ui-text-l ui-font-strong ${summary.tool_error_count > 0 ? 'ui-warn-text' : 'ui-ink'}`}>
             {formatNumber(summary.tool_error_count)}
           </p>
-          <p
-            className="mt-0.5 text-[11px]"
-            style={{ color: droppedEvents > 0 ? 'var(--st-warn)' : 'var(--st-text-muted)' }}
-          >
+          <p className={`ui-mt-1 ui-text-s ${droppedEvents > 0 ? 'ui-warn-text' : 'ui-ink-2'}`}>
             {droppedEvents > 0 ? `${formatNumber(droppedEvents)} dropped` : 'across runs'}
           </p>
         </div>
@@ -111,13 +95,13 @@ export function ObservabilityOverview({
 
       <Disclosure
         className="st-divider-t"
-        summary={<span style={{ color: 'var(--st-text)' }}>Trends &amp; breakdown</span>}
-        trailing={<span className="st-hint tabular-nums">{formatBytes(storageBytes)} stored</span>}
-        summaryClassName="flex items-center justify-between gap-3 px-4 py-2.5 text-xs font-medium transition-colors hover:bg-st-hover"
-        contentClassName="st-divider-t space-y-4 p-4"
+        summary={<span className="ui-ink">Trends &amp; breakdown</span>}
+        trailing={<span className="st-hint ui-tabular">{formatBytes(storageBytes)} stored</span>}
+        summaryClassName="st-disclosure-summary"
+        contentClassName="st-divider-t ui-stack-4 ui-p-4"
         iconSize={14}
       >
-        <div className="st-grid-2 gap-4">
+        <div className="st-grid-2">
           <MiniChart
             title="Token usage"
             items={summary.token_usage_over_time.map((item) => ({
@@ -138,7 +122,7 @@ export function ObservabilityOverview({
           />
         </div>
 
-        <div className="st-grid-2 gap-4">
+        <div className="st-grid-2">
           <div className="st-grid-2-span">
             <RankList
               title="Model usage"
@@ -159,11 +143,11 @@ export function ObservabilityOverview({
           />
         </div>
 
-        <div className="st-divider-t flex flex-wrap items-center justify-between gap-2 pt-3 text-[11px]" style={{ color: 'var(--st-text-faint)' }}>
-          <span className="min-w-0 truncate" title={summary.storage_path || undefined}>
+        <div className="st-divider-t ui-flex ui-wrap ui-center ui-justify-between ui-gap-2 ui-text-s ui-ink-2" style={{ paddingTop: 'var(--space-3)' }}>
+          <span className="ui-min-w-0 ui-truncate" title={summary.storage_path || undefined}>
             {summary.storage_path || 'Storage path unavailable'}
           </span>
-          <span className="shrink-0 tabular-nums">
+          <span className="ui-shrink-0 ui-tabular">
             {formatNumber(summary.top_error_reasons.length)} error pattern{summary.top_error_reasons.length === 1 ? '' : 's'}
             {' · '}
             {formatNumber(droppedEvents)} dropped event{droppedEvents === 1 ? '' : 's'}
@@ -184,31 +168,26 @@ function MiniChart({
   max: number
 }) {
   return (
-    <div
-      className="rounded-lg border p-3"
-      style={{ borderColor: 'var(--st-border)', background: 'var(--st-surface-sunken)' }}
-    >
-      <p className="st-hint mb-2.5 font-medium">{title}</p>
+    <div className="ui-border ui-radius ui-bg-sunken ui-p-3">
+      <p className="st-hint ui-mb-2 ui-font-medium">{title}</p>
       {items.length === 0 ? (
-        <p className="py-5 text-center text-xs" style={{ color: 'var(--st-text-faint)' }}>No data yet.</p>
+        <p className="ui-py-4 ui-text-center ui-text-s ui-ink-2">No data yet.</p>
       ) : (
-        <div className="flex h-24 items-end gap-1.5">
+        <div className="ui-flex ui-end ui-gap-2" style={{ height: '6rem' }}>
           {items.map((item) => (
-            <div key={item.label} className="flex min-w-0 flex-1 flex-col items-center gap-1">
-              <div
-                className="flex h-16 w-full items-end overflow-hidden rounded"
-                style={{ background: 'var(--st-surface-muted)' }}
-              >
+            <div key={item.label} className="ui-col ui-min-w-0 ui-flex-1 ui-center ui-gap-1">
+              <div className="ui-flex ui-w-full ui-end ui-overflow-hidden" style={{ height: '4rem', borderRadius: 4, background: 'var(--line)' }}>
                 <div
-                  className="w-full rounded"
                   style={{
+                    width: '100%',
                     height: `${Math.max(6, (item.value / max) * 100)}%`,
-                    background: 'var(--st-accent)',
+                    background: 'var(--accent)',
+                    borderRadius: 4,
                   }}
                   title={`${item.label}: ${formatNumber(item.value)} ${item.caption || ''}`}
                 />
               </div>
-              <span className="truncate text-[10px] tabular-nums" style={{ color: 'var(--st-text-faint)' }}>{item.label}</span>
+              <span className="ui-truncate ui-tabular ui-ink-2" style={{ fontSize: 11 }}>{item.label}</span>
             </div>
           ))}
         </div>
@@ -226,32 +205,24 @@ function RankList({
 }) {
   const max = Math.max(1, ...items.map((item) => item.value))
   return (
-    <div
-      className="rounded-lg border p-3"
-      style={{ borderColor: 'var(--st-border)', background: 'var(--st-surface-sunken)' }}
-    >
-      <p className="st-hint mb-2.5 font-medium">{title}</p>
+    <div className="ui-border ui-radius ui-bg-sunken ui-p-3">
+      <p className="st-hint ui-mb-2 ui-font-medium">{title}</p>
       {items.length === 0 ? (
-        <p className="py-4 text-center text-xs" style={{ color: 'var(--st-text-faint)' }}>No data yet.</p>
+        <p className="ui-py-4 ui-text-center ui-text-s ui-ink-2">No data yet.</p>
       ) : (
-        <div className="space-y-2">
+        <div className="ui-stack-2">
           {items.map((item) => (
-            <div key={item.label} className="space-y-1">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="min-w-0 truncate" style={{ color: 'var(--st-text)' }}>{item.label}</span>
-                <span className="shrink-0 tabular-nums" style={{ color: 'var(--st-text-muted)' }}>
-                  {item.caption || formatNumber(item.value)}
-                </span>
+            <div key={item.label} className="ui-stack-1">
+              <div className="ui-flex ui-center ui-justify-between ui-gap-2 ui-text-s">
+                <span className="ui-min-w-0 ui-truncate ui-ink">{item.label}</span>
+                <span className="ui-shrink-0 ui-tabular ui-ink-2">{item.caption || formatNumber(item.value)}</span>
               </div>
-              <div
-                className="h-1.5 overflow-hidden rounded-full"
-                style={{ background: 'var(--st-surface-muted)' }}
-              >
+              <div className="ui-overflow-hidden ui-radius" style={{ height: 5, background: 'var(--line)' }}>
                 <div
-                  className="h-full rounded-full"
                   style={{
+                    height: '100%',
                     width: `${Math.max(4, (item.value / max) * 100)}%`,
-                    background: 'var(--st-accent)',
+                    background: 'var(--accent)',
                   }}
                 />
               </div>

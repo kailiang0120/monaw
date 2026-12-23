@@ -1,6 +1,4 @@
 import { useState } from 'react'
-import { AlertCircle } from 'lucide-react'
-
 import { Dropdown } from '../../components/Dropdown'
 import { ExecutionEnvironment } from '../../components/ExecutionEnvironment'
 import { Badge, Note, NumberRow, PageHeader, SettingRow, SettingsCard, SwitchRow } from '../../components/ui/Panel'
@@ -11,9 +9,7 @@ import { PAGE_COPY, SANDBOX_COPY } from './settingsCopy'
 type Sandbox = AgentSettings['sandbox']
 
 interface Props {
-  /** The draft's sandbox settings. */
   sandbox: Sandbox
-  /** Status under the saved settings; unsaved edits are not reflected. */
   status: SandboxStatus | null
   onChange: (updater: (sandbox: Sandbox) => Sandbox) => void
   onStatus: (status: SandboxStatus) => void
@@ -41,8 +37,7 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
   return (
     <>
       <PageHeader title={PAGE_COPY.sandbox.label} description={PAGE_COPY.sandbox.blurb} />
-      <div className="space-y-4">
-
+      <div className="ui-stack-4">
         <SettingsCard>
           <SwitchRow
             label="Allow shell commands"
@@ -108,29 +103,29 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
         </SettingsCard>
 
         {sandbox.mode === 'enforce' && !status?.backends?.docker?.available && (
-          <Note tone="warn" icon={AlertCircle}>{SANDBOX_COPY.enforceNeedsDocker}</Note>
+          <Note tone="warn" icon="error">{SANDBOX_COPY.enforceNeedsDocker}</Note>
         )}
 
         <SettingsCard title="Current status" description="Representative command under saved settings. Each actual command is classified again; unsaved changes are not applied.">
           <ExecutionEnvironment environment={status?.execution_environment} />
           <div className="st-row">
-            <div className="min-w-0">
+            <div className="ui-min-w-0">
               <p className="st-label">Representative backend</p>
-              <p className="st-desc mt-1">
+              <p className="st-desc ui-mt-1">
                 {status?.selected_backend || 'Checking…'} · {status?.isolation || 'unknown'} isolation
                 {status?.reason_code ? ` · ${status.reason_code}` : ''}
               </p>
               {status?.reason && (
-                <p className="st-desc mt-1">{status.reason}</p>
+                <p className="st-desc ui-mt-1">{status.reason}</p>
               )}
               {status?.fallback_backend && status.fallback_backend !== status.selected_backend && (
-                <p className="st-desc mt-1">
+                <p className="st-desc ui-mt-1">
                   PowerShell fallback: {status.fallback_backend} · {status.fallback_isolation}
                   {status.fallback_reason_code ? ` · ${status.fallback_reason_code}` : ''}
                 </p>
               )}
               {status?.python_import_support && status.python_import_support !== 'probed' && (
-                <p className="st-desc mt-1">
+                <p className="st-desc ui-mt-1">
                   Python imports: {status.python_import_support}
                   {status.python_import_detail ? ` · ${status.python_import_detail}` : ''}
                 </p>
@@ -149,9 +144,9 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
             const backendStatus = status?.backends?.[backend]
             return (
               <div key={backend} className="st-row">
-                <div className="min-w-0">
-                  <p className="st-label capitalize">{backend.replace('_', ' ')}</p>
-                  <p className="st-desc mt-1">
+                <div className="ui-min-w-0">
+                  <p className="st-label" style={{ textTransform: 'capitalize' }}>{backend.replace('_', ' ')}</p>
+                  <p className="st-desc ui-mt-1">
                     {backendStatus?.available ? `${backendStatus.security_label} isolation` : backendStatus?.reason || 'Checking…'}
                   </p>
                 </div>
@@ -172,7 +167,7 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
             onChange={(checked) => onChange((current) => ({ ...current, docker: { ...current.docker, enabled: checked } }))}
           />
           <SettingRow label="Container image" description={SANDBOX_COPY.dockerImage} wide>
-            <div className="flex w-full gap-2">
+            <div className="ui-flex ui-w-full ui-gap-2">
               <input
                 value={sandbox.docker.image}
                 aria-label="Container image"
@@ -181,18 +176,18 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
                   onChange((current) => ({ ...current, docker: { ...current.docker, image } }))
                 }}
                 placeholder="python:3.12-slim@sha256:…"
-                className="st-input min-w-0 flex-1 font-mono text-xs"
+                className="st-input ui-min-w-0 ui-flex-1 ui-mono"
               />
               <button
                 type="button"
-                className="st-btn st-btn-secondary"
+                className="st-btn st-btn-secondary ui-shrink-0"
                 disabled={resolvingDockerImage}
                 onClick={() => void resolveDockerImage()}
               >
                 {resolvingDockerImage ? 'Resolving…' : 'Resolve & pull'}
               </button>
             </div>
-            {dockerResolveMessage && <p className="st-desc mt-2">{dockerResolveMessage}</p>}
+            {dockerResolveMessage && <p className="st-desc ui-mt-2">{dockerResolveMessage}</p>}
           </SettingRow>
           <SwitchRow
             label="Read-only container"

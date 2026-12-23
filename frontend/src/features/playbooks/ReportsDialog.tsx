@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { CalendarClock, Download, History, MessageSquare, X } from 'lucide-react'
 import { DialogShell } from '../../components/ui/DialogShell'
+import { Icon } from '../../components/ui/Icon'
 import * as reports from '../../lib/api/reports'
 import type { WorkflowBinding } from '../../lib/api/types'
 import { ReportFindings } from './ReportFindings'
@@ -143,118 +143,127 @@ export function ReportsDialog({ workspace, initialBinding, initialDate, onSchedu
   }
 
   return <DialogShell ariaLabelledBy={id} onClose={() => { if (!busy) onClose() }} onBackdropClose={null}
-    className="flex max-h-[min(88vh,820px)] w-full max-w-3xl flex-col overflow-hidden">
-    <header className="st-divider-b flex shrink-0 items-center justify-between gap-3 px-5 py-4">
-      <div>
-        <h2 className="st-title focus:outline-none" id={id} ref={focusTarget} tabIndex={-1}>{headings[panel]}</h2>
-        <p className="st-desc mt-1">{selected ? selected.name + ' · v' + selected.version : 'Sellable inventory'} · Local only</p>
+    className="dialog-surface dialog-surface--wide">
+    <header className="dialog-header">
+      <div className="ui-min-w-0">
+        <h2 className="dialog-title" id={id} ref={focusTarget} tabIndex={-1}>{headings[panel]}</h2>
+        <p className="st-desc ui-mt-1">{selected ? selected.name + ' · v' + selected.version : 'Sellable inventory'} · Local only</p>
       </div>
-      <button type="button" onClick={onClose} disabled={busy} className="st-btn st-btn-ghost st-btn-icon" aria-label="Close comparison">
-        <X size={16} aria-hidden="true" />
+      <button type="button" onClick={onClose} disabled={busy} className="st-btn st-btn-icon ui-shrink-0" aria-label="Close comparison">
+        <Icon name="close" size={16} />
       </button>
     </header>
-    <div ref={scrollArea} className="st-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain scroll-pb-24 p-5" aria-busy={busy}>
-      {error && <p role="alert" className="mb-3 break-words text-sm text-st-danger">{error}</p>}
-      <fieldset disabled={busy} className="min-w-0">
+    <div
+      ref={scrollArea}
+      className="st-scroll ui-min-h-0 ui-flex-1 ui-overflow-y-auto ui-p-5"
+      style={{ overscrollBehavior: 'contain', scrollPaddingBottom: '6rem' }}
+      aria-busy={busy}
+    >
+      {error && <p role="alert" className="ui-mb-3 ui-break-words ui-text-control ui-danger-text">{error}</p>}
+      <fieldset disabled={busy} className="ui-min-w-0" style={{ border: 0, padding: 0, margin: 0 }}>
         <legend className="sr-only">{headings[panel]}</legend>
-        <div className="space-y-4">
-        {panel === 'inputs' && <form className="space-y-4" onSubmit={e => { e.preventDefault(); void run(day) }}>
-          <div className="flex flex-wrap items-center gap-2">
-            {([true, false] as const).map(sample => <button type="button" key={String(sample)}
-              className={'st-btn st-btn-sm ' + (!selected && config.sample === sample ? 'st-btn-secondary' : 'st-btn-ghost')}
-              aria-pressed={!selected && config.sample === sample} onClick={() => choose(undefined, sample)}>
-              {sample ? 'Two-day sample' : 'Local files'}
-            </button>)}
-            {versions.length > 0 && <select aria-label="Saved report workflows" name="version"
-              className="st-input ml-auto max-w-64" value={selected ? keyOf(selected) : ''}
-              onChange={event => choose(versions.find(v => keyOf(v) === event.target.value))}>
-              <option value="">Saved workflows…</option>
-              {versions.map(v => <option key={keyOf(v)} value={keyOf(v)}>{v.name} · v{v.version}{v.config.sample ? ' (sample)' : ''}</option>)}
-            </select>}
-          </div>
-          <ReportSources config={config} day={day} setDay={setDay} onChange={setConfig} />
-          {selected && <p className="st-desc">{changed ? 'Draft changes need a new trial. ' : ''}
-            {Object.keys(config.rules).length} remembered rules. Changes to either source require fresh confirmation.
-          </p>}
-          <div className="flex flex-wrap items-center gap-2">
-            {selected && <>
-              <button type="button" className="st-btn st-btn-secondary" onClick={() => void perform(async () => {
-                setRuns(await reports.history(selected.workflow_id))
-                setPanel('history')
-              })}><History size={14} aria-hidden="true" />History</button>
-              <button type="button" className="st-btn st-btn-ghost" onClick={() => setPanel('delete')}>Delete workflow</button>
-            </>}
-            <button type="submit" className="st-btn st-btn-primary ml-auto">{config.sample ? 'Compare reports' : 'Compare and save CSV'}</button>
-          </div>
-        </form>}
-        {panel === 'history' && <div className="space-y-2">
-          {runs.map(run => <button key={run.id} type="button" className="st-nav-item text-left"
-            onClick={() => void perform(async () => { setResult(await reports.loadResult(run.id)); setPanel('snapshot') })}>
-            {run.summary}
-          </button>)}
-          <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Back to inputs</button>
-        </div>}
-        {result && (panel === 'results' || panel === 'snapshot') && <>
-          {saved && <p role="status" className="st-label">Saved version {selected?.version}. Existing schedules keep their current version.</p>}
-          <ReportFindings result={result} decide={decide} readOnly={panel === 'snapshot'}>
-            {exportRun?.source === 'desktop' && <ReportExportRecovery key={result.id} run={exportRun}
-              undone={result.output_undone} setBusy={setBusy}
-              onUndone={() => setResult(current => current?.id === result.id ? { ...current, output_undone: true } : current)} />}
-          </ReportFindings>
-          <div className="sticky bottom-0 -mx-1 flex flex-wrap items-center gap-2 rounded-lg bg-st-surface px-1 py-1">
-            <button type="button" className="st-btn st-btn-ghost" onClick={() => void perform(() => reports.download(result))}>
-              <Download size={14} aria-hidden="true" />Download CSV
-            </button>
-            {exportRun?.conversation_id && onOpenExportChat && <button type="button" className="st-btn st-btn-ghost"
-              onClick={() => onOpenExportChat(exportRun.conversation_id)}>
-              <MessageSquare size={14} aria-hidden="true" />Open export chat
-            </button>}
-            {panel === 'snapshot' ? <button type="button" className="st-btn st-btn-secondary ml-auto" onClick={() => setPanel('history')}>Back to history</button>
-              : <>
-                <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Change inputs</button>
-                {config.sample && day === sampleDates[0] &&
-                  <button type="button" className="st-btn st-btn-secondary" onClick={() => void run(sampleDates[1])}>Run day 2</button>}
-                {result.one_off ? <button type="button" className="st-btn st-btn-primary ml-auto" onClick={() => void run(day)}>Retest without one-time rules</button>
-                  : (!selected || changed) && latest ?
-                    <button type="button" className="st-btn st-btn-primary ml-auto" onClick={() => setPanel('save')}>{selected ? 'Save new version' : 'Save as workflow'}</button>
-                    : selected?.schedule_ready && !changed && !config.sample && onSchedule &&
-                    <button type="button" className="st-btn st-btn-primary ml-auto" onClick={() => onSchedule(selected)}>
-                      <CalendarClock size={14} aria-hidden="true" />Schedule
-                    </button>}
+        <div className="ui-stack-4">
+          {panel === 'inputs' && <form className="ui-stack-4" onSubmit={e => { e.preventDefault(); void run(day) }}>
+            <div className="ui-flex ui-wrap ui-center ui-gap-2">
+              {([true, false] as const).map(sample => <button type="button" key={String(sample)}
+                className={'st-btn st-btn-sm ' + (!selected && config.sample === sample ? 'st-btn-secondary' : 'st-btn-ghost')}
+                aria-pressed={!selected && config.sample === sample} onClick={() => choose(undefined, sample)}>
+                {sample ? 'Two-day sample' : 'Local files'}
+              </button>)}
+              {versions.length > 0 && <select aria-label="Saved report workflows" name="version"
+                className="st-input ui-ml-auto" style={{ maxWidth: '16rem' }} value={selected ? keyOf(selected) : ''}
+                onChange={event => choose(versions.find(v => keyOf(v) === event.target.value))}>
+                <option value="">Saved workflows…</option>
+                {versions.map(v => <option key={keyOf(v)} value={keyOf(v)}>{v.name} · v{v.version}{v.config.sample ? ' (sample)' : ''}</option>)}
+              </select>}
+            </div>
+            <ReportSources config={config} day={day} setDay={setDay} onChange={setConfig} />
+            {selected && <p className="st-desc">{changed ? 'Draft changes need a new trial. ' : ''}
+              {Object.keys(config.rules).length} remembered rules. Changes to either source require fresh confirmation.
+            </p>}
+            <div className="ui-flex ui-wrap ui-center ui-gap-2">
+              {selected && <>
+                <button type="button" className="st-btn st-btn-secondary" onClick={() => void perform(async () => {
+                  setRuns(await reports.history(selected.workflow_id))
+                  setPanel('history')
+                })}><Icon name="history" size={14} />History</button>
+                <button type="button" className="st-btn st-btn-ghost" onClick={() => setPanel('delete')}>Delete workflow</button>
               </>}
-          </div>
-          {panel === 'results' && !latest && <p className="st-desc">Select the latest version to save changes.</p>}
-          {panel === 'results' && selected && !changed && !config.sample && !selected.schedule_ready &&
-            <p className="st-desc">Change the business date and test a second batch to enable scheduling.</p>}
-          {panel === 'results' && result.one_off && <p className="st-desc">One-time rules expire when you change batches. Retest the saved rules before creating a version.</p>}
-        </>}
-        {panel === 'save' && result && <form className="space-y-4" onSubmit={e => { e.preventDefault(); void save() }}>
-          <label className="st-label block" htmlFor={id + 'name'}>Workflow name *
-            <input id={id + 'name'} name="name" className="st-input mt-1" required maxLength={120} value={name} onChange={e => setName(e.target.value)} />
-          </label>
-          <ol className="st-desc list-decimal space-y-2 break-words pl-5">
-            {config.steps.map(step => <li key={step}>{steps[step]}</li>)}
-          </ol>
-          <p className="st-hint">The workflow stores source settings and rules. Each run reads the files again. Results and source rows stay in local history.</p>
-          <div className="flex justify-end gap-2">
-            <button type="button" className="st-btn st-btn-secondary" onClick={() => setPanel('results')}>Back</button>
-            <button type="submit" className="st-btn st-btn-primary">Save version {(selected?.version ?? 0) + 1}</button>
-          </div>
-        </form>}
-        {panel === 'delete' && selected && <>
-          <p className="st-desc">Delete every version and the local run history for {selected.name}? Scheduled runs will stop with an error. CSV files stay on disk.</p>
-          <div className="flex justify-end gap-2">
-            <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Cancel</button>
-            <button type="button" className="st-btn st-btn-danger" onClick={() => void perform(async () => {
-              await reports.deleteWorkflow(selected.workflow_id)
-              setVersions(versions.filter(v => v.workflow_id !== selected.workflow_id))
-              choose()
-            })}>Delete all versions</button>
-          </div>
-        </>}
+              <button type="submit" className="st-btn st-btn-primary ui-ml-auto">{config.sample ? 'Compare reports' : 'Compare and save CSV'}</button>
+            </div>
+          </form>}
+          {panel === 'history' && <div className="ui-stack-2">
+            {runs.map(run => <button key={run.id} type="button" className="dialog-list-item ui-w-full ui-text-left ui-text-control ui-ink"
+              style={{ cursor: 'pointer' }}
+              onClick={() => void perform(async () => { setResult(await reports.loadResult(run.id)); setPanel('snapshot') })}>
+              {run.summary}
+            </button>)}
+            <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Back to inputs</button>
+          </div>}
+          {result && (panel === 'results' || panel === 'snapshot') && <>
+            {saved && <p role="status" className="st-label">Saved version {selected?.version}. Existing schedules keep their current version.</p>}
+            <ReportFindings result={result} decide={decide} readOnly={panel === 'snapshot'}>
+              {exportRun?.source === 'desktop' && <ReportExportRecovery key={result.id} run={exportRun}
+                undone={result.output_undone} setBusy={setBusy}
+                onUndone={() => setResult(current => current?.id === result.id ? { ...current, output_undone: true } : current)} />}
+            </ReportFindings>
+            <div
+              className="ui-flex ui-wrap ui-center ui-gap-2 ui-bg-ground ui-py-2 ui-border-t"
+              style={{ position: 'sticky', bottom: 0 }}
+            >
+              <button type="button" className="st-btn st-btn-ghost" onClick={() => void perform(() => reports.download(result))}>
+                <Icon name="download" size={14} />Download CSV
+              </button>
+              {exportRun?.conversation_id && onOpenExportChat && <button type="button" className="st-btn st-btn-ghost"
+                onClick={() => onOpenExportChat(exportRun.conversation_id)}>
+                <Icon name="chat" size={14} />Open export chat
+              </button>}
+              {panel === 'snapshot' ? <button type="button" className="st-btn st-btn-secondary ui-ml-auto" onClick={() => setPanel('history')}>Back to history</button>
+                : <>
+                  <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Change inputs</button>
+                  {config.sample && day === sampleDates[0] &&
+                    <button type="button" className="st-btn st-btn-secondary" onClick={() => void run(sampleDates[1])}>Run day 2</button>}
+                  {result.one_off ? <button type="button" className="st-btn st-btn-primary ui-ml-auto" onClick={() => void run(day)}>Retest without one-time rules</button>
+                    : (!selected || changed) && latest ?
+                      <button type="button" className="st-btn st-btn-primary ui-ml-auto" onClick={() => setPanel('save')}>{selected ? 'Save new version' : 'Save as workflow'}</button>
+                      : selected?.schedule_ready && !changed && !config.sample && onSchedule &&
+                      <button type="button" className="st-btn st-btn-primary ui-ml-auto" onClick={() => onSchedule(selected)}>
+                        <Icon name="calendar" size={14} />Schedule
+                      </button>}
+                </>}
+            </div>
+            {panel === 'results' && !latest && <p className="st-desc">Select the latest version to save changes.</p>}
+            {panel === 'results' && selected && !changed && !config.sample && !selected.schedule_ready &&
+              <p className="st-desc">Change the business date and test a second batch to enable scheduling.</p>}
+            {panel === 'results' && result.one_off && <p className="st-desc">One-time rules expire when you change batches. Retest the saved rules before creating a version.</p>}
+          </>}
+          {panel === 'save' && result && <form className="ui-stack-4" onSubmit={e => { e.preventDefault(); void save() }}>
+            <label className="st-label ui-block" htmlFor={id + 'name'}>Workflow name *
+              <input id={id + 'name'} name="name" className="st-input ui-mt-1" required maxLength={120} value={name} onChange={e => setName(e.target.value)} />
+            </label>
+            <ol className="st-desc ui-stack-2 ui-break-words" style={{ listStyle: 'decimal', paddingLeft: '1.25rem', margin: 0 }}>
+              {config.steps.map(step => <li key={step}>{steps[step]}</li>)}
+            </ol>
+            <p className="st-hint">The workflow stores source settings and rules. Each run reads the files again. Results and source rows stay in local history.</p>
+            <div className="ui-flex ui-justify-end ui-gap-2">
+              <button type="button" className="st-btn st-btn-secondary" onClick={() => setPanel('results')}>Back</button>
+              <button type="submit" className="st-btn st-btn-primary">Save version {(selected?.version ?? 0) + 1}</button>
+            </div>
+          </form>}
+          {panel === 'delete' && selected && <>
+            <p className="st-desc">Delete every version and the local run history for {selected.name}? Scheduled runs will stop with an error. CSV files stay on disk.</p>
+            <div className="ui-flex ui-justify-end ui-gap-2">
+              <button type="button" className="st-btn st-btn-secondary" onClick={edit}>Cancel</button>
+              <button type="button" className="st-btn st-btn-danger" onClick={() => void perform(async () => {
+                await reports.deleteWorkflow(selected.workflow_id)
+                setVersions(versions.filter(v => v.workflow_id !== selected.workflow_id))
+                choose()
+              })}>Delete all versions</button>
+            </div>
+          </>}
         </div>
       </fieldset>
-      {busy && <p role="status" className="st-desc mt-3">Working locally…</p>}
+      {busy && <p role="status" className="st-desc ui-mt-3">Working locally…</p>}
     </div>
   </DialogShell>
 }

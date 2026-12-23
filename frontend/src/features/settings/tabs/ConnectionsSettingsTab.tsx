@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RotateCcw } from 'lucide-react'
+import { Icon, Spinner } from '../../../components/ui/Icon'
 import { Badge, Note, PageHeader, SettingsCard, StackedRow } from '../../../components/ui/Panel'
 import type { OpenAIAccountStatus } from '../../../lib/api/settings'
 import type { AgentSettings, ModelOptions } from '../../../lib/api/types'
@@ -26,14 +26,12 @@ function accountResetTime(timestamp: number | null): string {
   return `Resets ${new Date(timestamp * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
 }
 
-/** Model names for one provider, typed as a comma-separated list. */
 function CustomModelsRow({ label, hint, names, onChange }: {
   label: string
   hint: string
   names: string[]
   onChange: (names: string[]) => void
 }) {
-  // Kept as typed, so a trailing comma or space survives until the next name.
   const [text, setText] = useState(names.join(', '))
   return (
     <StackedRow label={label} description={hint || undefined}>
@@ -104,7 +102,7 @@ export function ConnectionsSettingsTab({
   return (
     <>
       <PageHeader title={PAGE_COPY.apiKeys.label} />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard
           title="OpenAI account"
           description="Use your ChatGPT paid plan for Monaw’s model requests, instead of an API key."
@@ -116,7 +114,7 @@ export function ConnectionsSettingsTab({
             </Badge>
           }
         >
-          <div className="flex flex-wrap items-center gap-3 p-4">
+          <div className="ui-flex ui-wrap ui-center ui-gap-3 ui-p-4">
             {openaiAccount?.connected && openaiAccount.plan_usage !== false ? (
               <>
                 <button type="button" className="st-btn st-btn-secondary" disabled={openaiAccountBusy} onClick={onSignOutOpenAI}>
@@ -124,7 +122,7 @@ export function ConnectionsSettingsTab({
                 </button>
                 {openaiAccount.limits?.length ? (
                   <button type="button" className="st-btn st-btn-ghost" disabled={refreshingOpenAIUsage} onClick={onRefreshOpenAIUsage}>
-                    <RotateCcw size={13} className={refreshingOpenAIUsage ? 'animate-spin' : ''} />
+                    {refreshingOpenAIUsage ? <Spinner size={12} /> : <Icon name="undo" size={14} />}
                     Refresh usage
                   </button>
                 ) : openaiAccount.usage_url ? (
@@ -147,36 +145,43 @@ export function ConnectionsSettingsTab({
               <a className="st-btn st-btn-secondary" href={openaiAccountAuthUrl} target="_blank" rel="noopener noreferrer">Open sign-in page</a>
             )}
             {openaiAccountError && (
-              <div role="alert" className="w-full">
+              <div role="alert" className="ui-w-full">
                 <Note tone="danger">{openaiAccountError}</Note>
               </div>
             )}
           </div>
           {openaiAccount?.connected && (
-            <div className="px-4 pb-4">
+            <div className="ui-px-4" style={{ paddingBottom: 'var(--space-4)' }}>
               {openaiAccount.limits?.length ? (
-                <div className="st-grid-2 gap-2">
+                <div className="st-grid-2">
                   {openaiAccount.limits.map((limit) => {
                     const remaining = limit.used_percent == null
                       ? null
                       : Math.max(0, Math.round(100 - limit.used_percent))
                     return (
                       <div className="st-usage-window" key={`${limit.limit_id}-${limit.window}`}>
-                        <div className="flex items-center justify-between gap-3">
+                        <div className="ui-flex ui-center ui-justify-between ui-gap-3">
                           <span className="st-label">
                             {openaiAccount.limits.some((other) => other.limit_id !== limit.limit_id) ? `${limit.limit_name} · ` : ''}
                             {accountUsageWindowLabel(limit.window_duration_mins, limit.window)}
                           </span>
-                          <strong className="text-xs font-semibold tabular-nums" style={{ color: 'var(--st-accent-text)' }}>
+                          <strong className="ui-text-s ui-font-strong ui-tabular ui-accent-text">
                             {remaining == null ? '—' : `${remaining}% left`}
                           </strong>
                         </div>
                         {remaining != null && (
-                          <div className="st-usage-track" role="progressbar" aria-label={accountUsageWindowLabel(limit.window_duration_mins, limit.window)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={remaining}>
+                          <div
+                            className="st-usage-track"
+                            role="progressbar"
+                            aria-label={accountUsageWindowLabel(limit.window_duration_mins, limit.window)}
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={remaining}
+                          >
                             <div className="st-usage-fill" style={{ width: `${remaining}%` }} />
                           </div>
                         )}
-                        <p className="st-hint mt-2 tabular-nums">{accountResetTime(limit.resets_at)}</p>
+                        <p className="st-hint ui-mt-2 ui-tabular">{accountResetTime(limit.resets_at)}</p>
                       </div>
                     )
                   })}
@@ -189,7 +194,7 @@ export function ConnectionsSettingsTab({
         </SettingsCard>
 
         <SettingsCard>
-          <div className="p-4">
+          <div className="ui-p-4">
             <ConnectionPortalPanel
               selectedPortal={activeConnectionPortal}
               values={connectionSecretValues}
@@ -215,10 +220,7 @@ export function ConnectionsSettingsTab({
               </Badge>
             }
           >
-            <StackedRow
-              label="Allowed user IDs"
-              description="Numeric IDs, separated by commas."
-            >
+            <StackedRow label="Allowed user IDs" description="Numeric IDs, separated by commas.">
               <input
                 value={draft.telegram_allowed_user_ids}
                 aria-label="Allowed user IDs"
@@ -230,10 +232,7 @@ export function ConnectionsSettingsTab({
                 className="st-input"
               />
             </StackedRow>
-            <StackedRow
-              label="Allowed chat IDs"
-              description="Group IDs usually start with -100."
-            >
+            <StackedRow label="Allowed chat IDs" description="Group IDs usually start with -100.">
               <input
                 value={draft.telegram_allowed_chat_ids}
                 aria-label="Allowed chat IDs"

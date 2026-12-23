@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { Icon } from '../../../components/ui/Icon'
 import type { ObservabilityRun } from '../../../lib/api/types'
 import { formatDuration, formatNumber, shortId, statusDotClass } from './format'
 
@@ -35,22 +35,22 @@ export function ObservabilityRunsList({
 
   if (runs.length === 0 && !loading) {
     return (
-      <div className="st-card px-4 py-10 text-center">
-        <p className="st-desc mx-auto">No traces recorded yet.</p>
+      <div className="st-card ui-p-5 ui-text-center">
+        <p className="st-desc ui-mx-auto">No traces recorded yet.</p>
       </div>
     )
   }
 
   return (
     <div className="st-card">
-      <div className="st-card-head flex items-center justify-between gap-3">
+      <div className="st-card-head">
         <h4 className="st-label">Recent runs</h4>
         {!selectedRunId && runs.length > 0 && (
           <span className="st-hint">Select a run to inspect</span>
         )}
       </div>
       <div
-        className="max-h-[420px] overflow-auto"
+        style={{ maxHeight: 420, overflow: 'auto' }}
         onScroll={virtualized ? (event) => setScrollTop(event.currentTarget.scrollTop) : undefined}
       >
         {topPadding > 0 && <div aria-hidden style={{ height: topPadding }} />}
@@ -62,38 +62,35 @@ export function ObservabilityRunsList({
             onClick={() => onSelect(run.run_id)}
             className="st-obs-row"
           >
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
+            <div className="ui-min-w-0 ui-flex-1">
+              <div className="ui-flex ui-center ui-gap-2">
                 <span className={statusDotClass(run.status)} aria-hidden="true" />
-                <span className="st-label truncate">{run.user_message || '(empty message)'}</span>
+                <span className="st-label ui-truncate">{run.user_message || '(empty message)'}</span>
               </div>
-              <div
-                className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-3.5 text-[11px]"
-                style={{ color: 'var(--st-text-muted)' }}
-              >
+              <div className="ui-mt-1 ui-flex ui-wrap ui-center ui-gap-2 ui-text-s ui-ink-2" style={{ paddingLeft: '0.9rem' }}>
                 <span>{run.status || '-'}</span>
                 <span>·</span>
                 <span>{run.source || '-'}</span>
                 <span>·</span>
-                <span className="truncate">{run.provider || '-'} / {run.model || '-'}</span>
+                <span className="ui-truncate">{run.provider || '-'} / {run.model || '-'}</span>
                 <span>·</span>
-                <span className="font-mono" style={{ color: 'var(--st-text-faint)' }}>{shortId(run.run_id)}</span>
+                <span className="ui-mono">{shortId(run.run_id)}</span>
                 {run.failure_reason && (
                   <>
                     <span>·</span>
-                    <span className="truncate" style={{ color: 'var(--st-warn)' }}>{run.failure_reason}</span>
+                    <span className="ui-truncate ui-warn-text">{run.failure_reason}</span>
                   </>
                 )}
               </div>
             </div>
 
-            <div className="st-hint flex shrink-0 items-center gap-3 text-[11px] tabular-nums">
+            <div className="st-hint ui-flex ui-shrink-0 ui-center ui-gap-3 ui-tabular">
               <span>{formatDuration(run.duration_ms)}</span>
               <span>{formatNumber(run.total_tokens)} tok</span>
-              <span style={run.tool_error_count ? { color: 'var(--st-warn)' } : undefined}>
+              <span className={run.tool_error_count ? 'ui-warn-text' : undefined}>
                 {run.tool_count}{run.tool_error_count ? `/${run.tool_error_count}` : ''} tools
               </span>
-              <ChevronRight size={14} aria-hidden="true" />
+              <Icon name="chevron-right" size={14} />
             </div>
           </button>
         ))}

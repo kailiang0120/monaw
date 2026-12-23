@@ -1,4 +1,4 @@
-import { AlertTriangle } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import type { ExecutionEnvironment as Environment } from '../lib/api/types'
 
 const HOST_BACKENDS = new Set(['local_direct', 'local_restricted'])
@@ -21,23 +21,23 @@ export function ExecutionEnvironment({ environment }: { environment?: Environmen
   const onHost = runsOnHost(environment)
   return (
     <div
-      className={`my-2 space-y-1 rounded-lg border p-2 text-[11px] leading-relaxed text-st-text-muted ${onHost ? 'border-st-warn-border bg-st-warn-soft' : 'border-st-border'}`}
+      className={`action-card ui-stack-1 ui-text-s ui-ink-2 ${onHost ? 'action-card--warn' : ''}`.trim()}
       aria-label="Execution environment"
     >
-      <p className={`flex items-start gap-1.5 font-semibold ${onHost ? 'text-st-warn' : ''}`}>
-        {onHost && <AlertTriangle size={12} className="mt-0.5 shrink-0 text-st-warn" aria-hidden />}
+      <p className={`ui-flex ui-start ui-gap-2 ui-font-strong ${onHost ? 'ui-warn-text' : 'ui-ink'}`}>
+        {onHost && <Icon name="warning" size={12} className="ui-shrink-0 ui-warn-text" style={{ marginTop: '3px' }} />}
         <span>{environment.summary}</span>
       </p>
       <p>Backend: {environment.backend}{environment.shell ? ` · ${environment.shell}` : ''}</p>
-      {environment.image && <p className="break-all">Image: {environment.image}</p>}
-      {environment.workspace && <p className="break-all">Workspace: {environment.workspace}</p>}
+      {environment.image && <p className="ui-break-all">Image: {environment.image}</p>}
+      {environment.workspace && <p className="ui-break-all">Workspace: {environment.workspace}</p>}
       {environment.execution_workspace !== environment.workspace && <p>Runs in: {environment.execution_workspace}</p>}
       <p>{environment.filesystem}</p>
       <p>{environment.network}</p>
       <p>{environment.writes}</p>
-      <p className={environment.always_ask || environment.user_review_only ? 'text-st-warn' : ''}>{approvalText(environment)}</p>
+      <p className={environment.always_ask || environment.user_review_only ? 'ui-warn-text' : undefined}>{approvalText(environment)}</p>
       {environment.reason && <p>{environment.reason}</p>}
-      <p className="text-st-text-muted">{environment.scope}</p>
+      <p className="ui-ink-2">{environment.scope}</p>
     </div>
   )
 }

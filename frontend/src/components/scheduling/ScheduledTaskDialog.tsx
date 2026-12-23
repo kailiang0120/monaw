@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { actionErrorMessage } from '../../hooks/useItemActions'
 import { useDiscardPrompt } from '../../hooks/useDiscardPrompt'
-import { AlertCircle, Clock, Play, X } from 'lucide-react'
 import { DialogShell, DiscardConfirmBar } from '../ui/DialogShell'
+import { Icon } from '../ui/Icon'
 import {
   createScheduledTask,
   fetchTelegramChats,
@@ -271,34 +271,37 @@ export function ScheduledTaskDialog({
       ariaLabel={task ? 'Edit scheduled task' : 'New scheduled task'}
       onClose={requestClose}
       onEscape={() => (confirmDiscard ? keepEditing() : requestClose())}
-      className="flex min-h-0 max-h-full w-full max-w-2xl flex-col overflow-hidden"
+      className="dialog-surface"
     >
-      <header className="st-divider-b flex shrink-0 items-center justify-between gap-3 px-5 py-4">
-        <div className="flex items-center gap-3">
+      <header className="dialog-header">
+        <div className="ui-flex ui-center ui-gap-3">
           <div
-            className="flex h-9 w-9 items-center justify-center rounded-lg"
-            style={{ background: 'var(--st-accent-soft)', color: 'var(--st-accent-text)' }}
+            className="ui-flex ui-center ui-justify-center ui-radius ui-shrink-0"
+            style={{ width: 36, height: 36, background: 'var(--accent-soft)', color: 'var(--accent)' }}
           >
-            <Clock size={16} />
+            <Icon name="clock" size={16} />
           </div>
           <div>
-            <h2 className="st-title">{task ? 'Edit scheduled task' : 'New scheduled task'}</h2>
+            <h2 className="dialog-title">{task ? 'Edit scheduled task' : 'New scheduled task'}</h2>
           </div>
         </div>
         <button
           type="button"
           onClick={requestClose}
-          className="st-btn st-btn-ghost st-btn-icon shrink-0"
+          className="st-btn st-btn-icon ui-shrink-0"
           aria-label="Close"
         >
-          <X size={15} />
+          <Icon name="close" size={15} />
         </button>
       </header>
 
-      <div className="st-scroll min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
+      <div
+        className="st-scroll ui-min-h-0 ui-flex-1 ui-stack-4 ui-overflow-y-auto ui-p-4"
+        style={{ overscrollBehavior: 'contain' }}
+      >
         <SettingsCard>
           <StackedRow label="Run">
-            <div className="flex gap-2">
+            <div className="ui-flex ui-gap-2">
               <button type="button" aria-pressed={!workflowMode} className={'st-btn ' + (!workflowMode ? 'st-btn-secondary' : 'st-btn-ghost')}
                 onClick={() => setWorkflowMode(false)}>Prompt task</button>
               <button type="button" aria-pressed={workflowMode} className={'st-btn ' + (workflowMode ? 'st-btn-secondary' : 'st-btn-ghost')}
@@ -311,32 +314,32 @@ export function ScheduledTaskDialog({
               <option value="" disabled>Select a version</option>
               {versions.map((v, i) => <option key={v.workflow_id + '/' + v.version} value={i}>{v.name} · v{v.version}</option>)}
             </select>
-            {!selected && <p className="st-desc">Save a local file comparison in Report workflows and verify two business dates, then select a version.</p>}
+            {!selected && <p className="st-desc ui-mt-1">Save a local file comparison in Report workflows and verify two business dates, then select a version.</p>}
             {binding && selected && <>
-              <p className="st-desc break-all">{selected.config.workspace_dir}</p>
-              <label className="st-label block">Days before the scheduled date
-                <input type="number" min="0" max="31" step="1" className="st-input" value={-binding.date_offset}
+              <p className="st-desc ui-mt-1 ui-break-all">{selected.config.workspace_dir}</p>
+              <label className="st-label ui-mt-2 ui-block">Days before the scheduled date
+                <input type="number" min="0" max="31" step="1" className="st-input ui-mt-1" value={-binding.date_offset}
                   onChange={e => setBinding({ ...binding, date_offset: -Number(e.target.value) })} />
               </label>
-              <p className="st-desc break-words">{previewDate ? 'Expected on ' + previewDate + ' · ' +
+              <p className="st-desc ui-mt-1 ui-break-words">{previewDate ? 'Expected on ' + previewDate + ' · ' +
                 resolveName(selected.config.shop.path, previewDate) + ' / ' + resolveName(selected.config.warehouse.path, previewDate)
                 : 'Choose a valid time to preview filenames.'}</p>
-              <p className="st-hint">Runs locally without a model. Unattended writes require a permitted output folder inside the Monaw workspace without approval prompts.</p>
+              <p className="st-hint ui-mt-1">Runs locally without a model. Unattended writes require a permitted output folder inside the Monaw workspace without approval prompts.</p>
             </>}
           </StackedRow> : <>
-          <StackedRow label="Workspace">
-            <FolderInput
-              ariaLabel="Workspace"
-              value={workspaceDir}
-              placeholder="Default workspace"
-              disabled={saving}
-              mono={false}
-              showBrowseWithoutElectron
-              browseAriaLabel="Choose scheduled task folder"
-              onChoosingChange={setChoosingWorkspace}
-              onChange={setWorkspaceDir}
-            />
-          </StackedRow>
+            <StackedRow label="Workspace">
+              <FolderInput
+                ariaLabel="Workspace"
+                value={workspaceDir}
+                placeholder="Default workspace"
+                disabled={saving}
+                mono={false}
+                showBrowseWithoutElectron
+                browseAriaLabel="Choose scheduled task folder"
+                onChoosingChange={setChoosingWorkspace}
+                onChange={setWorkspaceDir}
+              />
+            </StackedRow>
             <div className="st-row-stacked">
               <ModelPicker label="Scheduled task model" value={pinnedModel} catalog={modelOptions}
                 loading={modelCatalogStatus === 'loading'} onRetry={() => { void refreshModelCatalog(true) }}
@@ -344,124 +347,125 @@ export function ScheduledTaskDialog({
                 onChange={(selection) => { setPinnedModel(selection); setFollowDefaultModel(false) }} />
             </div>
           </>}
-            <StackedRow label="Title">
-              <input
-                value={title}
-                aria-label="Title"
-                onChange={(e) => {
-                  titleTouched.current = true
-                  setTitle(e.target.value)
-                }}
-                className="st-input"
-                placeholder="Morning briefing"
-              />
-            </StackedRow>
-            {!workflowMode && <StackedRow label="Prompt">
-              <textarea
-                value={prompt}
-                aria-label="Prompt"
-                onChange={(e) => setPrompt(e.target.value)}
-                rows={5}
-                className="st-input min-h-[100px] resize-y font-mono leading-relaxed"
-                placeholder="Summarise my unread emails and list today's calendar."
-              />
-            </StackedRow>}
-          </SettingsCard>
-
-          <SettingsCard title="When to run">
-            <div className="p-4">
-              <ScheduleEditor
-                scheduleKind={scheduleKind}
-                cronExpr={cronExpr}
-                intervalSeconds={intervalSeconds}
-                runAt={runAt}
-                timezone={timezone}
-                onScheduleKindChange={setScheduleKind}
-                onCronExprChange={setCronExpr}
-                onIntervalSecondsChange={setIntervalSecs}
-                onRunAtChange={setRunAt}
-                onTimezoneChange={setTimezone}
-              />
-            </div>
-          </SettingsCard>
-
-          <SettingsCard title="Where the results go">
-            <SwitchRow
-              label="Keep all runs in one conversation"
-              description="Every run continues the same chat, so the agent can see what happened last time. Off means each run starts fresh with no memory of previous runs."
-              checked={reuseConversation}
-              onChange={setReuseConversation}
+          <StackedRow label="Title">
+            <input
+              value={title}
+              aria-label="Title"
+              onChange={(e) => {
+                titleTouched.current = true
+                setTitle(e.target.value)
+              }}
+              className="st-input"
+              placeholder="Morning briefing"
             />
-            <SwitchRow
-              label="Send the result to Telegram"
-              description={workflowMode ? 'Send only new stockouts and issues requiring attention.' : 'Also delivers each finished run to a Telegram chat. Needs a bot token saved under Settings → Connections.'}
-              checked={notifyTelegram}
-              onChange={setNotifyTelegram}
+          </StackedRow>
+          {!workflowMode && <StackedRow label="Prompt">
+            <textarea
+              value={prompt}
+              aria-label="Prompt"
+              onChange={(e) => setPrompt(e.target.value)}
+              rows={5}
+              className="st-input ui-mono"
+              style={{ minHeight: 100, resize: 'vertical', lineHeight: 'var(--leading)' }}
+              placeholder="Summarise my unread emails and list today's calendar."
             />
-            {notifyTelegram && (
-              <StackedRow
-                label="Telegram chat"
-                description="Which conversation the result is delivered to."
-                action={
-                  <button type="button" onClick={fillTelegramChat} className="st-btn st-btn-ghost">
-                    Use most recent
-                  </button>
-                }
-              >
-                {telegramChats.length > 0 ? (
-                  <Dropdown
-                    ariaLabel="Telegram chat"
-                    value={telegramChatId}
-                    onChange={setTelegramChatId}
-                    options={telegramChats.map((chat) => ({ value: chat.id, label: chat.label }))}
-                  />
-                ) : (
-                  <input
-                    value={telegramChatId}
-                    aria-label="Telegram chat"
-                    onChange={(e) => setTelegramChatId(e.target.value)}
-                    className="st-input"
-                    placeholder="Telegram chat ID"
-                  />
-                )}
-              </StackedRow>
-            )}
-          </SettingsCard>
+          </StackedRow>}
+        </SettingsCard>
 
-          <SettingsCard title="Options">
-            <SwitchRow
-              label="Task is active"
-              description="Turn this off to pause the schedule without deleting the task."
-              checked={enabled}
-              onChange={setEnabled}
+        <SettingsCard title="When to run">
+          <div className="ui-p-4">
+            <ScheduleEditor
+              scheduleKind={scheduleKind}
+              cronExpr={cronExpr}
+              intervalSeconds={intervalSeconds}
+              runAt={runAt}
+              timezone={timezone}
+              onScheduleKindChange={setScheduleKind}
+              onCronExprChange={setCronExpr}
+              onIntervalSecondsChange={setIntervalSecs}
+              onRunAtChange={setRunAt}
+              onTimezoneChange={setTimezone}
             />
+          </div>
+        </SettingsCard>
+
+        <SettingsCard title="Where the results go">
+          <SwitchRow
+            label="Keep all runs in one conversation"
+            description="Every run continues the same chat, so the agent can see what happened last time. Off means each run starts fresh with no memory of previous runs."
+            checked={reuseConversation}
+            onChange={setReuseConversation}
+          />
+          <SwitchRow
+            label="Send the result to Telegram"
+            description={workflowMode ? 'Send only new stockouts and issues requiring attention.' : 'Also delivers each finished run to a Telegram chat. Needs a bot token saved under Settings → Connections.'}
+            checked={notifyTelegram}
+            onChange={setNotifyTelegram}
+          />
+          {notifyTelegram && (
             <StackedRow
-              label="If the previous run has not finished"
-              description="Long tasks can still be running when the next one is due. This decides what happens."
+              label="Telegram chat"
+              description="Which conversation the result is delivered to."
+              action={
+                <button type="button" onClick={fillTelegramChat} className="st-btn st-btn-ghost">
+                  Use most recent
+                </button>
+              }
             >
-              <div className="grid gap-2 sm:grid-cols-3">
-                {OVERLAP_OPTIONS.map(({ value, label, summary }) => (
-                  <ChoiceCard
-                    key={value}
-                    ariaLabel={label}
-                    title={label}
-                    summary={summary}
-                    selected={overlapPolicy === value}
-                    onSelect={() => setOverlapPolicy(value)}
-                  />
-                ))}
-              </div>
+              {telegramChats.length > 0 ? (
+                <Dropdown
+                  ariaLabel="Telegram chat"
+                  value={telegramChatId}
+                  onChange={setTelegramChatId}
+                  options={telegramChats.map((chat) => ({ value: chat.id, label: chat.label }))}
+                />
+              ) : (
+                <input
+                  value={telegramChatId}
+                  aria-label="Telegram chat"
+                  onChange={(e) => setTelegramChatId(e.target.value)}
+                  className="st-input"
+                  placeholder="Telegram chat ID"
+                />
+              )}
             </StackedRow>
-          </SettingsCard>
-
-          {error && (
-            <div role="alert">
-              <Note tone="danger" icon={AlertCircle}>{error}</Note>
-            </div>
           )}
-        </div>
+        </SettingsCard>
 
-      <footer className="st-divider-t flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3.5">
+        <SettingsCard title="Options">
+          <SwitchRow
+            label="Task is active"
+            description="Turn this off to pause the schedule without deleting the task."
+            checked={enabled}
+            onChange={setEnabled}
+          />
+          <StackedRow
+            label="If the previous run has not finished"
+            description="Long tasks can still be running when the next one is due. This decides what happens."
+          >
+            <div className="ui-grid-3 ui-gap-2">
+              {OVERLAP_OPTIONS.map(({ value, label, summary }) => (
+                <ChoiceCard
+                  key={value}
+                  ariaLabel={label}
+                  title={label}
+                  summary={summary}
+                  selected={overlapPolicy === value}
+                  onSelect={() => setOverlapPolicy(value)}
+                />
+              ))}
+            </div>
+          </StackedRow>
+        </SettingsCard>
+
+        {error && (
+          <div role="alert">
+            <Note tone="danger" icon="error">{error}</Note>
+          </div>
+        )}
+      </div>
+
+      <footer className="dialog-footer">
         {confirmDiscard ? (
           <DiscardConfirmBar
             message="Close and lose your changes to this task?"
@@ -474,12 +478,12 @@ export function ScheduledTaskDialog({
             <div>
               {task && (
                 <button type="button" onClick={runNow} disabled={saving} className="st-btn st-btn-secondary">
-                  <Play size={13} />
+                  <Icon name="play" size={13} />
                   {checkingRun ? 'Check run' : 'Run now'}
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="ui-flex ui-center ui-gap-2">
               <button type="button" onClick={requestClose} className="st-btn st-btn-ghost">
                 Cancel
               </button>

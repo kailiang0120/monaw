@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Loader2, X } from 'lucide-react'
 import { usePollingLoop } from '../hooks/usePollingLoop'
 import {
   connectorRequest,
@@ -9,6 +8,7 @@ import {
 } from '../lib/api/connectors'
 import { writeClipboardText } from '../lib/clipboard'
 import { DialogShell } from './ui/DialogShell'
+import { Icon, Spinner } from './ui/Icon'
 import { Note } from './ui/Panel'
 import { ComposioAccountPanel } from './ComposioAccountPanel'
 import { ComposioSetup } from './ComposioSetup'
@@ -271,11 +271,11 @@ export function ConnectorPanel() {
   const hasComposioProviders = providers.some(usesComposio)
 
   return (
-    <div className="space-y-3 text-[var(--st-text)]">
+    <div className="ui-stack-3 ui-ink">
       {error && (
         <div role="alert">
           <Note tone="danger">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="ui-flex ui-wrap ui-center ui-justify-between ui-gap-2">
               <span>{error}</span>
               <button
                 type="button"
@@ -297,26 +297,26 @@ export function ConnectorPanel() {
       )}
 
       {loading ? (
-        <div className="st-card px-4 py-8 text-center">
-          <p role="status" className="st-desc mx-auto inline-flex items-center gap-2">
-            <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+        <div className="st-card ui-px-4 ui-text-center" style={{ paddingBlock: '2rem' }}>
+          <p role="status" className="st-desc ui-mx-auto ui-inline-flex ui-center ui-gap-2">
+            <Spinner size={14} />
             Loading connections…
           </p>
         </div>
       ) : providers.length === 0 && !error ? (
-        <div className="st-card px-4 py-8 text-center">
-          <p className="st-desc mx-auto">No connectors are available in this build.</p>
+        <div className="st-card ui-px-4 ui-text-center" style={{ paddingBlock: '2rem' }}>
+          <p className="st-desc ui-mx-auto">No connectors are available in this build.</p>
         </div>
       ) : selectedProvider ? (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
+        <div className="ui-stack-3">
+          <div className="ui-flex ui-center ui-justify-between ui-gap-2">
             <button
               ref={backButton}
               type="button"
               onClick={closeProvider}
               className="st-btn st-btn-ghost st-btn-sm"
             >
-              <ArrowLeft size={13} aria-hidden="true" />
+              <Icon name="arrow-left" size={13} />
               All connectors
             </button>
           </div>
@@ -391,20 +391,20 @@ export function ConnectorDialog({ onClose }: { onClose: () => void }) {
     <DialogShell
       ariaLabel="Connectors"
       onClose={onClose}
-      className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden"
+      className="dialog-surface"
     >
-      <header className="st-divider-b flex items-center justify-between gap-3 px-5 py-3.5">
-        <h2 className="st-page-title">Connectors</h2>
+      <header className="dialog-header">
+        <h2 className="dialog-title">Connectors</h2>
         <button
           type="button"
-          className="st-btn st-btn-ghost st-btn-icon"
+          className="st-btn st-btn-icon"
           aria-label="Close connectors"
           onClick={onClose}
         >
-          <X size={15} />
+          <Icon name="close" size={15} />
         </button>
       </header>
-      <div className="st-scroll st-page-container min-h-0 flex-1 overflow-y-auto p-5">
+      <div className="st-scroll st-page-container ui-min-h-0 ui-flex-1 ui-overflow-y-auto ui-p-5">
         <ConnectorPanel />
       </div>
     </DialogShell>

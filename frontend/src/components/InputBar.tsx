@@ -1,5 +1,5 @@
 import { type ClipboardEvent, KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ListPlus, Loader2, Mic, Paperclip, Pause, Play, ShieldAlert, ShieldCheck, ShieldHalf, Square, Terminal } from 'lucide-react'
+import { Icon, Spinner, type IconName } from './ui/Icon'
 import type { QueuedMessage } from '../hooks/useChat'
 import type { UserInputRequest } from '../lib/api/chatStream'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
@@ -457,22 +457,21 @@ export function InputBar({
     await startVoiceInput()
   }
 
-  const PermissionIcon = approvalMode === 'default'
-    ? ShieldCheck
-    : approvalMode === 'full_access'
-      ? ShieldAlert
-      : ShieldHalf
+  const permissionIconName: IconName = approvalMode === 'full_access' ? 'warning' : 'shield'
   return (
-    <footer className={`shrink-0 ${centered ? 'bg-transparent px-4 py-1' : 'chat-composer-fade bg-transparent px-4 pb-4 pt-2'}`}>
-      <div className="chat-composer-container mx-auto max-w-3xl">
+    <footer
+      className="composer-footer"
+      style={centered ? { paddingBlock: 'var(--space-1)', background: 'transparent' } : undefined}
+    >
+      <div className="chat-composer-container">
         {!conversationId && !isStreaming && onWorkspaceChange && (
           <WorkspacePicker value={workspaceDir} isDefault={workspaceIsDefault} disabled={disabled} centered={centered} onChange={onWorkspaceChange} />
         )}
         {/* Unified dock panel */}
         <div className={`chat-composer-shell ${centered ? 'chat-composer-shell--centered' : ''}`}>
           {showSlashCommands && (
-            <div className="panel absolute bottom-full left-0 right-0 z-30 mb-2 overflow-hidden rounded-xl border-st-border-strong p-1.5 shadow-lg">
-              <div id={slashId} role="listbox" aria-label="Chat commands" className="max-h-72 overflow-y-auto">
+            <div className="composer-slash-menu">
+              <div id={slashId} role="listbox" aria-label="Chat commands" className="ui-overflow-y-auto" style={{ maxHeight: '18rem' }}>
               {slashCommandMatches.map((item, index) => (
                 <button
                   key={item.command}
@@ -483,25 +482,30 @@ export function InputBar({
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => chooseSlashCommand(item.command, true)}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent-soft focus:bg-accent-soft focus:outline-none ${index === activeSlashIndex ? 'bg-accent-soft' : ''}`}
+                  className="composer-slash-item"
                 >
-                  <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-border bg-accent-soft text-accent-light">
-                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Terminal size={13} />}
+                  <span className="chat-starter-icon">
+                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Icon name="terminal" size={13} />}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-xs text-st-text">{item.label} <span className="font-mono text-st-text-muted">{item.command}</span></span>
-                    <span className="block truncate text-[11px] text-st-text-muted">{item.description}</span>
+                  <span className="ui-min-w-0 ui-flex-1">
+                    <span className="ui-block ui-text-s ui-ink">{item.label} <span className="ui-mono ui-ink-2">{item.command}</span></span>
+                    <span className="ui-block ui-truncate ui-text-s ui-ink-2">{item.description}</span>
                   </span>
-                  <span aria-hidden="true" className="rounded-md border border-accent-border bg-st-sunken px-1.5 py-0.5 text-[10px] text-st-text-faint">
+                  <span aria-hidden="true" className="st-badge">
                     Enter
                   </span>
                 </button>
               ))}
               </div>
-              {connectedApps.loading && <p role="status" className="px-3 py-2 text-xs text-st-text-muted">Loading connected apps…</p>}
-              {connectedApps.error && <div role="status" className="px-3 py-2 text-xs text-st-text-muted">{connectedApps.error} <button type="button" className="underline" onClick={connectedApps.retry}>Retry</button></div>}
-              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No connected apps ready. Connect apps in Settings → Tools.</p>}
-              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length > 0 && slashCommandMatches.length === 0 && <p className="px-3 py-2 text-xs text-st-text-muted">No matching commands.</p>}
+              {connectedApps.loading && <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">Loading connected apps…</p>}
+              {connectedApps.error && (
+                <div role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2 ui-flex ui-center ui-gap-2">
+                  <span>{connectedApps.error}</span>
+                  <button type="button" className="st-btn st-btn-ghost" onClick={connectedApps.retry}>Retry</button>
+                </div>
+              )}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">No connected apps ready. Connect apps in Settings → Tools.</p>}
+              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length > 0 && slashCommandMatches.length === 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">No matching commands.</p>}
             </div>
           )}
           {queued.length > 0 && onRemoveQueued && onSendQueuedNow && (
@@ -509,7 +513,7 @@ export function InputBar({
               onEdit={editQueued} onRemove={onRemoveQueued} onSendNow={onSendQueuedNow} />
           )}
           {selectedFiles.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 px-4 pt-3.5" role="group" aria-label="Attachments">
+            <div className="ui-flex ui-wrap ui-center ui-gap-2 ui-px-4" style={{ paddingTop: 'var(--space-3)' }} role="group" aria-label="Attachments">
               {selectedFiles.map((file, index) => (
                 <ComposerAttachment
                   key={`${file.name}-${file.size}-${index}`}
@@ -521,29 +525,29 @@ export function InputBar({
             </div>
           )}
           {/* Textarea / waveform row */}
-          <div className="px-4 pt-3.5">
+          <div className="composer-input-wrap">
             <input
               ref={fileInputRef}
               type="file"
               disabled={handoff}
               multiple
-              className="hidden"
+              className="ui-hidden"
               accept="image/*,.pdf,.txt,.md,.csv,.json,.docx,.xlsx"
               onChange={(event) => addFiles(event.target.files)}
             />
             {recording ? (
-              <div className="flex min-h-9 items-center gap-3">
+              <div className="ui-flex ui-center ui-gap-3" style={{ minHeight: '2.25rem' }}>
                 {/* Live waveform bars */}
-                <div className="flex shrink-0 items-end gap-[3px]" style={{ height: 22 }}>
+                <div className="voice-waveform">
                   {WAVEFORM_RATIOS.map((ratio, i) => (
                     <span
                       key={i}
-                      className="w-[3px] rounded-full bg-st-danger transition-all duration-75"
+                      className="voice-waveform-bar"
                       style={{ height: Math.max(2, Math.round((voiceLevel > 0.04 ? voiceLevel : 0.14) * ratio * 18 + 2)) }}
                     />
                   ))}
                 </div>
-                <span className="text-sm text-st-text-faint">
+                <span className="ui-text-control ui-ink-2">
                   {voiceLevel > 0.04 ? 'Listening…' : 'Recording…'}
                 </span>
               </div>
@@ -574,20 +578,20 @@ export function InputBar({
           </div>
 
           {(uploadError || (!recording && transcribing)) && (
-            <div className="mx-3 mt-2 flex flex-wrap items-center gap-2 border-t border-st-border pt-2">
+            <div className="ui-mt-2 ui-flex ui-wrap ui-center ui-gap-2 ui-border-t ui-px-3" style={{ paddingTop: 'var(--space-2)' }}>
               {!recording && transcribing && (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft px-2 py-1 text-[11px] text-accent-light">
-                  <Loader2 size={11} className="animate-spin" />
+                <span className="st-badge st-badge-accent">
+                  <Spinner size={11} />
                   Transcribing voice...
                 </span>
               )}
-              {uploadError && <span role="alert" className="text-[11px] text-st-danger">{uploadError}</span>}
+              {uploadError && <span role="alert" className="ui-text-s ui-danger-text">{uploadError}</span>}
             </div>
           )}
 
           {/* Bottom action row */}
-          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-2 px-3 pb-2.5 pt-1.5">
-            <div className="flex items-center gap-1.5">
+          <div className="composer-actions-row">
+            <div className="ui-flex ui-center ui-gap-1">
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -596,20 +600,18 @@ export function InputBar({
                 aria-label="Attach files"
                 title="Attach files or paste images and files into the message"
               >
-                <Paperclip size={15} />
+                <Icon name="attach" size={15} />
               </button>
 
               <button
                 type="button"
                 onClick={() => { void toggleVoiceRecording() }}
                 disabled={isStreaming || disabled || uploading || (!recording && transcribing)}
-                className={recording
-                  ? 'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-st-danger-border bg-st-danger-soft text-st-danger outline-none transition-colors hover:border-st-danger focus-visible:ring-2 focus-visible:ring-st-focus disabled:opacity-50'
-                  : 'chat-icon-btn'}
+                className={recording ? 'chat-icon-btn chat-icon-btn--recording' : 'chat-icon-btn'}
                 aria-label={recording ? 'Stop voice input' : 'Start voice input'}
                 title={recording ? 'Stop voice input' : 'Start voice input'}
               >
-                {transcribing ? <Loader2 size={15} className="animate-spin" /> : recording ? <Square size={12} fill="currentColor" /> : <Mic size={15} />}
+                {transcribing ? <Spinner size={15} /> : recording ? <Icon name="stop" size={12} /> : <Icon name="microphone" size={15} />}
               </button>
 
               {/* Permission dropdown */}
@@ -621,11 +623,11 @@ export function InputBar({
                 onChange={onApprovalModeChange}
                 disabled={approvalModeDisabled}
                 size="sm"
-                icon={<PermissionIcon size={12} className="shrink-0" aria-hidden="true" />}
+                icon={<Icon name={permissionIconName} size={12} className="ui-shrink-0" />}
               />
             </div>
 
-            <div className="flex min-w-0 items-center justify-end gap-1.5">
+            <div className="ui-flex ui-min-w-0 ui-center ui-justify-end ui-gap-1">
               {!recording && (
                 <ModelPicker value={modelSelection} catalog={modelOptions} onChange={onModelSelectionChange}
                   disabled={modelSelectionDisabled} loading={modelCatalogLoading} onRetry={onRetryModelCatalog} compact />
@@ -647,21 +649,21 @@ export function InputBar({
                   aria-label="Queue message"
                   title="Queue: send after this reply ends (Tab)"
                 >
-                  <ListPlus size={15} />
+                  <Icon name="add" size={15} />
                 </button>
               )}
               {isStreaming && (
                 <button type="button" onClick={onStop} aria-label="Stop response" title="Stop response"
-                  className="chat-icon-btn group">
-                  <Square size={12} fill="currentColor" className="group-hover:text-st-danger" />
+                  className="chat-icon-btn">
+                  <Icon name="stop" size={12} />
                 </button>
               )}
               {/* Keep the primary action in one place. Enter steers while work runs. */}
               {handoff ? (
                 <button type="button" onClick={() => { void confirmHandoff() }}
                   disabled={!canSteer || disabled || uploading}
-                  className="primary-button h-8 shrink-0 rounded-lg px-2.5 text-xs font-medium">
-                  {uploading && <Loader2 className="animate-spin" size={14} aria-hidden />}
+                  className="primary-button ui-shrink-0">
+                  {uploading && <Spinner size={14} />}
                   Done in Chrome
                 </button>
               ) : runControl && !inputRequest ? (
@@ -676,27 +678,29 @@ export function InputBar({
                     setRunControlError('')
                     void onRunControl().catch((error: unknown) => setRunControlError(error instanceof Error ? error.message : 'Execution control failed.')).finally(() => setRunControlPending(false))
                   }}
-                  className="primary-button h-8 w-8 shrink-0 rounded-lg"
+                  className="primary-button ui-shrink-0"
+                  style={{ width: 'var(--control)', padding: 0 }}
                 >
-                  {runBusy ? <Loader2 size={15} className="animate-spin" /> : runControl === 'resume'
-                    ? <Play size={15} fill="currentColor" /> : <Pause size={15} fill="currentColor" />}
+                  {runBusy ? <Spinner size={15} /> : runControl === 'resume'
+                    ? <Icon name="play" size={15} /> : <Icon name="pause" size={15} />}
                 </button>
               ) : (!isStreaming || inputRequest) && (
                 <button
                   type="button"
                   onClick={() => { void handleSend() }}
                   disabled={!hasDraft || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer) || disabled || uploading || recording || transcribing}
-                  className="primary-button h-8 w-8 shrink-0 rounded-lg"
+                  className="primary-button ui-shrink-0"
+                  style={{ width: 'var(--control)', padding: 0 }}
                   aria-label={inputRequest ? 'Reply to continue' : 'Send message'}
                   title={inputRequest ? 'Reply to continue' : 'Send message'}
                 >
-                  {uploading ? <Loader2 size={15} className="animate-spin" /> : <ArrowUp size={15} />}
+                  {uploading ? <Spinner size={15} /> : <Icon name="arrow-up" size={15} />}
                 </button>
               )}
             </div>
           </div>
-          {modelSelectionError && <div role="alert" className="px-4 pb-2.5 text-[11px] text-st-danger">{modelSelectionError}</div>}
-          {runControlError && <div role="alert" className="px-4 pb-2.5 text-[11px] text-st-danger">{runControlError}</div>}
+          {modelSelectionError && <div role="alert" className="ui-px-4 ui-text-s ui-danger-text" style={{ paddingBottom: 'var(--space-2)' }}>{modelSelectionError}</div>}
+          {runControlError && <div role="alert" className="ui-px-4 ui-text-s ui-danger-text" style={{ paddingBottom: 'var(--space-2)' }}>{runControlError}</div>}
         </div>
       </div>
     </footer>

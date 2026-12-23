@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Icon } from '../ui/Icon'
 import { writeClipboardText } from '../../lib/clipboard'
 
 /** Compact clipboard button with transient confirmation and error feedback. */
@@ -54,17 +54,17 @@ export function CopyButton({
       onClick={() => void handleCopy()}
       aria-label={accessibleLabel}
       title={accessibleLabel}
-      className={`inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-st-text-faint transition-colors hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus ${className}`}
+      className={`${state === 'idle' ? 'icon-btn' : 'st-btn st-btn-ghost'} ${className}`.trim()}
     >
       {state === 'copied' ? (
         <>
-          <Check size={12} className="text-st-ok" aria-hidden="true" />
-          <span className="text-st-ok">Copied</span>
+          <Icon name="check" size={14} className="ui-ok-text" />
+          <span className="ui-ok-text">Copied</span>
         </>
       ) : state === 'error' ? (
-        <span role="status" className="text-st-danger">Copy failed</span>
+        <span role="status" className="ui-danger-text">Copy failed</span>
       ) : (
-        <Copy size={12} aria-hidden="true" />
+        <Icon name="copy" size={14} />
       )}
     </button>
   )

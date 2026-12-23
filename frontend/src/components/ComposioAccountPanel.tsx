@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ExternalLink, Loader2 } from 'lucide-react'
 import { usePollingLoop } from '../hooks/usePollingLoop'
 import { connectorRequest, type ConnectorAccount } from '../lib/api/connectors'
+import { Icon, Spinner } from './ui/Icon'
 import { MessageDialog } from './ui/MessageDialog'
 import { Badge, InfoTip, Note, SettingsCard } from './ui/Panel'
 
@@ -186,15 +186,15 @@ export function ComposioAccountPanel({
 
   return (
     <SettingsCard>
-      <div className="st-card-head flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-3">
+      <div className="st-card-head ui-wrap">
+        <div className="ui-flex ui-min-w-0 ui-center ui-gap-3">
           {icon && <span className="st-connector-icon">{icon}</span>}
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h4 className="st-label truncate">{name}</h4>
+          <div className="ui-min-w-0">
+            <div className="ui-flex ui-wrap ui-center ui-gap-2">
+              <h4 className="st-label ui-truncate">{name}</h4>
               <Badge>Read-only tools</Badge>
             </div>
-            {description && <p className="st-desc mt-0.5">{description}</p>}
+            {description && <p className="st-desc ui-mt-1">{description}</p>}
           </div>
         </div>
         {!login && (
@@ -202,7 +202,7 @@ export function ComposioAccountPanel({
             type="button"
             disabled={busy || !configured || !!setupNotice}
             onClick={() => void connect()}
-            className="st-btn st-btn-primary shrink-0"
+            className="st-btn st-btn-primary ui-shrink-0"
           >
             {busy ? 'Connecting…' : `Connect ${name}`}
           </button>
@@ -210,9 +210,9 @@ export function ComposioAccountPanel({
       </div>
 
       {(!configured || setupNotice || login || notice || error) && (
-        <div className="space-y-3 p-4">
+        <div className="ui-stack-3 ui-p-4">
           {setupNotice && (
-            <p className="st-desc flex items-center gap-2">
+            <p className="st-desc ui-flex ui-center ui-gap-2">
               Sign-in unavailable
               <InfoTip label="About Sign-in unavailable" description={setupNotice} inline />
             </p>
@@ -231,11 +231,11 @@ export function ComposioAccountPanel({
             </div>
           )}
           {login && (
-            <div className="st-connector-code-box space-y-3">
+            <div className="st-connector-code-box ui-stack-3">
               <p className="st-desc">
                 Finish signing in in your browser. This window will update automatically.
               </p>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="ui-flex ui-wrap ui-center ui-gap-2">
                 <a
                   ref={continueLink}
                   href={login.authorization_url}
@@ -243,15 +243,15 @@ export function ComposioAccountPanel({
                   rel="noreferrer"
                   className="st-btn st-btn-primary"
                 >
-                  <ExternalLink size={13} aria-hidden="true" />
+                  <Icon name="external" size={13} />
                   Continue to {name}
                 </a>
                 <button type="button" onClick={cancel} className="st-btn st-btn-ghost">
                   Cancel
                 </button>
               </div>
-              <p role="status" className="st-desc flex items-center gap-1.5">
-                <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              <p role="status" className="st-desc ui-flex ui-center ui-gap-1">
+                <Spinner size={12} />
                 Waiting for {name} authorization…
               </p>
             </div>
@@ -260,7 +260,7 @@ export function ComposioAccountPanel({
       )}
 
       {accounts.length > 0 && (
-        <ul className="st-divider-t list-none" role="list">
+        <ul className="st-divider-t" role="list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {accounts.map((account) => {
             const badgeTone =
               account.state === 'ready'
@@ -275,14 +275,14 @@ export function ComposioAccountPanel({
                   ? 'Sign in again'
                   : 'Disconnected'
             return (
-              <li key={account.id} className="st-row flex-wrap gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="st-label break-words">{account.label}</p>
+              <li key={account.id} className="st-row ui-wrap ui-gap-3">
+                <div className="ui-min-w-0 ui-flex-1">
+                  <div className="ui-flex ui-wrap ui-center ui-gap-2">
+                    <p className="st-label ui-break-words">{account.label}</p>
                     <Badge tone={badgeTone}>{stateText}</Badge>
                   </div>
                 </div>
-                <div className="st-row-control-auto flex items-center gap-1.5">
+                <div className="st-row-control-auto ui-flex ui-center ui-gap-1">
                   {account.state !== 'ready' && (
                     <button
                       type="button"

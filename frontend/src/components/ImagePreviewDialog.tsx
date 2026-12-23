@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { Download, Image, Loader2, X } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import { DialogShell } from './ui/DialogShell'
 import { useAttachmentObjectUrl } from '../hooks/useAttachmentObjectUrl'
 import { downloadAttachment } from '../lib/api/files'
@@ -23,12 +23,12 @@ export function ImagePreviewDialog({
       ariaLabel={`Image preview: ${attachment.name}`}
       onClose={onClose}
       initialFocusRef={closeRef}
-      overlayClassName="p-6"
-      className="flex max-h-full max-w-full flex-col overflow-hidden"
+      overlayClassName="ui-p-5"
+      className="dialog-surface dialog-surface--fullscreen"
     >
-      <header className="st-divider-b flex items-center justify-between gap-3 px-4 py-2.5">
-        <h2 className="st-title min-w-0 truncate" title={attachment.name}>{attachment.name}</h2>
-        <div className="flex shrink-0 items-center gap-1">
+      <header className="dialog-header">
+        <h2 className="dialog-title ui-min-w-0 ui-truncate" title={attachment.name}>{attachment.name}</h2>
+        <div className="ui-flex ui-shrink-0 ui-center ui-gap-1">
           <button
             type="button"
             onClick={() => void downloadAttachment(attachment)}
@@ -36,7 +36,7 @@ export function ImagePreviewDialog({
             aria-label="Download image"
             title="Download image"
           >
-            <Download size={15} />
+            <Icon name="download" size={15} />
           </button>
           <button
             ref={closeRef}
@@ -45,25 +45,25 @@ export function ImagePreviewDialog({
             className="st-btn st-btn-ghost st-btn-icon"
             aria-label="Close preview"
           >
-            <X size={15} />
+            <Icon name="close" size={15} />
           </button>
         </div>
       </header>
-      <div className="flex min-h-[200px] min-w-[280px] items-center justify-center overflow-auto bg-st-sunken p-2">
+      <div className="image-preview-frame ui-p-2" style={{ minWidth: '17.5rem' }}>
         {!failed && src ? (
           <img
             src={src}
             alt={attachment.name}
-            className="max-h-[calc(100vh-10rem)] max-w-[calc(100vw-5rem)] object-contain"
+            style={{ maxHeight: 'calc(100vh - 10rem)', maxWidth: 'calc(100vw - 5rem)', objectFit: 'contain' }}
             onError={markFailed}
           />
         ) : failed ? (
-          <span className="flex flex-col items-center gap-2 text-xs text-st-text-muted">
-            <Image size={24} className="text-st-text-faint" aria-hidden />
+          <span className="ui-col ui-center ui-gap-2 ui-text-s ui-ink-2">
+            <Icon name="image" size={24} className="ui-ink-2" />
             Preview unavailable
           </span>
         ) : (
-          <Loader2 size={20} className="animate-spin text-st-text-faint" aria-label="Loading image" />
+          <Spinner size={20} label="Loading image" />
         )}
       </div>
     </DialogShell>

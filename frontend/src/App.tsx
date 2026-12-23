@@ -9,7 +9,15 @@ import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
-import { BookOpen, Sheet } from 'lucide-react'
+import { Icon } from './components/ui/Icon'
+import {
+  applyTheme,
+  readThemePreference,
+  resolveTheme,
+  subscribeThemeSync,
+  type ResolvedTheme,
+  type ThemePreference,
+} from './lib/theme'
 import type { Version } from './lib/api/reports'
 import { ReportsDialog } from './features/playbooks/ReportsDialog'
 import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
@@ -44,10 +52,8 @@ import { DEFAULT_AGENT_NAME, resolveAgentName } from './lib/identity'
 import type { AgentSettings, Conversation, ScheduledTask, UploadedAttachment } from './lib/api/types'
 
 type ApprovalMode = AgentSettings['permissions']['mode']
-type ThemeMode = 'dark' | 'light'
 type ModelSelection = Pick<AgentSettings['llm'], 'provider' | 'model_name' | 'reasoning_effort'>
 
-const THEME_STORAGE_KEY = 'agent_theme'
 const STARTUP_REFRESH_RETRIES = 80
 const STARTUP_REFRESH_DELAY_MS = 250
 const RECOVERY_POLL_MS = 60_000
@@ -71,13 +77,9 @@ const ScheduledTaskDialog = lazy(() =>
   })),
 )
 
-function initialTheme(): ThemeMode {
+function initialThemePreference(): ThemePreference {
   if (typeof window === 'undefined') return 'dark'
-  try {
-    return window.localStorage?.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
-  } catch {
-    return 'dark'
-  }
+  return readThemePreference()
 }
 
 function sameConversations(a: Conversation[], b: Conversation[]): boolean {
@@ -129,7 +131,9 @@ export default function App() {
   const [guideRefreshKey, setGuideRefreshKey] = useState(0)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [isBackendReady, setIsBackendReady] = useState(() => typeof window === 'undefined' || !window.electronAPI?.isElectron)
-  const [theme, setTheme] = useState<ThemeMode>(() => initialTheme())
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => initialThemePreference())
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(initialThemePreference()))
+  const theme = resolvedTheme
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('default')
   const [executionDetail, setExecutionDetail] = useState<AgentSettings['execution_detail']>('simple')
   const [draftFill, setDraftFill] = useState<{ text: string; key: number } | null>(null)
@@ -451,14 +455,15 @@ export default function App() {
   }, [eventChannelConnected, loadConversations, loadScheduledTasks, loadVisibleSettings])
 
   useEffect(() => {
-    try {
-      window.localStorage?.setItem(THEME_STORAGE_KEY, theme)
-    } catch {
-      // Ignore storage errors in restricted environments.
-    }
-    document.documentElement.style.colorScheme = theme
-    void window.electronAPI?.setTheme?.(theme)
-  }, [theme])
+    setResolvedTheme(applyTheme(themePreference, { persist: true }))
+  }, [themePreference])
+
+  useEffect(() => subscribeThemeSync({
+    onTheme: (pref, resolved) => {
+      setThemePreference(pref)
+      setResolvedTheme(resolved)
+    },
+  }), [])
 
   const handleApprovalModeChange = async (mode: ApprovalMode) => {
     if (mode === approvalMode || savingApprovalMode) return
@@ -706,7 +711,7 @@ export default function App() {
         + (settingsLoaded ? 25 : 0),
     )
     return (
-      <div className={`app-surface theme-${theme} flex h-screen w-screen flex-col overflow-hidden`}>
+      <div className={`app-surface theme-${theme} app-shell`}>
         <AppBar startup sidebarCollapsed={false} onToggleSidebar={() => {}}
           agentName={agentName} status="starting" approvalMode={approvalMode} />
         <StartupScreen key={startupAttempt} status={startupStatus} progress={startupProgress}
@@ -717,7 +722,7 @@ export default function App() {
   }
 
   return (
-    <div className={`app-surface ${theme === 'light' ? 'theme-light' : 'theme-dark'} flex h-screen w-screen flex-col overflow-hidden`}>
+    <div className={`app-surface ${theme === 'light' ? 'theme-light' : 'theme-dark'} app-shell`}>
       <AppBar
         sidebarCollapsed={isSidebarCollapsed}
         onToggleSidebar={() => setIsSidebarCollapsed((value) => !value)}
@@ -730,19 +735,19 @@ export default function App() {
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
         actions={<>
-          <button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost st-btn-sm mr-1" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden min-[900px]:inline">Playbooks</span></button>
+          <button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost" aria-label="Open playbook library" title="Playbook library"><Icon name="book" size={14} /><span className="app-bar-playbooks-label">Playbooks</span></button>
           {activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={selectedRun}
             legacyUndo={completedRun && hasUndo && (
-              <details className="mb-4 text-xs text-st-text-muted">
-                <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
-                <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
-                <div className="mt-2"><RecoveryPanel snapshot={completedRun} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
+              <details className="ui-mb-4 ui-text-s ui-ink-2">
+                <summary className="st-btn st-btn-ghost">Review individual file changes</summary>
+                <p className="ui-mt-2 ui-text-s ui-ink-2">These controls undo individual supported file operations. They do not restore the entire Run.</p>
+                <div className="ui-mt-2"><RecoveryPanel snapshot={completedRun} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
               </details>
             )}
           />}
         </>}
       />
-      <div className="chat-interface relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="chat-interface app-body">
         <Sidebar
           conversations={conversations}
           activeId={activeConvId}
@@ -768,11 +773,11 @@ export default function App() {
           onDeleteScheduledTask={handleDeleteScheduledTask}
           onRunScheduledTask={handleRunScheduledTask}
           theme={theme}
-          onToggleTheme={() => setTheme((value) => (value === 'light' ? 'dark' : 'light'))}
+          onToggleTheme={() => setThemePreference((current) => (resolveTheme(current) === 'light' ? 'dark' : 'light'))}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="app-main-col">
+          <main className="chat-surface">
             <BrowserControls.Provider value={{ run: selectedRun, onAction: handleRunAction }}>
               <CompletedRunContext.Provider value={completedRun && sourcePrompt ? {
                 run: completedRun, messageId: lastMessage.id, prompt: sourcePrompt, onSaved: () => setShowPlaybooks(true),
@@ -818,9 +823,9 @@ export default function App() {
               </CompletedRunContext.Provider>
             </BrowserControls.Provider>
             {selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status) && (
-              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
-                <summary className="cursor-pointer rounded-xl border border-st-warn-border bg-st-warn-soft px-3 py-2 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
-                <div className="max-h-48 overflow-y-auto pt-2">
+              <details className="recovery-disclosure">
+                <summary className="recovery-summary">Review interrupted action</summary>
+                <div className="recovery-body">
                   <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
                     onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
                 </div>
@@ -933,7 +938,9 @@ export default function App() {
 }
 
 function ReportStarter({ disabled, onOpen }: { disabled: boolean; onOpen: () => void }) {
-  return <button type="button" className="st-btn st-btn-secondary mx-auto mt-2" disabled={disabled} onClick={onOpen}>
-    <Sheet size={14} aria-hidden="true" />Compare reports
-  </button>
+  return (
+    <button type="button" className="st-btn st-btn-secondary chat-report-starter" disabled={disabled} onClick={onOpen}>
+      <Icon name="spreadsheet" size={14} />Compare reports
+    </button>
+  )
 }

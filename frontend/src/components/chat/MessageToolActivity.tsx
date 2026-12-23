@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Loader2, SquareTerminal, Wrench, XCircle } from 'lucide-react'
+import { Icon, Spinner } from '../ui/Icon'
 import { BrowserVerificationStatus } from '../BrowserVerificationStatus'
 import { ExecutionEnvironment, runsOnHost } from '../ExecutionEnvironment'
 import { FileChangePreview, type FileChangePreviewData } from '../FileChangePreview'
@@ -105,7 +105,7 @@ function callRanOnHost(toolCall: ToolCall): boolean {
 
 function HostBadge() {
   return (
-    <span className="status-pill h-5 shrink-0 rounded-md border-st-warn-border bg-st-warn-soft text-st-warn">
+    <span className="st-badge st-badge-warn ui-shrink-0">
       On your PC
     </span>
   )
@@ -129,15 +129,15 @@ function toolCallStatus(toolCall: ToolCall): 'running' | 'error' | 'finished' | 
 
 function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatus> }) {
   if (status === 'running') {
-    return <Loader2 className="shrink-0 animate-spin text-accent-light" size={13} aria-hidden />
+    return <Spinner size={13} />
   }
   if (status === 'error') {
-    return <XCircle className="shrink-0 text-st-danger" size={13} aria-hidden />
+    return <Icon name="error" className="ui-shrink-0 ui-danger-text" size={13} />
   }
   if (status === 'finished') {
-    return <Check className="shrink-0 text-st-ok" size={13} aria-hidden />
+    return <Icon name="check" className="ui-shrink-0 ui-ok-text" size={13} />
   }
-  return <Wrench className="shrink-0 text-st-text-faint" size={13} aria-hidden />
+  return <Icon name="wrench" className="ui-shrink-0 ui-ink-2" size={13} />
 }
 
 function toolInputSummary(toolCall: ToolCall): string {
@@ -188,22 +188,27 @@ export function ToolActivityGroup({
   const label = `${toolCalls.length} tool ${toolCalls.length === 1 ? 'call' : 'calls'}`
 
   return (
-    <div className="text-xs">
+    <div className="ui-text-s">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full min-w-0 max-w-[482px] items-center gap-2 rounded-md py-1.5 pr-2 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
+        className="ui-flex ui-w-full ui-min-w-0 ui-center ui-gap-2 ui-radius ui-py-1 ui-text-left ui-ink-2"
+        style={{ border: 0, background: 'transparent', paddingInline: 0 }}
       >
-        {allCommands ? <SquareTerminal size={14} className="shrink-0" aria-hidden />
-          : <Wrench size={14} className="shrink-0" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+        <Icon name={allCommands ? 'terminal' : 'wrench'} size={14} className="ui-shrink-0" />
+        <span className="ui-min-w-0 ui-flex-1 ui-truncate" title={label}>{label}</span>
         {onHost && <HostBadge />}
-        <ChevronDown size={13} className={`shrink-0 ${expanded ? 'rotate-180' : ''}`} aria-hidden />
+        <Icon
+          name="chevron-down"
+          size={13}
+          className="ui-shrink-0"
+          style={expanded ? { transform: 'rotate(180deg)' } : undefined}
+        />
       </button>
       {expanded && (
-        <div className="mt-1">
-          {hasCommand && <p className="mb-1 text-st-text-muted">Check Changes for file edits made by shell commands.</p>}
+        <div className="ui-mt-1">
+          {hasCommand && <p className="ui-mb-1 ui-ink-2">Check Changes for file edits made by shell commands.</p>}
           <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} />
         </div>
       )}
@@ -261,7 +266,7 @@ export function ToolCallScroller({
   }, [loadingDetails, numericMessageId])
 
   return (
-    <ol className="space-y-1" aria-label="Tool calls">
+    <ol className="ui-stack-1" aria-label="Tool calls" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
       {resolvedCalls.map((toolCall, index) => {
         const key = toolCallKey(toolCall, index)
         const status = toolCallStatus(toolCall)
@@ -274,7 +279,8 @@ export function ToolCallScroller({
         return (
           <li
             key={key}
-            className={`min-w-0 overflow-hidden rounded-lg border ${isExpanded ? 'mb-2 border-st-border bg-st-sunken' : 'border-transparent'}`}
+            className={isExpanded ? 'tool-activity-card ui-min-w-0 ui-mb-2' : 'ui-min-w-0 ui-overflow-hidden ui-radius'}
+            style={isExpanded ? { marginTop: 0 } : undefined}
           >
             <button
               type="button"
@@ -283,29 +289,32 @@ export function ToolCallScroller({
                 setDetailsError('')
                 setExpandedId(isExpanded ? null : key)
               }}
-              className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
+              className="ui-flex ui-w-full ui-min-w-0 ui-center ui-gap-2 ui-px-2 ui-py-1 ui-text-left ui-ink-2"
+              style={{ border: 0, background: 'transparent' }}
               title={label}
             >
-              {/^(?:exec|exec_)/.test(toolCall.tool)
-                ? <SquareTerminal size={13} className="shrink-0 text-st-text-faint" aria-hidden />
-                : <Wrench size={13} className="shrink-0 text-st-text-faint" aria-hidden />}
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-st-text-muted">{label}</span>
+              <Icon
+                name={/^(?:exec|exec_)/.test(toolCall.tool) ? 'terminal' : 'wrench'}
+                size={13}
+                className="ui-shrink-0 ui-ink-2"
+              />
+              <span className="ui-min-w-0 ui-flex-1 ui-truncate ui-mono ui-text-s ui-ink-2">{label}</span>
               {callRanOnHost(toolCall) && <HostBadge />}
               {outcome && !toolCall.pending ? <BrowserVerificationStatus outcome={outcome} /> : <ToolTabStatusIcon status={status} />}
-              <span className="shrink-0 text-st-text-faint" aria-hidden>
-                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span className="ui-shrink-0 ui-ink-2" aria-hidden>
+                <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={12} />
               </span>
             </button>
             {isExpanded && (
-              <div className="space-y-3 border-t border-st-border px-2.5 py-2.5">
+              <div className="ui-stack-3 ui-border-t ui-px-3 ui-py-2">
                 {toolCall.previewOnly && loadingDetails && (
-                  <p className="text-[11px] italic text-st-text-faint">Loading full tool details...</p>
+                  <p className="ui-text-s ui-ink-2" style={{ fontStyle: 'italic' }}>Loading full tool details...</p>
                 )}
                 {toolCall.previewOnly && details && (
-                  <p className="text-xs text-st-text-muted">Only a preview is available for this call.</p>
+                  <p className="ui-text-s ui-ink-2">Only a preview is available for this call.</p>
                 )}
                 {detailsError && (
-                  <p className="text-[11px] text-st-warn">{detailsError}</p>
+                  <p className="ui-text-s ui-warn-text">{detailsError}</p>
                 )}
                 {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
                 {toolCall.output !== undefined ? (
@@ -316,7 +325,7 @@ export function ToolCallScroller({
                     <ToolPayloadInline label="Result" value={toolCall.output} />
                   </>
                 ) : toolCall.pending ? (
-                  <p className="text-[11px] italic text-st-text-faint">Running...</p>
+                  <p className="ui-text-s ui-ink-2" style={{ fontStyle: 'italic' }}>Running...</p>
                 ) : null}
               </div>
             )}
@@ -335,14 +344,14 @@ function ToolPayloadInline({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <p className="section-label">{label}</p>
-      <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-st-border bg-st-sunken p-3 font-mono text-xs leading-5 text-st-text-muted">
+      <pre className="ui-mt-1 ui-pre-wrap ui-break-words ui-radius ui-border ui-bg-sunken ui-p-3 ui-mono ui-text-s ui-ink-2">
         {displayValue}
       </pre>
       {truncated && (
         <button
           type="button"
           onClick={() => setShowFull(true)}
-          className="mt-1 text-xs text-accent-light hover:underline"
+          className="st-btn st-btn-ghost ui-mt-1"
         >
           {label === 'Input' ? 'Show full input' : 'Show full result'}
         </button>

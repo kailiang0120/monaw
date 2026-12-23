@@ -253,7 +253,7 @@ describe('ExecutionTimeline', () => {
         operations={[{ ...verifiedOperation, status: 'failed' }]}
       />,
     )
-    expect(container.querySelector('.lucide-check-circle-2')).toBeNull()
-    expect(container.querySelectorAll('.lucide-circle-x').length).toBeGreaterThan(0)
+    expect(container.querySelector('[data-icon="success"]')).toBeNull()
+    expect(container.querySelectorAll('[data-icon="error"]').length).toBeGreaterThan(0)
   })
 })

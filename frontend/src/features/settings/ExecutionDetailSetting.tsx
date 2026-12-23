@@ -42,7 +42,7 @@ export function ExecutionDetailSetting({
       description="Choose how much execution information to show in chat."
       footnote="This changes display only. It does not change permissions or how a Run executes."
     >
-      <div className="grid gap-2 p-4 sm:grid-cols-3" role="group" aria-label="Execution detail mode">
+      <div className="ui-grid-3 ui-gap-2 ui-p-4" role="group" aria-label="Execution detail mode">
         {EXECUTION_DETAIL_CHOICES.map((choice) => (
           <ChoiceCard
             key={choice.value}

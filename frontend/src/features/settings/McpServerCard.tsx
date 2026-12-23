@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react'
+import { Icon } from '../../components/ui/Icon'
 import { Dropdown } from '../../components/Dropdown'
 import {
   FolderInput,
@@ -55,14 +55,14 @@ export function McpServerCard({
 
   return (
     <section className="st-card">
-      <header className="st-card-head flex items-center gap-2">
+      <header className="st-card-head ui-gap-2">
         <span className={dotClass} />
         <input
           value={server.name}
           aria-label={`Server name ${index + 1}`}
           onChange={(e) => onUpdate((current) => ({ ...current, name: e.target.value }))}
           placeholder="Server name"
-          className="st-input min-w-0 flex-1 font-medium"
+          className="st-input ui-min-w-0 ui-flex-1 ui-font-medium"
         />
         <Switch
           label={`Enable server ${index + 1}`}
@@ -72,10 +72,10 @@ export function McpServerCard({
         <button
           type="button"
           onClick={onRemove}
-          className="st-btn st-btn-ghost st-btn-icon"
+          className="st-btn st-btn-icon"
           aria-label={`Remove MCP server ${index + 1}`}
         >
-          <Trash2 size={13} />
+          <Icon name="delete" size={14} />
         </button>
       </header>
 
@@ -99,7 +99,7 @@ export function McpServerCard({
             ? { ...current, url: e.target.value }
             : { ...current, command: e.target.value })}
           placeholder={isHttp ? 'http://127.0.0.1:3000/mcp' : 'npx'}
-          className="st-input font-mono text-xs"
+          className="st-input ui-mono"
         />
       </StackedRow>
 
@@ -145,28 +145,28 @@ export function McpServerCard({
         />
       </SettingRow>
 
-      <div className="st-card-foot flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0 flex-1">
+      <div className="st-card-foot ui-flex ui-wrap ui-center ui-justify-between ui-gap-3">
+        <div className="ui-min-w-0 ui-flex-1">
           <span
-            className="st-hint tabular-nums"
+            className="st-hint ui-tabular"
             style={{
               color: diagnostic?.connected
-                ? 'var(--st-ok)'
+                ? 'var(--ok)'
                 : diagnostic?.last_error
-                  ? 'var(--st-warn)'
-                  : 'var(--st-text-faint)',
+                  ? 'var(--warn)'
+                  : 'var(--ink-2)',
             }}
           >
             {statusText}
             {diagnostic?.state ? ` · ${diagnostic.state}` : ''}
           </span>
           {reconnectError && (
-            <p role="alert" className="st-desc mt-1" style={{ color: 'var(--st-danger)' }}>
+            <p role="alert" className="st-desc ui-mt-1 ui-danger-text">
               {reconnectError}
             </p>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="ui-flex ui-center ui-gap-2">
           <button type="button" onClick={onToggleAdvanced} aria-expanded={advancedOpen} className="st-btn st-btn-ghost">
             {advancedOpen ? 'Hide advanced' : 'Advanced'}
           </button>
@@ -183,8 +183,12 @@ export function McpServerCard({
 
       {advancedOpen && (
         <div className="st-divider-t">
-          <McpCredentials key={`${server.server_id}-${server.transport}`} server={server}
-            disabled={credentialsDisabled} onChanged={onCredentialsChanged} />
+          <McpCredentials
+            key={`${server.server_id}-${server.transport}`}
+            server={server}
+            disabled={credentialsDisabled}
+            onChanged={onCredentialsChanged}
+          />
           <NumberRow
             label="Startup timeout"
             ariaLabel={`Startup timeout for server ${index + 1}`}
@@ -298,9 +302,9 @@ export function McpServerCard({
 
 function McpDiagnostics({ diagnostic }: { diagnostic: MCPServerDiagnostics }) {
   return (
-    <div className="space-y-2">
+    <div className="ui-stack-2">
       <p className="st-label">Diagnostics</p>
-      <div className="st-grid-2 gap-2">
+      <div className="st-grid-2">
         <ReadOnlyValue
           label={diagnostic.transport === 'streamable_http' ? 'URL' : 'Command'}
           value={diagnostic.transport === 'streamable_http'
@@ -323,7 +327,7 @@ function McpDiagnostics({ diagnostic }: { diagnostic: MCPServerDiagnostics }) {
         <ReadOnlyValue label="Tool names" value={diagnostic.reflected_tool_names.join(', ')} />
       )}
       {diagnostic.stderr_tail && (
-        <pre className="st-code max-h-32 overflow-auto whitespace-pre-wrap">{diagnostic.stderr_tail}</pre>
+        <pre className="st-code ui-overflow-x-auto ui-pre-wrap" style={{ maxHeight: '8rem', overflowY: 'auto' }}>{diagnostic.stderr_tail}</pre>
       )}
     </div>
   )

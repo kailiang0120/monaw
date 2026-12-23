@@ -1,4 +1,4 @@
-import { Mic } from 'lucide-react'
+import { Icon } from '../../../components/ui/Icon'
 import { Dropdown } from '../../../components/Dropdown'
 import { ModelPicker } from '../../../components/ModelPicker'
 import { Badge, PageHeader, SettingRow, SettingsCard } from '../../../components/ui/Panel'
@@ -36,9 +36,9 @@ export function ModelSettingsTab({
   return (
     <>
       <PageHeader title={PAGE_COPY.model.label} />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard>
-          <div className="p-4">
+          <div className="ui-p-4">
             <ModelPicker
               label="Default model"
               value={draft.llm}
@@ -77,12 +77,12 @@ export function ModelSettingsTab({
             />
           </SettingRow>
           <div className="st-row">
-            <div className="min-w-0">
-              <p className="st-label flex items-center gap-2">
-                <Mic size={13} style={{ color: 'var(--st-accent-text)' }} />
+            <div className="ui-min-w-0">
+              <p className="st-label ui-flex ui-center ui-gap-2">
+                <Icon name="microphone" size={14} className="ui-accent-text" />
                 {speechProvider ? `${speechProviderName} transcription` : 'Voice input is off'}
               </p>
-              <p className="st-desc mt-1">
+              <p className="st-desc ui-mt-1">
                 {speechProvider ? `Uses your saved ${speechProviderName} API key.` : speechKeyNeeded}
               </p>
             </div>

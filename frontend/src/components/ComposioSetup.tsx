@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { ExternalLink } from 'lucide-react'
 import { connectorRequest } from '../lib/api/connectors'
+import { Icon } from './ui/Icon'
 import { MessageDialog } from './ui/MessageDialog'
 import { Badge, Disclosure, Note, SettingsCard } from './ui/Panel'
 
@@ -100,26 +100,26 @@ export function ComposioSetup({
 
   return (
     <SettingsCard>
-      <div className="st-card-head flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
+      <div className="st-card-head ui-wrap">
+        <div className="ui-min-w-0">
+          <div className="ui-flex ui-wrap ui-center ui-gap-2">
             <h4 className="st-label">Composio</h4>
             <Badge tone={configured ? 'ok' : 'neutral'}>
               <span className={configured ? 'st-dot st-dot-ok' : 'st-dot'} aria-hidden="true" />
               {!loaded && busy ? 'Checking…' : configured ? 'Configured' : 'Set up once'}
             </Badge>
           </div>
-          <p className="st-desc mt-0.5">Connect your everyday apps.</p>
+          <p className="st-desc ui-mt-1">Connect your everyday apps.</p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="ui-flex ui-wrap ui-center ui-gap-1">
           <a
             href={DASHBOARD}
             target="_blank"
             rel="noopener noreferrer"
             className="st-btn st-btn-ghost st-btn-sm"
           >
-            <ExternalLink size={13} aria-hidden="true" />
+            <Icon name="external" size={13} />
             Open Composio
           </a>
           {configured && !editing && (
@@ -146,25 +146,25 @@ export function ComposioSetup({
       </div>
 
       {(showKeyForm || notice || error) && (
-        <div className="space-y-3 p-4">
+        <div className="ui-stack-3 ui-p-4">
           {showKeyForm && (
             <form
-              className="space-y-2"
+              className="ui-stack-2"
               onSubmit={(event) => {
                 event.preventDefault()
                 void update('save')
               }}
             >
-              <label className="st-label block" htmlFor={keyInputId}>
+              <label className="st-label ui-block" htmlFor={keyInputId}>
                 Platform API key
               </label>
-              <div className="flex flex-wrap gap-2">
+              <div className="ui-flex ui-wrap ui-gap-2">
                 <input
                   id={keyInputId}
                   type="password"
                   autoComplete="off"
                   spellCheck={false}
-                  className="st-input min-w-0 flex-1"
+                  className="st-input ui-min-w-0 ui-flex-1"
                   value={key}
                   maxLength={4096}
                   disabled={busy}
@@ -208,11 +208,11 @@ export function ComposioSetup({
 
       <Disclosure
         className="st-divider-t"
-        summary={<span className="text-st-text-muted">Setup guide</span>}
-        summaryClassName="flex items-center justify-between gap-2 px-4 py-2 text-xs font-medium hover:bg-st-hover"
-        contentClassName="st-divider-t space-y-2 px-4 py-3 text-xs text-st-text-muted"
+        summary={<span className="ui-ink-2">Setup guide</span>}
+        summaryClassName="st-disclosure-summary"
+        contentClassName="st-divider-t ui-stack-2 ui-px-4 ui-py-3 ui-text-s ui-ink-2"
       >
-        <ol className="list-decimal space-y-1 pl-5 leading-relaxed">
+        <ol className="ui-stack-1" style={{ listStyle: 'decimal', paddingLeft: '1.25rem', margin: 0, lineHeight: 'var(--leading)' }}>
           <li>Open Composio, sign up, and select Platform.</li>
           <li>Create a project. Open its Settings → API Keys and create a project key.</li>
           <li>

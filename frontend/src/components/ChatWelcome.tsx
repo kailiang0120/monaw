@@ -1,34 +1,39 @@
 import type { ReactNode } from 'react'
-import { Code2, FileText, ListChecks, PenLine } from 'lucide-react'
+import { Icon, type IconName } from './ui/Icon'
 import startMascotImg from '../assets/mascots/idle.webp'
 import stillMascotImg from '../assets/Logo.png'
 
-const STARTER_PROMPTS = [
+const STARTER_PROMPTS: ReadonlyArray<{
+  title: string
+  subtitle: string
+  prompt: string
+  icon: IconName
+}> = [
   {
     title: 'Summarize workspace',
     subtitle: 'Overview key files and structure',
     prompt: 'Summarize the key files and structure in this workspace.',
-    Icon: FileText,
+    icon: 'file',
   },
   {
     title: 'Draft & refine',
     subtitle: 'Write clear, concise copy',
     prompt: 'Help me draft a clear, concise message about ',
-    Icon: PenLine,
+    icon: 'edit',
   },
   {
     title: 'Plan next steps',
     subtitle: 'Break down a goal into tasks',
     prompt: 'Break down my goal into a clear step-by-step plan: ',
-    Icon: ListChecks,
+    icon: 'checklist',
   },
   {
     title: 'Debug or build',
     subtitle: 'Review code or solve an issue',
     prompt: 'Review my code and help me improve or fix ',
-    Icon: Code2,
+    icon: 'code',
   },
-] as const
+]
 
 export function ChatWelcomeHero({
   assistantLabel,
@@ -41,32 +46,31 @@ export function ChatWelcomeHero({
 }) {
   const hasGuide = Boolean(emptyState)
   return (
-    <div className={`mx-auto flex w-full max-w-3xl select-none flex-col items-center text-center ${hasGuide ? 'gap-3' : 'gap-4'}`}>
-      <div className="relative flex items-center justify-center">
-        <div
-          aria-hidden="true"
-          className={`pointer-events-none absolute rounded-full opacity-60 blur-2xl ${hasGuide ? 'h-20 w-20' : 'h-28 w-28'}`}
-          style={{ background: 'radial-gradient(circle, var(--st-accent-soft) 0%, transparent 72%)' }}
-        />
-        <picture className="relative">
+    <div
+      className="ui-col ui-center ui-w-full ui-mx-auto ui-text-center"
+      style={{ maxWidth: '48rem', gap: hasGuide ? 'var(--space-3)' : 'var(--space-4)', userSelect: 'none' }}
+    >
+      <div className="ui-flex ui-center ui-justify-center">
+        <picture>
           <source media="(prefers-reduced-motion: reduce)" srcSet={stillMascotImg} />
           <img
             src={startMascotImg}
             alt={assistantLabel}
-            className={`object-contain drop-shadow-[0_8px_20px_rgba(79,122,43,0.16)] ${hasGuide ? 'h-14 w-14' : 'h-20 w-20'}`}
+            className="chat-welcome-logo"
+            style={{ width: hasGuide ? '3.5rem' : '4.5rem', height: hasGuide ? '3.5rem' : '4.5rem', objectFit: 'contain' }}
             draggable={false}
           />
         </picture>
       </div>
-      <div className="space-y-1">
+      <div className="ui-stack-1">
         <h2
-          className={`font-semibold tracking-[-0.025em] text-st-text ${hasGuide ? 'text-xl sm:text-2xl' : 'text-2xl sm:text-[28px]'}`}
-          style={{ textWrap: 'balance' }}
+          className="chat-welcome-title"
+          style={{ textWrap: 'balance', fontSize: hasGuide ? 'var(--text-l)' : 'var(--text-xl)' }}
         >
           What can I help you with?
         </h2>
         {!emptyState && (
-          <p className="text-[13px] text-st-text-faint">{assistantLabel} is ready.</p>
+          <p className="chat-welcome-sub">{assistantLabel} is ready.</p>
         )}
       </div>
       {emptyState}
@@ -83,9 +87,9 @@ export function StarterPrompts({
   onPickPrompt: (prompt: string) => void
 }) {
   return (
-    <div className="mx-auto mt-1 w-full max-w-2xl">
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="group" aria-label="Suggested prompts">
-        {STARTER_PROMPTS.map(({ title, subtitle, prompt, Icon }) => (
+    <div className="ui-mx-auto ui-mt-1 ui-w-full" style={{ maxWidth: '44rem' }}>
+      <div className="chat-starter-grid" role="group" aria-label="Suggested prompts">
+        {STARTER_PROMPTS.map(({ title, subtitle, prompt, icon }) => (
           <button
             key={title}
             type="button"
@@ -93,12 +97,12 @@ export function StarterPrompts({
             onClick={() => onPickPrompt(prompt)}
             className="chat-starter-card"
           >
-            <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-st-border bg-st-muted text-st-text-muted">
-              <Icon size={14} aria-hidden="true" />
+            <span className="chat-starter-icon">
+              <Icon name={icon} size={14} />
             </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[13px] font-medium text-st-text">{title}</span>
-              <span className="mt-0.5 block truncate text-[12px] text-st-text-faint">{subtitle}</span>
+            <span className="ui-min-w-0 ui-flex-1">
+              <span className="ui-block ui-text-control ui-font-medium ui-ink">{title}</span>
+              <span className="ui-mt-1 ui-block ui-truncate ui-text-s ui-ink-2">{subtitle}</span>
             </span>
           </button>
         ))}

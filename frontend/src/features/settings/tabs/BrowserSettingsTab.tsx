@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Copy, Loader2, Puzzle, RotateCcw } from 'lucide-react'
+import { Icon, Spinner } from '../../../components/ui/Icon'
 import { FolderInput, Note, PageHeader, SettingRow, SettingsCard, StackedRow } from '../../../components/ui/Panel'
 import type {
   AgentSettings,
@@ -9,9 +9,9 @@ import { BROWSER_COPY, PAGE_COPY } from '../settingsCopy'
 
 function StatusCell({ label, value }: { label: string; value: string }) {
   return (
-    <div className="st-status-cell px-4 py-3">
+    <div className="st-status-cell ui-px-4 ui-py-3">
       <p className="st-hint">{label}</p>
-      <p className="st-label mt-1 capitalize">{value}</p>
+      <p className="st-label ui-mt-1">{value}</p>
     </div>
   )
 }
@@ -22,7 +22,6 @@ function extensionConnectionStatus(diagnostics: BrowserUseDiagnostics | null, sk
   const extension = diagnostics.extension
   if (!extension?.installed) return 'Not set up'
   if (extension.connected) return 'Connected'
-  // The built-in browser server the extension connects to.
   if (diagnostics.devtools.state === 'failed' || diagnostics.devtools.state === 'unhealthy') return 'Needs attention'
   return 'Waiting for Chrome'
 }
@@ -77,14 +76,14 @@ export function BrowserSettingsTab({
             title={BROWSER_COPY.reconnect}
             className="st-btn st-btn-secondary"
           >
-            <RotateCcw size={13} />
+            <Icon name="undo" size={14} />
             {reconnectingBrowser ? 'Reconnecting' : 'Reconnect'}
           </button>
         }
       />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard title="Status">
-          <div className="grid grid-cols-2">
+          <div className="ui-grid-2">
             <StatusCell
               label="Chrome"
               value={!browserDiagnostics ? 'Checking' : browserDiagnostics.chrome_found ? 'Found' : 'Not found'}
@@ -96,7 +95,7 @@ export function BrowserSettingsTab({
           </div>
           {browserDiagnostics && !browserDiagnostics.chrome_found && (
             <div className="st-row-stacked">
-              <Note tone="warn" icon={AlertCircle}>{BROWSER_COPY.chromeMissing}</Note>
+              <Note tone="warn" icon="error">{BROWSER_COPY.chromeMissing}</Note>
             </div>
           )}
           {browserDiagnostics?.last_error && (
@@ -116,7 +115,7 @@ export function BrowserSettingsTab({
               disabled={installingExtension}
               className={`st-btn ${extensionStatus?.installed ? 'st-btn-secondary' : 'st-btn-primary'}`}
             >
-              {installingExtension ? <Loader2 size={13} className="animate-spin" /> : <Puzzle size={13} />}
+              {installingExtension ? <Spinner size={12} /> : <Icon name="plugin" size={14} />}
               {installingExtension
                 ? 'Setting up'
                 : extensionStatus?.update_available
@@ -134,7 +133,7 @@ export function BrowserSettingsTab({
           )}
           {extensionError && (
             <div className="st-row-stacked">
-              <Note tone="danger" icon={AlertCircle}>{extensionError}</Note>
+              <Note tone="danger" icon="error">{extensionError}</Note>
             </div>
           )}
           {extensionStatus?.last_error && !extensionStatus.connected && (
@@ -143,20 +142,20 @@ export function BrowserSettingsTab({
             </div>
           )}
           {extensionInstall && !extensionStatus?.connected && (
-            <div className="st-row-stacked space-y-3">
-              <ol className="list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--st-text)' }}>
+            <div className="st-row-stacked ui-stack-3">
+              <ol className="ui-text-control ui-ink" style={{ paddingLeft: '1.25rem', display: 'grid', gap: 'var(--space-1)' }}>
                 {BROWSER_COPY.extensionSteps.map((step) => <li key={step}>{step}</li>)}
               </ol>
-              <div className="flex items-center gap-2">
+              <div className="ui-flex ui-center ui-gap-2">
                 <input
                   readOnly
                   value={extensionInstall.folder}
                   aria-label="Extension folder"
-                  className="st-input flex-1"
+                  className="st-input ui-flex-1"
                   onFocus={(event) => event.currentTarget.select()}
                 />
                 <button type="button" onClick={onCopyExtensionFolder} className="st-btn st-btn-secondary">
-                  <Copy size={13} />
+                  <Icon name="copy" size={14} />
                   {extensionFolderCopied ? 'Copied' : 'Copy'}
                 </button>
               </div>
@@ -165,8 +164,8 @@ export function BrowserSettingsTab({
                 <Note tone="info">Open chrome://extensions in Chrome yourself; Monaw could not open it.</Note>
               )}
               {waitingForExtension && (
-                <p className="st-desc flex items-center gap-2">
-                  <Loader2 size={13} className="animate-spin" />
+                <p className="st-desc ui-flex ui-center ui-gap-2">
+                  <Spinner size={12} />
                   Waiting for the extension to connect…
                 </p>
               )}
@@ -174,7 +173,7 @@ export function BrowserSettingsTab({
           )}
           {extensionStatus?.connected && (
             <div className="st-row-stacked">
-              <Note tone="info" icon={CheckCircle2}>
+              <Note tone="info" icon="success">
                 Connected{extensionStatus.connected_version ? ` (version ${extensionStatus.connected_version})` : ''}. Monaw uses the Chrome profile the extension is loaded in.
               </Note>
             </div>

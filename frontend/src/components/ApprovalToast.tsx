@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ShieldAlert } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import { fetchPendingApprovals } from '../lib/api/approvals'
 import type { ApprovalTicket } from '../lib/api/types'
 import { ExecutionEnvironment } from './ExecutionEnvironment'
@@ -67,38 +67,40 @@ export function ApprovalToast({ conversationId, isStreaming, refreshKey = 0 }: P
     <div
       role="alertdialog"
       aria-label="Approval required"
-      className="fixed right-4 top-[calc(var(--app-bar-height)+0.75rem)] z-[60] max-h-[calc(100dvh-var(--app-bar-height)-1.5rem)] w-80 animate-fade-in overflow-y-auto"
+      className="approval-toast ui-overflow-y-auto"
+      style={{
+        maxHeight: 'calc(100dvh - 2 * var(--space-4))',
+        borderColor: 'color-mix(in srgb, var(--warn) 45%, transparent)',
+      }}
     >
-      <div className="panel rounded-2xl p-4" style={{ borderColor: 'var(--st-warn-border)' }}>
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <ShieldAlert size={16} className="shrink-0" style={{ color: 'var(--st-warn)' }} aria-hidden="true" />
-            <span className="text-xs font-semibold" style={{ color: 'var(--st-warn)' }}>Approval required</span>
-          </div>
-          <span className="st-badge st-badge-warn">
-            {toast.risk_level || 'review'}
-          </span>
+      <div className="ui-mb-2 ui-flex ui-center ui-justify-between ui-gap-3">
+        <div className="ui-flex ui-center ui-gap-2">
+          <Icon name="warning" size={16} className="ui-shrink-0 ui-warn-text" />
+          <span className="ui-text-s ui-font-strong ui-warn-text">Approval required</span>
         </div>
-        <p className="mb-1 text-[11px] leading-relaxed" style={{ color: 'var(--st-text)' }}>
-          {toast.action_description}
-        </p>
-        <p className="mb-3 text-[10px] leading-relaxed" style={{ color: 'var(--st-text-faint)' }}>{toast.reason}</p>
-        <ExecutionEnvironment environment={toast.payload.args?.sandbox?.execution_environment} />
-        <ActionApprovalCard
-          action={toast.action_descriptor}
-          ticketId={toast.id}
-          onPreviewReady={onPreviewReady}
-        />
-        <ApprovalActions
-          status={status}
-          approveLabel={toast.action_descriptor ? 'Approve once' : 'Approve'}
-          approveDisabled={Boolean(toast.action_descriptor?.preview_required && previewReadyId !== toast.id)}
-          onApprove={() => void approve()}
-          onReject={() => void reject()}
-          error={error}
-          fullWidth
-        />
+        <span className="st-badge st-badge-warn">
+          {toast.risk_level || 'review'}
+        </span>
       </div>
+      <p className="ui-mb-1 ui-text-s ui-ink">
+        {toast.action_description}
+      </p>
+      <p className="ui-mb-3 ui-text-s ui-ink-2">{toast.reason}</p>
+      <ExecutionEnvironment environment={toast.payload.args?.sandbox?.execution_environment} />
+      <ActionApprovalCard
+        action={toast.action_descriptor}
+        ticketId={toast.id}
+        onPreviewReady={onPreviewReady}
+      />
+      <ApprovalActions
+        status={status}
+        approveLabel={toast.action_descriptor ? 'Approve once' : 'Approve'}
+        approveDisabled={Boolean(toast.action_descriptor?.preview_required && previewReadyId !== toast.id)}
+        onApprove={() => void approve()}
+        onReject={() => void reject()}
+        error={error}
+        fullWidth
+      />
     </div>
   )
 }

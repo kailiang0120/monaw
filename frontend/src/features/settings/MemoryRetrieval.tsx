@@ -63,54 +63,88 @@ export function MemoryRetrieval({ memory, onChange, keys, chatProvider }: {
       if (!response.ok) throw new Error('Could not reach memory service')
       const data = await response.json()
       if (controller.signal.aborted) return
-      if (action === 'preview') { setResults(data.results as Result[]); setPrompt(data.prompt || ''); if (data.health?.status === 'degraded' || data.health?.status === 'unconfigured') setStatus(data.health.error || 'Keyword retrieval is being used.') }
-      else setStatus(data.status === 'ready' ? `Ready: ${data.entries} memories indexed${data.model ? ` with ${data.model}` : ''}.` : data.status === 'disabled' ? (data.error || 'Keyword retrieval is active.') : `Unavailable: ${data.error || 'check the memory settings.'}`)
-    } catch (error) { if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : 'Memory service unavailable') }
-    finally { if (!controller.signal.aborted) { setBusy(false); pending.current = null } }
+      if (action === 'preview') {
+        setResults(data.results as Result[])
+        setPrompt(data.prompt || '')
+        if (data.health?.status === 'degraded' || data.health?.status === 'unconfigured') setStatus(data.health.error || 'Keyword retrieval is being used.')
+      } else {
+        setStatus(data.status === 'ready'
+          ? `Ready: ${data.entries} memories indexed${data.model ? ` with ${data.model}` : ''}.`
+          : data.status === 'disabled'
+            ? (data.error || 'Keyword retrieval is active.')
+            : `Unavailable: ${data.error || 'check the memory settings.'}`)
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setStatus(error instanceof Error ? error.message : 'Memory service unavailable')
+    } finally {
+      if (!controller.signal.aborted) { setBusy(false); pending.current = null }
+    }
   }
-  return <>
-    <SettingRow label="Memory search" description={searchSummary(choice, provider)} statusDescription>
-      <Dropdown<SemanticSearch>
-        ariaLabel="Memory search"
-        value={choice}
-        options={[
-          { value: 'auto', label: 'Automatic' },
-          { value: 'openai', label: 'OpenAI' },
-          { value: 'gemini', label: 'Google' },
-          { value: 'local', label: 'Local service' },
-          { value: 'off', label: 'Keywords only' },
-        ]}
-        onChange={(semantic_search) => { invalidate(); onChange({ ...memory, semantic_search }) }}
-      />
-    </SettingRow>
-    {choice === 'local' && <>
-      <SettingRow label="Embedding model" description="The model name your local service serves. Download it there first." wide>
-        <input className="st-input" aria-label="Embedding model" value={memory.embedding_model || ''} onChange={e => onChange({ ...memory, embedding_model: e.target.value })} />
-      </SettingRow>
-      <SettingRow label="Service address" description="Its OpenAI-compatible embeddings address on this PC." wide>
-        <input className="st-input" aria-label="Local service address" placeholder="http://127.0.0.1:1234/v1/embeddings" value={memory.embedding_endpoint || ''} onChange={e => onChange({ ...memory, embedding_endpoint: e.target.value })} />
-      </SettingRow>
-    </>}
-    <div className="space-y-3 px-4 py-3">
-      {provider && <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="st-btn st-btn-secondary" disabled={busy} onClick={() => void run('health')}>Check status</button>
-        <button type="button" className="st-btn st-btn-secondary" disabled={busy} onClick={() => void run('rebuild')}>Rebuild index</button>
-        <span className="st-desc">Save settings first.</span>
-      </div>}
-      <div className="space-y-1">
-        <label htmlFor={workspaceId} className="block st-desc">Workspace folder (leave blank for default)</label>
-        <FolderInput
-          id={workspaceId}
-          value={workspace}
-          placeholder="Default workspace"
-          onChange={(next) => { invalidate(); setWorkspace(next) }}
+  return (
+    <>
+      <SettingRow label="Memory search" description={searchSummary(choice, provider)} statusDescription>
+        <Dropdown<SemanticSearch>
+          ariaLabel="Memory search"
+          value={choice}
+          options={[
+            { value: 'auto', label: 'Automatic' },
+            { value: 'openai', label: 'OpenAI' },
+            { value: 'gemini', label: 'Google' },
+            { value: 'local', label: 'Local service' },
+            { value: 'off', label: 'Keywords only' },
+          ]}
+          onChange={(semantic_search) => { invalidate(); onChange({ ...memory, semantic_search }) }}
         />
+      </SettingRow>
+      {choice === 'local' && (
+        <>
+          <SettingRow label="Embedding model" description="The model name your local service serves. Download it there first." wide>
+            <input className="st-input" aria-label="Embedding model" value={memory.embedding_model || ''} onChange={(e) => onChange({ ...memory, embedding_model: e.target.value })} />
+          </SettingRow>
+          <SettingRow label="Service address" description="Its OpenAI-compatible embeddings address on this PC." wide>
+            <input className="st-input" aria-label="Local service address" placeholder="http://127.0.0.1:1234/v1/embeddings" value={memory.embedding_endpoint || ''} onChange={(e) => onChange({ ...memory, embedding_endpoint: e.target.value })} />
+          </SettingRow>
+        </>
+      )}
+      <div className="st-row-stacked ui-stack-3">
+        {provider && (
+          <div className="ui-flex ui-wrap ui-center ui-gap-2">
+            <button type="button" className="st-btn st-btn-secondary" disabled={busy} onClick={() => void run('health')}>Check status</button>
+            <button type="button" className="st-btn st-btn-secondary" disabled={busy} onClick={() => void run('rebuild')}>Rebuild index</button>
+            <span className="st-desc">Save settings first.</span>
+          </div>
+        )}
+        <div className="ui-stack-1">
+          <label htmlFor={workspaceId} className="ui-block st-desc">Workspace folder (leave blank for default)</label>
+          <FolderInput
+            id={workspaceId}
+            value={workspace}
+            placeholder="Default workspace"
+            onChange={(next) => { invalidate(); setWorkspace(next) }}
+          />
+        </div>
+        <label className="ui-block st-desc">
+          Preview memory for a message
+          <input className="st-input ui-mt-1" value={query} onChange={(e) => { invalidate(); setQuery(e.target.value) }} />
+        </label>
+        <div>
+          <button type="button" className="st-btn st-btn-secondary" disabled={busy || !query.trim()} onClick={() => void run('preview')}>Preview</button>
+        </div>
+        {status && <p role="status" className="st-desc">{status}</p>}
+        {prompt && (
+          <>
+            <p className="st-label">Memory included in the prompt:</p>
+            <pre className="st-code ui-pre-wrap">{prompt}</pre>
+          </>
+        )}
+        {results && (
+          <ul className="st-desc">
+            {results.length
+              ? results.map((item) => <li key={`${item.scope}:${item.id}`}>{item.content} ({item.scope}; {item.match_type})</li>)
+              : <li>No matching memories.</li>}
+          </ul>
+        )}
       </div>
-      <label className="block st-desc">Preview memory for a message<input className="st-input mt-1" value={query} onChange={e => { invalidate(); setQuery(e.target.value) }} /></label>
-      <button type="button" className="st-btn st-btn-secondary" disabled={busy || !query.trim()} onClick={() => void run('preview')}>Preview</button>
-      {status && <p role="status" className="st-desc">{status}</p>}
-      {prompt && <><p className="st-label">Memory included in the prompt:</p><pre className="st-desc whitespace-pre-wrap">{prompt}</pre></>}
-      {results && <ul className="st-desc">{results.length ? results.map(item => <li key={`${item.scope}:${item.id}`}>{item.content} ({item.scope}; {item.match_type})</li>) : <li>No matching memories.</li>}</ul>}
-    </div>
-  </>
+    </>
+  )
 }

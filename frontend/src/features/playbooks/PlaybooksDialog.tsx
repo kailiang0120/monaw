@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Download, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { Dropdown } from '../../components/Dropdown'
 import { DialogShell } from '../../components/ui/DialogShell'
+import { Icon, Spinner } from '../../components/ui/Icon'
 import { MessageDialog } from '../../components/ui/MessageDialog'
 import { Disclosure, Note } from '../../components/ui/Panel'
 import { downloadJson as triggerJsonDownload } from '../../lib/format'
@@ -309,39 +309,48 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
         onBackdropClose={() => {
           if (!confirmDelete) onClose()
         }}
-        className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden"
+        className="dialog-surface dialog-surface--wide"
       >
-        <header className="st-divider-b flex items-center justify-between px-5 py-4">
-          <div>
-            <h2 id={titleId} className="st-title">Playbook library</h2>
-            <p className="st-desc mt-0.5">Saved workflows stored by Monaw on this device.</p>
+        <header className="dialog-header">
+          <div className="ui-min-w-0">
+            <h2 id={titleId} className="dialog-title">Playbook library</h2>
+            <p className="st-desc ui-mt-1">Saved workflows stored by Monaw on this device.</p>
           </div>
-          {onReports && <button type="button" className="st-btn st-btn-secondary ml-auto mr-2" onClick={onReports}>Report workflows</button>}
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close playbooks"
-            className="st-btn st-btn-ghost st-btn-icon shrink-0"
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
+          <div className="ui-flex ui-shrink-0 ui-center ui-gap-2">
+            {onReports && (
+              <button type="button" className="st-btn st-btn-secondary" onClick={onReports}>
+                Report workflows
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close playbooks"
+              className="st-btn st-btn-icon ui-shrink-0"
+            >
+              <Icon name="close" size={15} />
+            </button>
+          </div>
         </header>
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-[minmax(220px,0.8fr)_minmax(0,1.4fr)]">
-          <div className="st-nav flex min-h-0 flex-col border-b md:border-b-0" style={{ borderColor: 'var(--st-border)' }}>
-            <div className="st-divider-b flex items-center justify-between px-4 py-2.5">
-              <span className="st-hint tabular-nums">{items.length} saved</span>
+        <div className="ui-flex ui-min-h-0 ui-flex-1 ui-wrap" style={{ flexWrap: 'nowrap' }}>
+          <div
+            className="ui-col ui-min-h-0 ui-border-r ui-bg-sunken"
+            style={{ width: 'min(17rem, 36%)', minWidth: '12rem', flexShrink: 0 }}
+          >
+            <div className="st-divider-b ui-flex ui-center ui-justify-between ui-px-4 ui-py-2">
+              <span className="st-hint ui-tabular">{items.length} saved</span>
               <button
                 type="button"
                 onClick={() => void refresh()}
                 disabled={busy}
                 aria-label="Refresh playbooks"
-                className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
+                className="st-btn st-btn-icon st-btn-sm"
               >
-                <RefreshCw size={14} className={busy ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden="true" />
+                {busy ? <Spinner size={14} /> : <Icon name="refresh" size={14} />}
               </button>
             </div>
-            <div className="st-scroll min-h-0 flex-1 overflow-y-auto p-2">
+            <div className="st-scroll ui-min-h-0 ui-flex-1 ui-overflow-y-auto ui-p-2">
               {items.map((item) => {
                 const isSelected = selected?.id === item.id
                 return (
@@ -351,21 +360,21 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                     disabled={busy}
                     aria-current={isSelected ? 'true' : undefined}
                     onClick={() => void selectItem(item.id)}
-                    className="st-nav-item mb-1 flex-col items-start gap-0.5 p-2.5"
-                    style={isSelected ? { background: 'var(--st-surface)', borderColor: 'var(--st-border)', color: 'var(--st-text)' } : undefined}
+                    className={`dialog-list-item ui-col ui-w-full ui-gap-1 ui-mb-1 ui-text-left ${isSelected ? 'dialog-list-item--active' : ''}`.trim()}
+                    style={{ cursor: 'pointer', alignItems: 'flex-start' }}
                   >
-                    <span className="block w-full truncate text-sm font-medium">{item.name}</span>
-                    <span className="st-hint block w-full truncate tabular-nums">
+                    <span className="ui-block ui-w-full ui-truncate ui-text-control ui-font-medium ui-ink">{item.name}</span>
+                    <span className="st-hint ui-block ui-w-full ui-truncate ui-tabular">
                       v{item.version} · {item.success_count} successful runs
                     </span>
                   </button>
                 )
               })}
-              {!items.length && !busy && <p className="st-hint p-4">No playbooks saved yet.</p>}
+              {!items.length && !busy && <p className="st-hint ui-p-4">No playbooks saved yet.</p>}
             </div>
-            <div className="st-divider-t p-3">
-              <label htmlFor={importId} className="st-label mb-2 flex items-center gap-1.5">
-                <Plus size={14} aria-hidden="true" />
+            <div className="st-divider-t ui-p-3">
+              <label htmlFor={importId} className="st-label ui-mb-2 ui-flex ui-center ui-gap-1">
+                <Icon name="add" size={14} />
                 Import playbook JSON
               </label>
               <textarea
@@ -373,68 +382,69 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                 value={documentText}
                 onChange={(event) => setDocumentText(event.target.value)}
                 placeholder="Paste a .playbook.json document"
-                className="st-input h-20 resize-y"
+                className="st-input"
+                style={{ height: '5rem', resize: 'vertical' }}
               />
               <button
                 type="button"
                 disabled={busy || !documentText.trim()}
                 onClick={() => void handleImport()}
-                className="st-btn st-btn-primary mt-2 w-full"
+                className="st-btn st-btn-primary ui-mt-2 ui-w-full"
               >
                 Import
               </button>
             </div>
           </div>
 
-          <div className="st-scroll min-h-0 overflow-y-auto p-5">
+          <div className="st-scroll ui-min-h-0 ui-flex-1 ui-overflow-y-auto ui-p-5">
             {notice && (
-              <div role="status" className="mb-4">
+              <div role="status" className="ui-mb-4">
                 <Note tone="info">{notice}</Note>
               </div>
             )}
             {error && (
-              <div role="alert" className="mb-4">
+              <div role="alert" className="ui-mb-4">
                 <Note tone="danger">{error}</Note>
               </div>
             )}
 
             {selected ? (
-              <div className="space-y-4">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+              <div className="ui-stack-4">
+                <div className="ui-flex ui-start ui-justify-between ui-gap-3">
+                  <div className="ui-min-w-0">
                     <h3 className="st-page-title">{selected.name}</h3>
-                    <p className="st-desc mt-1">{selected.trigger_intent}</p>
+                    <p className="st-desc ui-mt-1">{selected.trigger_intent}</p>
                   </div>
-                  <div className="flex shrink-0 gap-1.5">
+                  <div className="ui-flex ui-shrink-0 ui-gap-1">
                     <button
                       type="button"
                       onClick={() => void handleExport()}
-                      className="st-btn st-btn-secondary st-btn-icon"
+                      className="st-btn st-btn-icon"
                       aria-label="Export playbook"
                       title="Export playbook"
                     >
-                      <Download size={14} aria-hidden="true" />
+                      <Icon name="download" size={14} />
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmDelete(true)}
                       disabled={busy}
-                      className="st-btn st-btn-danger st-btn-icon"
+                      className="st-btn st-btn-icon st-btn-danger"
                       aria-label="Delete playbook"
                       title="Delete playbook"
                     >
-                      <Trash2 size={14} aria-hidden="true" />
+                      <Icon name="delete" size={14} />
                     </button>
                   </div>
                 </div>
 
                 <form
                   aria-labelledby={triggerInputId}
-                  className="st-card p-3.5"
+                  className="st-card ui-p-4"
                   onSubmit={(event) => { event.preventDefault(); void handleSaveTriggers() }}
                 >
-                  <label htmlFor={triggerInputId} className="st-label block">Additional trigger phrases</label>
-                  <p id={triggerHelpId} className="st-hint mt-1">
+                  <label htmlFor={triggerInputId} className="st-label ui-block">Additional trigger phrases</label>
+                  <p id={triggerHelpId} className="st-hint ui-mt-1">
                     One exact phrase per line. Include each manual string parameter as {'{{name}}'}; automatic dates can be omitted. Ambiguous matches use the normal agent instead.
                   </p>
                   <textarea
@@ -446,28 +456,29 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                     onChange={(event) => { setTriggerText(event.target.value); setTriggerError('') }}
                     aria-describedby={triggerError ? `${triggerHelpId} ${triggerErrorId}` : triggerHelpId}
                     aria-invalid={Boolean(triggerError)}
-                    className="st-input mt-2 min-h-20 resize-y"
+                    className="st-input ui-mt-2"
+                    style={{ minHeight: '5rem', resize: 'vertical' }}
                   />
                   {triggerError && (
-                    <p id={triggerErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                    <p id={triggerErrorId} role="alert" className="st-desc ui-mt-2 ui-danger-text">
                       {triggerError}
                     </p>
                   )}
-                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary ui-mt-2">
                     Save trigger phrases
                   </button>
                 </form>
 
                 <form
                   aria-labelledby={semanticTitleId}
-                  className="st-card p-3.5"
+                  className="st-card ui-p-4"
                   onSubmit={(event) => { event.preventDefault(); void handleSaveSemantic() }}
                 >
                   <h4 id={semanticTitleId} className="st-label">Meaning-based matching</h4>
-                  <p id={semanticHelpId} className="st-hint mt-1">
+                  <p id={semanticHelpId} className="st-hint ui-mt-1">
                     Use the model to match requests by meaning. This uses model tokens and can select a different workflow; normal permissions still apply. Only string parameters without automatic date defaults are supported. Exact phrases do not use the model.
                   </p>
-                  <div className="mt-2.5 flex items-center gap-2">
+                  <div className="ui-mt-2 ui-flex ui-center ui-gap-2">
                     <input
                       ref={semanticRef}
                       id={semanticCheckboxId}
@@ -479,33 +490,33 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                       aria-describedby={semanticError ? `${semanticHelpId} ${semanticErrorId}` : semanticHelpId}
                       aria-invalid={Boolean(semanticError)}
                     />
-                    <label htmlFor={semanticCheckboxId} className="st-desc" style={{ color: 'var(--st-text)' }}>
+                    <label htmlFor={semanticCheckboxId} className="st-desc ui-ink">
                       Enable meaning-based matching for this playbook
                     </label>
                   </div>
                   {semanticError && (
-                    <p id={semanticErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                    <p id={semanticErrorId} role="alert" className="st-desc ui-mt-2 ui-danger-text">
                       {semanticError}
                     </p>
                   )}
-                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                  <button type="submit" disabled={busy} className="st-btn st-btn-secondary ui-mt-2">
                     Save matching preference
                   </button>
                 </form>
 
                 <form
-                  className="st-card p-3.5"
-                  style={{ borderColor: 'var(--st-accent-border)', background: 'var(--st-accent-soft)' }}
+                  className="st-card ui-p-4"
+                  style={{ borderColor: 'var(--accent)', background: 'var(--accent-soft)' }}
                   onSubmit={(event) => { event.preventDefault(); handleRun() }}
                 >
-                  <h4 className="st-label" style={{ color: 'var(--st-accent-text)' }}>Run with parameters</h4>
+                  <h4 className="st-label ui-accent-text">Run with parameters</h4>
                   {parameterProperties(selected).map(([key, property], index) => {
                     const automaticDate = ['local_date', 'utc_date'].includes(String(property['x-monaw-source']))
                     const required = Array.isArray(selected.parameters_schema.required) && selected.parameters_schema.required.includes(key) && !automaticDate
                     const id = `playbook-param-${selected.id}-${index}`
                     if (property.type === 'boolean') {
                       return (
-                        <label key={key} htmlFor={id} className="st-desc mt-3 flex items-center gap-2" style={{ color: 'var(--st-text)' }}>
+                        <label key={key} htmlFor={id} className="st-desc ui-mt-3 ui-flex ui-center ui-gap-2 ui-ink">
                           <input
                             id={id}
                             type="checkbox"
@@ -518,11 +529,11 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                     }
                     const supported = ['string', 'number', 'integer'].includes(String(property.type))
                     return (
-                      <label key={key} htmlFor={id} className="st-label mt-3 block">
+                      <label key={key} htmlFor={id} className="st-label ui-mt-3 ui-block">
                         {property.title || key}{required ? ' *' : ''}
-                        {property.description && <span className="st-hint ml-1">{property.description}</span>}
+                        {property.description && <span className="st-hint" style={{ marginLeft: 'var(--space-1)' }}>{property.description}</span>}
                         {automaticDate && (
-                          <span className="st-hint ml-1">
+                          <span className="st-hint" style={{ marginLeft: 'var(--space-1)' }}>
                             Defaults to today ({property['x-monaw-source'] === 'utc_date' ? 'UTC' : 'device local time'}).
                           </span>
                         )}
@@ -538,10 +549,10 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                           disabled={!supported}
                           value={typeof parameterValues[key] === 'string' ? parameterValues[key] as string : ''}
                           onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.value }))}
-                          className="st-input mt-1"
+                          className="st-input ui-mt-1"
                         />
                         {!supported && (
-                          <span className="st-hint mt-1 block" style={{ color: 'var(--st-warn)' }}>
+                          <span className="st-hint ui-mt-1 ui-block ui-warn-text">
                             This parameter type is unsupported.
                           </span>
                         )}
@@ -549,37 +560,37 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                     )
                   })}
                   {parameterError && (
-                    <p role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                    <p role="alert" className="st-desc ui-mt-2 ui-danger-text">
                       {parameterError}
                     </p>
                   )}
                   <button
                     type="submit"
                     disabled={parameterProperties(selected).some(([, property]) => !['string', 'number', 'integer', 'boolean'].includes(String(property.type)))}
-                    className="st-btn st-btn-primary mt-3"
+                    className="st-btn st-btn-primary ui-mt-3"
                   >
-                    <Play size={13} aria-hidden="true" />
+                    <Icon name="play" size={13} />
                     Run playbook
                   </button>
-                  <p className="st-hint mt-2">Runs this saved playbook ID through chat and the normal action approval flow.</p>
+                  <p className="st-hint ui-mt-2">Runs this saved playbook ID through chat and the normal action approval flow.</p>
                 </form>
 
                 {parameterProperties(selected).some(([, property]) => property.type === 'string') && (
                   <form
                     aria-labelledby={dateTitleId}
-                    className="st-card p-3.5"
+                    className="st-card ui-p-4"
                     onSubmit={(event) => { event.preventDefault(); void handleSaveDates() }}
                   >
                     <h4 id={dateTitleId} className="st-label">Date defaults</h4>
-                    <p className="st-hint mt-1">
+                    <p className="st-hint ui-mt-1">
                       Choose today’s date only when the saved request is meant to use today. Local dates use this device’s clock.
                     </p>
                     {parameterProperties(selected).filter(([, property]) => property.type === 'string').map(([key, property], index) => {
                       const fieldLabel = `Date default for ${property.title || key}`
                       const fieldId = `playbook-date-source-${index}`
                       return (
-                        <div key={key} className="mt-3 space-y-1">
-                          <label htmlFor={fieldId} className="st-label block">{fieldLabel}</label>
+                        <div key={key} className="ui-mt-3 ui-stack-1">
+                          <label htmlFor={fieldId} className="st-label ui-block">{fieldLabel}</label>
                           <Dropdown
                             id={fieldId}
                             ariaLabel={fieldLabel}
@@ -597,28 +608,28 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                       )
                     })}
                     {dateError && (
-                      <p id={dateErrorId} role="alert" className="st-desc mt-2" style={{ color: 'var(--st-danger)' }}>
+                      <p id={dateErrorId} role="alert" className="st-desc ui-mt-2 ui-danger-text">
                         {dateError}
                       </p>
                     )}
-                    <button type="submit" disabled={busy} className="st-btn st-btn-secondary mt-2.5">
+                    <button type="submit" disabled={busy} className="st-btn st-btn-secondary ui-mt-2">
                       Save date defaults
                     </button>
                   </form>
                 )}
 
-                <dl className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <div className="st-card p-3">
+                <dl className="ui-grid-3 ui-gap-2" style={{ margin: 0 }}>
+                  <div className="st-card ui-p-3">
                     <dt className="st-hint">Version</dt>
-                    <dd className="st-label mt-1 tabular-nums">{selected.version}</dd>
+                    <dd className="st-label ui-mt-1 ui-tabular" style={{ marginLeft: 0 }}>{selected.version}</dd>
                   </div>
-                  <div className="st-card p-3">
+                  <div className="st-card ui-p-3">
                     <dt className="st-hint">Successful runs</dt>
-                    <dd className="st-label mt-1 tabular-nums">{selected.success_count}</dd>
+                    <dd className="st-label ui-mt-1 ui-tabular" style={{ marginLeft: 0 }}>{selected.success_count}</dd>
                   </div>
-                  <div className="st-card p-3">
+                  <div className="st-card ui-p-3">
                     <dt className="st-hint">Last healed</dt>
-                    <dd className="st-label mt-1 tabular-nums">
+                    <dd className="st-label ui-mt-1 ui-tabular" style={{ marginLeft: 0 }}>
                       {selected.last_healed_at ? new Date(selected.last_healed_at).toLocaleString() : 'Never'}
                     </dd>
                   </div>
@@ -626,23 +637,23 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
 
                 <div className="st-card">
                   <Disclosure
-                    summary={<span className="st-group-label">Parameters schema</span>}
-                    summaryClassName="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                    summary={<span className="st-group-label" style={{ marginBottom: 0, paddingInline: 0 }}>Parameters schema</span>}
+                    summaryClassName="st-disclosure-summary"
                   >
-                    <pre className="st-code overflow-x-auto whitespace-pre">{JSON.stringify(selected.parameters_schema, null, 2)}</pre>
+                    <pre className="st-code ui-overflow-x-auto" style={{ margin: 0, whiteSpace: 'pre' }}>{JSON.stringify(selected.parameters_schema, null, 2)}</pre>
                   </Disclosure>
                 </div>
 
                 <div>
-                  <h4 className="st-group-label mb-2 tabular-nums">Steps ({selected.steps.length})</h4>
-                  <div className="space-y-2">
+                  <h4 className="st-group-label ui-mb-2 ui-tabular" style={{ paddingInline: 0 }}>Steps ({selected.steps.length})</h4>
+                  <div className="ui-stack-2">
                     {selected.steps.map((step, index) => (
                       <div key={String(step.step_id || index)} className="st-card">
                         <Disclosure
-                          summary={<span className="st-label min-w-0">{String(step.description || step.tool || `Step ${index + 1}`)}</span>}
-                          summaryClassName="flex items-center justify-between gap-2 px-3.5 py-2.5"
+                          summary={<span className="st-label ui-min-w-0">{String(step.description || step.tool || `Step ${index + 1}`)}</span>}
+                          summaryClassName="st-disclosure-summary"
                         >
-                          <pre className="st-code overflow-x-auto whitespace-pre">{JSON.stringify(step, null, 2)}</pre>
+                          <pre className="st-code ui-overflow-x-auto" style={{ margin: 0, whiteSpace: 'pre' }}>{JSON.stringify(step, null, 2)}</pre>
                         </Disclosure>
                       </div>
                     ))}
@@ -650,7 +661,7 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                 </div>
               </div>
             ) : (
-              <div className="st-desc flex h-full min-h-48 items-center justify-center">
+              <div className="st-desc ui-flex ui-h-full ui-center ui-justify-center" style={{ minHeight: '12rem' }}>
                 Select a playbook to inspect its steps and details.
               </div>
             )}

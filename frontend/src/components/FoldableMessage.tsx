@@ -17,11 +17,21 @@ export function FoldableMessage({
   const preview = content.trim().replace(/\s+/g, ' ').slice(0, 220)
   return (
     <details className="message-fold" open={expanded} onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary className="cursor-pointer list-none rounded-lg py-1.5 text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current [&::-webkit-details-marker]:hidden">
-        <span className="message-fold-label inline-flex items-center gap-1.5 font-medium">{expanded ? 'Show less' : 'Show full message'}</span>
-        {!expanded && <span className="mt-1 block break-words text-sm font-normal opacity-90">{preview}…</span>}
+      <summary
+        className="ui-radius ui-py-1 ui-text-s"
+        style={{ cursor: 'pointer', listStyle: 'none' }}
+      >
+        <span className="message-fold-label">{expanded ? 'Show less' : 'Show full message'}</span>
+        {!expanded && (
+          <span
+            className="ui-mt-1 ui-block ui-break-words ui-text-s ui-font-regular"
+            style={{ opacity: 0.9 }}
+          >
+            {preview}…
+          </span>
+        )}
       </summary>
-      <div className="pt-1">{children}</div>
+      <div style={{ paddingTop: 'var(--space-1)' }}>{children}</div>
     </details>
   )
 }

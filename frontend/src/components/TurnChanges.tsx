@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, FilePen, FilePlus2, Files, FileX2, FolderPlus, Terminal } from 'lucide-react'
-
+import { Icon } from './ui/Icon'
 import type { ToolCall } from '../hooks/useChat'
 import { collectTurnChanges, type TurnChange, type TurnChangeAction } from '../lib/turnChanges'
 
@@ -17,10 +16,10 @@ const ACTION_LABEL: Record<TurnChangeAction, string> = {
 }
 
 function ActionIcon({ action }: { action: TurnChangeAction }) {
-  if (action === 'deleted') return <FileX2 size={12} className="shrink-0 text-st-danger" aria-hidden />
-  if (action === 'folder') return <FolderPlus size={12} className="shrink-0 text-accent-light" aria-hidden />
-  if (action === 'created' || action === 'copied') return <FilePlus2 size={12} className="shrink-0 text-st-ok" aria-hidden />
-  return <FilePen size={12} className="shrink-0 text-st-warn" aria-hidden />
+  if (action === 'deleted') return <Icon name="delete" size={12} className="ui-shrink-0 ui-danger-text" />
+  if (action === 'folder') return <Icon name="folder-add" size={12} className="ui-shrink-0 ui-accent-text" />
+  if (action === 'created' || action === 'copied') return <Icon name="file-add" size={12} className="ui-shrink-0 ui-ok-text" />
+  return <Icon name="edit" size={12} className="ui-shrink-0 ui-warn-text" />
 }
 
 function splitPath(path: string): { name: string; dir: string } {
@@ -31,20 +30,29 @@ function splitPath(path: string): { name: string; dir: string } {
     : { name: normalized.slice(index + 1), dir: normalized.slice(0, index) }
 }
 
-function ChangeRow({ change }: { change: TurnChange }) {
+function ChangeRow({ change, first }: { change: TurnChange; first: boolean }) {
   const { name, dir } = splitPath(change.path)
   return (
-    <li className="flex min-w-0 items-center gap-2 px-3 py-1.5" title={change.from ? `${change.from} → ${change.path}` : change.path}>
+    <li
+      className={`ui-flex ui-min-w-0 ui-center ui-gap-2 ui-px-3 ui-py-1 ${first ? '' : 'ui-border-t'}`.trim()}
+      title={change.from ? `${change.from} → ${change.path}` : change.path}
+    >
       <ActionIcon action={change.action} />
-      <span className={`min-w-0 break-all font-mono text-xs ${change.action === 'deleted' ? 'text-st-text-muted line-through' : 'text-st-text'}`}>{name}</span>
-      {dir && <span className="min-w-0 truncate font-mono text-[11px] text-st-text-faint">{dir}</span>}
-      <span className="ml-auto shrink-0 text-[10px] uppercase tracking-wide text-st-text-faint">{ACTION_LABEL[change.action]}</span>
+      <span
+        className={`ui-min-w-0 ui-break-all ui-mono ui-text-s ${change.action === 'deleted' ? 'ui-ink-2' : 'ui-ink'}`}
+        style={change.action === 'deleted' ? { textDecoration: 'line-through' } : undefined}
+      >
+        {name}
+      </span>
+      {dir && <span className="ui-min-w-0 ui-truncate ui-mono ui-text-s ui-ink-2">{dir}</span>}
+      <span className="ui-ml-auto ui-shrink-0 ui-text-s ui-ink-2">{ACTION_LABEL[change.action]}</span>
     </li>
   )
 }
 
 /** The files one reply wrote, at the end of that reply. */
 export function TurnChanges({ toolCalls }: { toolCalls?: ToolCall[] }) {
+  const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const { files, commands } = collectTurnChanges(toolCalls)
   if (files.length === 0) return null
@@ -54,30 +62,42 @@ export function TurnChanges({ toolCalls }: { toolCalls?: ToolCall[] }) {
 
   return (
     <section aria-label="Changes in this reply">
-      <details className="group" onToggle={(event) => { if (!event.currentTarget.open) setShowAll(false) }}>
-        <summary className="flex max-w-[482px] cursor-pointer list-none items-center gap-2 rounded-md py-1.5 pr-2 text-xs text-st-text-muted hover:text-st-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-st-focus [&::-webkit-details-marker]:hidden">
-          <Files size={14} className="shrink-0" aria-hidden />
-          <span className="shrink-0 font-medium">{title}</span>
-          <span className="truncate font-mono text-[11px] text-st-text-faint group-open:hidden">
-            {splitPath(files[0].path).name}{files.length > 1 && ' …'}
-          </span>
-          <ChevronDown size={13} className="ml-auto shrink-0 group-open:rotate-180" aria-hidden />
+      <details
+        className="st-disclosure"
+        onToggle={(event) => {
+          const isOpen = event.currentTarget.open
+          setOpen(isOpen)
+          if (!isOpen) setShowAll(false)
+        }}
+      >
+        <summary
+          className="st-disclosure-summary ui-radius ui-ink-2"
+          style={{ justifyContent: 'flex-start', paddingInline: 0 }}
+        >
+          <Icon name="file" size={14} className="ui-shrink-0" />
+          <span className="ui-shrink-0 ui-font-medium">{title}</span>
+          {!open && (
+            <span className="ui-truncate ui-mono ui-text-s ui-ink-2">
+              {splitPath(files[0].path).name}{files.length > 1 && ' …'}
+            </span>
+          )}
+          <Icon name="chevron-down" size={13} className="st-disclosure-chevron ui-ml-auto ui-shrink-0" />
         </summary>
-        <ul className="mt-1 divide-y divide-st-border rounded-lg border border-st-border">
-          {visible.map((change) => <ChangeRow key={change.path} change={change} />)}
+        <ul className="ui-mt-1 ui-border ui-radius ui-bg-raised ui-overflow-hidden" style={{ listStyle: 'none', padding: 0, margin: 'var(--space-1) 0 0' }}>
+          {visible.map((change, index) => <ChangeRow key={change.path} change={change} first={index === 0} />)}
         </ul>
         {hidden > 0 && (
           <button
             type="button"
             onClick={() => setShowAll(true)}
-            className="flex w-full items-center gap-1 px-3 py-1.5 text-xs text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+            className="ghost-button ui-w-full ui-justify-start ui-mt-1"
           >
-            <ChevronDown size={12} aria-hidden /> Show {hidden} more
+            <Icon name="chevron-down" size={12} /> Show {hidden} more
           </button>
         )}
         {commands > 0 && (
-          <p className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-st-text-muted">
-            <Terminal size={12} aria-hidden /> Files changed by shell commands are not listed.
+          <p className="ui-flex ui-center ui-gap-2 ui-px-3 ui-py-1 ui-text-s ui-ink-2">
+            <Icon name="terminal" size={12} /> Files changed by shell commands are not listed.
           </p>
         )}
       </details>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { ChevronDown, ChevronRight, Clock3, Plus } from 'lucide-react'
 import type { ScheduledTask } from '../../lib/api/types'
+import { Icon } from '../ui/Icon'
 import { ScheduledRunHistory } from './ScheduledRunHistory'
 import { ScheduledTaskItem } from './ScheduledTaskItem'
 import type { ItemActionFeedback } from '../../hooks/useItemActions'
@@ -43,40 +43,47 @@ export function ScheduledTasksList({
   }
 
   return (
-    <div className="mb-3 border-b border-st-border pb-2">
-      <div className="flex items-center gap-1 px-2 py-1">
+    <div className="ui-mb-3 ui-border-b" style={{ paddingBottom: 'var(--space-2)' }}>
+      <div className="schedule-list-head">
         <button
           type="button"
           onClick={toggleExpanded}
           aria-expanded={expanded}
-          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          className="schedule-toggle"
         >
-          {expanded ? <ChevronDown size={12} className="text-st-text-faint" /> : <ChevronRight size={12} className="text-st-text-faint" />}
-          <span className="section-label min-w-0 flex-1">Scheduled</span>
-          <span className="rounded-full border border-st-border px-1.5 py-0.5 text-[9px] tabular-nums text-st-text-faint">
+          <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={12} className="ui-shrink-0 ui-ink-2" />
+          <span className="section-label ui-min-w-0 ui-flex-1 ui-truncate">Scheduled</span>
+          <span className="st-badge ui-tabular" style={{ height: 'auto', padding: '1px 6px', fontSize: 11 }}>
             {tasks.length}
           </span>
         </button>
         <button
           type="button"
           onClick={onCreate}
-          className="ghost-button h-6 w-6 rounded-md"
+          className="st-btn st-btn-icon ui-shrink-0"
           aria-label="Create scheduled task"
           title="Create scheduled task"
         >
-          <Plus size={12} />
+          <Icon name="add" size={12} />
         </button>
       </div>
 
       {expanded && (
-        <div className="space-y-px px-0.5">
+        <div className="ui-stack-1 ui-px-1">
           {tasks.length === 0 ? (
             <button
               type="button"
               onClick={onCreate}
-              className="mx-1 flex w-[calc(100%-0.5rem)] items-center gap-2 rounded-lg border border-dashed border-st-border px-2 py-2 text-left text-[11px] text-st-text-faint transition-colors hover:border-accent-border hover:text-st-text-muted"
+              className="schedule-item ui-flex ui-w-full ui-center ui-gap-2 ui-text-s ui-ink-2"
+              style={{
+                borderStyle: 'dashed',
+                borderColor: 'var(--line)',
+                background: 'transparent',
+                height: 'var(--control)',
+                paddingInline: 'var(--space-2)',
+              }}
             >
-              <Clock3 size={12} />
+              <Icon name="clock" size={12} />
               Add a scheduled prompt
             </button>
           ) : (
@@ -98,7 +105,8 @@ export function ScheduledTasksList({
             <button
               type="button"
               onClick={() => setShowAll((value) => !value)}
-              className="px-2 py-1 text-[10px] text-st-text-faint transition-colors hover:text-st-text-muted"
+              className="ghost-button ui-text-s"
+              style={{ justifyContent: 'flex-start' }}
             >
               {showAll ? 'Show less' : `Show all ${tasks.length}`}
             </button>

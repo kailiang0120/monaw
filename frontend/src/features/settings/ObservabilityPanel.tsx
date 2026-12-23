@@ -85,11 +85,6 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
     setErrors(await fetchObservabilityErrors({ q: search, limit: 100, signal }))
   }
 
-  /**
-   * Reading backend.log needs support mode, so a 403 is a normal state, not a
-   * failure — it means "ask the user to turn support mode on", and must not
-   * surface as a red banner over the rest of the panel.
-   */
   const loadBackendLog = async (signal?: AbortSignal) => {
     try {
       setBackendLog(await fetchBackendLogTail(500, signal))
@@ -279,7 +274,7 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
       : null
 
   return (
-    <div className="space-y-4">
+    <div className="ui-stack-4">
       {confirmDelete && (
         <MessageDialog
           title="Delete runtime data?"
@@ -309,8 +304,8 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
       )}
       {notice && <Note tone="info">{notice}</Note>}
 
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="ui-stack-2">
+        <div className="ui-flex ui-wrap ui-center ui-justify-between ui-gap-2">
           <SegmentedControl<ViewMode>
             ariaLabel="Activity views"
             value={view}
@@ -323,14 +318,14 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             ]}
           />
           {viewCountLabel && (
-            <span className="st-hint tabular-nums">{viewCountLabel}</span>
+            <span className="st-hint ui-tabular">{viewCountLabel}</span>
           )}
         </div>
 
         {(view === 'runs' || view === 'errors') && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ui-flex ui-wrap ui-center ui-gap-2">
             <SearchInput
-              className="min-w-[180px] flex-1"
+              className="ui-flex-1"
               value={query}
               onChange={setQuery}
               placeholder="Search traces"
@@ -338,34 +333,36 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
             />
             {view === 'runs' && (
               <>
-                <Dropdown
-                  ariaLabel="Filter by status"
-                  className="w-32"
-                  size="sm"
-                  value={statusFilter}
-                  onChange={setStatusFilter}
-                  options={[
-                    { value: '', label: 'All status' },
-                    { value: 'complete', label: 'Complete' },
-                    { value: 'paused', label: 'Paused' },
-                    { value: 'error', label: 'Error' },
-                    { value: 'running', label: 'Running' },
-                  ]}
-                />
-                <Dropdown
-                  ariaLabel="Filter by source"
-                  className="w-32"
-                  size="sm"
-                  value={sourceFilter}
-                  onChange={setSourceFilter}
-                  options={[
-                    { value: '', label: 'All sources' },
-                    { value: 'desktop', label: 'Desktop' },
-                    { value: 'telegram', label: 'Telegram' },
-                    { value: 'scheduled', label: 'Scheduled' },
-                    { value: 'replay', label: 'Replay' },
-                  ]}
-                />
+                <div style={{ width: '9rem' }}>
+                  <Dropdown
+                    ariaLabel="Filter by status"
+                    size="sm"
+                    value={statusFilter}
+                    onChange={setStatusFilter}
+                    options={[
+                      { value: '', label: 'All status' },
+                      { value: 'complete', label: 'Complete' },
+                      { value: 'paused', label: 'Paused' },
+                      { value: 'error', label: 'Error' },
+                      { value: 'running', label: 'Running' },
+                    ]}
+                  />
+                </div>
+                <div style={{ width: '9rem' }}>
+                  <Dropdown
+                    ariaLabel="Filter by source"
+                    size="sm"
+                    value={sourceFilter}
+                    onChange={setSourceFilter}
+                    options={[
+                      { value: '', label: 'All sources' },
+                      { value: 'desktop', label: 'Desktop' },
+                      { value: 'telegram', label: 'Telegram' },
+                      { value: 'scheduled', label: 'Scheduled' },
+                      { value: 'replay', label: 'Replay' },
+                    ]}
+                  />
+                </div>
               </>
             )}
           </div>
@@ -373,7 +370,7 @@ export function ObservabilityPanel({ refreshKey = 0 }: { refreshKey?: number }) 
       </div>
 
       {view === 'runs' && (
-        <div className="space-y-3">
+        <div className="ui-stack-3">
           <ObservabilityRunsList
             runs={runs}
             selectedRunId={selectedRunId}

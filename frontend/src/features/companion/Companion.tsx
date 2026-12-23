@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ExternalLink, GripHorizontal, Minus, Monitor, Plus, Square, X } from 'lucide-react'
 import idle from '../../assets/mascots/idle.webp'
 import thinking from '../../assets/mascots/thinking.webp'
 import still from '../../assets/mascots/mascot.png'
+import { Icon } from '../../components/ui/Icon'
 import { startChatStream } from '../../lib/api/chatStream'
 import { createConversation } from '../../lib/api/conversations'
 import { uploadAttachment } from '../../lib/api/uploads'
 import { fetchChatRuns, newRunId, stopChatRun } from '../../lib/api/steering'
+import { subscribeThemeSync } from '../../lib/theme'
 import './companion.css'
 
 type Snapshot = { dataUrl: string; displayId: string; capturedAt: string }
@@ -32,6 +33,7 @@ export default function Companion() {
   const transcript = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const reviewDialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => subscribeThemeSync({}), [])
   useEffect(() => {
     document.body.classList.add('companion-body')
     const unsubscribe = api()?.onCompanionHidden?.(() => { setSnapshot(null); setDisplays([]) })
@@ -146,27 +148,27 @@ export default function Companion() {
     {expanded && <section className="companion-panel" aria-label="Monaw companion chat">
       <header className="companion-header">
         <div><strong>Monaw</strong><span>Right here, with you.</span></div>
-        <button aria-label="Open full Monaw" title="Open full Monaw" onClick={openMain}><ExternalLink size={16} /></button>
-        <button aria-label="Collapse companion" onClick={() => void toggle(false)}><Minus size={17} /></button>
+        <button type="button" className="companion-icon-btn" aria-label="Open full Monaw" title="Open full Monaw" onClick={openMain}><Icon name="external" size={16} /></button>
+        <button type="button" className="companion-icon-btn" aria-label="Collapse companion" onClick={() => void toggle(false)}><Icon name="minus" size={16} /></button>
       </header>
       <div className="companion-privacy"><span />No background screen recording</div>
       <div ref={transcript} className="companion-transcript" role="log" aria-label="Conversation">
         {!lines.length && <div className="companion-welcome"><p>A little help,<br />right when you need it.</p><span>Ask a question, or share a snapshot of what you’re working on.</span></div>}
         {lines.map((line, i) => <div key={i} className={`companion-line companion-line--${line.role}`}>{line.text}</div>)}
       </div>
-      {needsAttention && <button className="companion-attention" onClick={openMain}>Continue this task in Monaw <ExternalLink size={14} /></button>}
+      {needsAttention && <button type="button" className="companion-attention" onClick={openMain}>Continue this task in Monaw <Icon name="external" size={14} /></button>}
       {error && <p className="companion-error" role="alert">{error}</p>}
       {displays.length > 0 && <div className="companion-screen-picker">
         <label>Screen to share<select aria-label="Screen to share" value={displayId} onChange={e => setDisplayId(e.target.value)}>{displays.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
         <p>Take one snapshot. Review it before sending to your selected model.</p>
-        <div><button onClick={() => void capture()} disabled={capturing || busy}>{capturing ? 'Capturing…' : 'Take snapshot'}</button><button onClick={() => setDisplays([])} disabled={capturing}>Cancel</button></div>
+        <div><button type="button" className="companion-text-btn" onClick={() => void capture()} disabled={capturing || busy}>{capturing ? 'Capturing…' : 'Take snapshot'}</button><button type="button" className="companion-text-btn" onClick={() => setDisplays([])} disabled={capturing}>Cancel</button></div>
       </div>}
-      {snapshot && <figure className="companion-snapshot"><button type="button" className="companion-snapshot-preview" aria-label="Review snapshot at full size" onClick={() => reviewDialog.current?.showModal()}><img src={snapshot.dataUrl} alt="Screen snapshot to review before sending" /></button><figcaption>Snapshot · {new Date(snapshot.capturedAt).toLocaleTimeString()} · not sent</figcaption><button aria-label="Remove screen snapshot" onClick={() => setSnapshot(null)}><X size={14} /></button></figure>}
+      {snapshot && <figure className="companion-snapshot"><button type="button" className="companion-snapshot-preview" aria-label="Review snapshot at full size" onClick={() => reviewDialog.current?.showModal()}><img src={snapshot.dataUrl} alt="Screen snapshot to review before sending" /></button><figcaption>Snapshot · {new Date(snapshot.capturedAt).toLocaleTimeString()} · not sent</figcaption><button type="button" className="companion-icon-btn" aria-label="Remove screen snapshot" onClick={() => setSnapshot(null)}><Icon name="close" size={14} /></button></figure>}
       {snapshot && <dialog ref={reviewDialog} className="companion-review" aria-label="Review screen snapshot">
-        <header><strong>Review snapshot</strong><button aria-label="Close snapshot review" onClick={() => reviewDialog.current?.close()}><X size={16} /></button></header>
+        <header><strong>Review snapshot</strong><button type="button" className="companion-icon-btn" aria-label="Close snapshot review" onClick={() => reviewDialog.current?.close()}><Icon name="close" size={16} /></button></header>
         <p>Scroll to inspect at full size. This snapshot has not been sent.</p>
         <div><img src={snapshot.dataUrl} alt="Full-size screen snapshot" /></div>
-        <button onClick={() => reviewDialog.current?.close()}>Back to message</button>
+        <button type="button" className="companion-text-btn" onClick={() => reviewDialog.current?.close()}>Back to message</button>
       </dialog>}
       <form className="companion-composer" onSubmit={e => { e.preventDefault(); void send() }}>
         <textarea ref={input} aria-label="Message Monaw" placeholder="What can I help with?" value={draft} disabled={busy || capturing} rows={2}
@@ -174,20 +176,20 @@ export default function Companion() {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
           }} />
         <div className="companion-composer-actions">
-          <button type="button" onClick={() => void chooseScreen()} disabled={busy || capturing}><Monitor size={15} />Help with this screen</button>
-          {busy ? <button type="button" className="companion-send" aria-label="Stop task" onClick={() => void stop()}><Square size={14} /></button>
-            : <button type="submit" className="companion-send" aria-label="Send message" disabled={!draft.trim() || capturing}><ArrowUp size={18} /></button>}
+          <button type="button" className="companion-text-btn" onClick={() => void chooseScreen()} disabled={busy || capturing}><Icon name="desktop" size={14} />Help with this screen</button>
+          {busy ? <button type="button" className="companion-send" aria-label="Stop task" onClick={() => void stop()}><Icon name="stop" size={14} /></button>
+            : <button type="submit" className="companion-send" aria-label="Send message" disabled={!draft.trim() || capturing}><Icon name="arrow-up" size={16} /></button>}
         </div>
       </form>
-      <footer className="companion-panel-footer"><span role="status">{status}</span><button disabled={busy || capturing} onClick={() => { setConversationId(null); setLines([]); setSnapshot(null); setDraft(''); setError(''); setNeedsAttention(false); setStatus('Here when you need me') }} aria-label="New companion chat"><Plus size={14} /></button></footer>
+      <footer className="companion-panel-footer"><span role="status">{status}</span><button type="button" className="companion-icon-btn" disabled={busy || capturing} onClick={() => { setConversationId(null); setLines([]); setSnapshot(null); setDraft(''); setError(''); setNeedsAttention(false); setStatus('Here when you need me') }} aria-label="New companion chat"><Icon name="add" size={14} /></button></footer>
     </section>}
     <div className="companion-dock">
-      <div className="companion-drag" title="Drag to move" aria-hidden="true"><GripHorizontal size={16} /></div>
-      <button className="companion-mascot" aria-label={expanded ? 'Collapse Monaw companion' : 'Talk to Monaw'} onClick={() => void toggle(!expanded)}>
+      <div className="companion-drag" title="Drag to move" aria-hidden="true"><Icon name="drag" size={16} /></div>
+      <button type="button" className="companion-mascot" aria-label={expanded ? 'Collapse Monaw companion' : 'Talk to Monaw'} onClick={() => void toggle(!expanded)}>
         <picture><source media="(prefers-reduced-motion: reduce)" srcSet={still} /><img src={busy ? thinking : idle} alt="" draggable={false} /></picture>
         <span className={`companion-dot ${busy ? 'companion-dot--busy' : ''}`} />
       </button>
-      <button className="companion-hide" aria-label="Hide companion to tray" title="Hide to tray · reopen from Monaw’s tray icon" onClick={() => { setSnapshot(null); setDisplays([]); void api()?.hideCompanion?.() }}><X size={12} /></button>
+      <button type="button" className="companion-hide companion-icon-btn" aria-label="Hide companion to tray" title="Hide to tray · reopen from Monaw’s tray icon" onClick={() => { setSnapshot(null); setDisplays([]); void api()?.hideCompanion?.() }}><Icon name="close" size={12} /></button>
     </div>
   </main>
 }
