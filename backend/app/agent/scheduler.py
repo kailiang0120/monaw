@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import ctypes
 import inspect
 import hashlib
 import json
@@ -63,6 +64,34 @@ def _parse_datetime(value: str, *, tz_name: str = "UTC") -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def local_timezone_name() -> str:
+    """This computer's IANA zone name, or "" when Windows cannot supply one."""
+    try:
+        icu = ctypes.WinDLL("icu")  # Ships with Windows 10 1903 and later.
+        # The host lookup notices a zone changed while Monaw runs; older versions lack it.
+        lookup = getattr(icu, "ucal_getHostTimeZone", None) or icu.ucal_getDefaultTimeZone
+        name = ctypes.create_unicode_buffer(128)
+        error = ctypes.c_int(0)
+        lookup(name, len(name), ctypes.byref(error))
+        return ZoneInfo(name.value).key if error.value <= 0 and name.value else ""
+    except (AttributeError, OSError, ValueError, ZoneInfoNotFoundError):
+        return ""
+
+
+def require_timezone(name: str) -> str:
+    """Return a known zone name for a new or changed schedule, or raise ValueError.
+
+    Tasks already saved with an unknown zone keep the UTC fallback in ``_zoneinfo``.
+    """
+    value = str(name or "").strip() or "UTC"
+    try:
+        ZoneInfo(value)
+    except (OSError, ValueError, ZoneInfoNotFoundError):
+        example = local_timezone_name() or "Asia/Kuala_Lumpur"
+        raise ValueError(f"Unknown time zone '{value}'. Use an IANA name such as '{example}'.") from None
+    return value
+
+
 def _zoneinfo(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(str(name or "UTC"))
@@ -73,9 +102,11 @@ def _zoneinfo(name: str) -> ZoneInfo:
 def telegram_chat_allowed(chat_id: str) -> bool:
     """Only deliver scheduled output to Telegram users/chats the owner allowlisted."""
     try:
-        target = int(str(chat_id or "").strip())
         from app.integrations.telegram.bridge import telegram_authorization_from_settings
+        from app.integrations.telegram.session import split_telegram_chat_key
 
+        # The allowlist covers a whole chat, so a topic follows its chat.
+        target = int(split_telegram_chat_key(chat_id)[0])
         authorization = telegram_authorization_from_settings()
     except Exception:
         return False
@@ -83,6 +114,18 @@ def telegram_chat_allowed(chat_id: str) -> bool:
         return True
     # A private chat's id equals the user's id, so allowed users count too.
     return target in authorization.allowed_chat_ids or target in authorization.allowed_user_ids
+
+
+def only_allowed_telegram_chat() -> str:
+    """The allowlisted chat when there is exactly one, so nobody has to name it; else ""."""
+    try:
+        from app.integrations.telegram.bridge import telegram_authorization_from_settings
+
+        authorization = telegram_authorization_from_settings()
+    except Exception:
+        return ""
+    targets = authorization.allowed_chat_ids | authorization.allowed_user_ids
+    return str(next(iter(targets))) if len(targets) == 1 else ""
 
 
 def set_scheduled_task_service(service: "ScheduledTaskService | None") -> None:
@@ -657,6 +700,7 @@ class ScheduledTaskService:
         error: str,
     ) -> None:
         from app.integrations.telegram.service import get_telegram_bot
+        from app.integrations.telegram.session import split_telegram_chat_key
 
         bot = get_telegram_bot()
         if bot is None:
@@ -670,12 +714,24 @@ class ScheduledTaskService:
         chunks = row.get("_notification_chunks") or self._notification_chunks(
             row, final_text=final_text, status=status, error=error,
         )
-        chat_id = str(row.get("telegram_chat_id") or "").strip()
+        chat_id, thread_id = split_telegram_chat_key(str(row.get("telegram_chat_id") or ""))
+        target: dict[str, Any] = {"chat_id": chat_id}
+        if thread_id is not None:
+            target["message_thread_id"] = thread_id
         for index in range(int(row.get("_notification_next_chunk") or 0), len(chunks)):
             chunk = chunks[index]
-            result = bot.send_message(chat_id=chat_id, text=chunk)
-            if inspect.isawaitable(result):
-                await result
+            try:
+                result = bot.send_message(**target, text=chunk)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                # The topic was deleted, or was only a reply thread. The chat itself is still right.
+                if "message_thread_id" not in target or "thread not found" not in str(exc).lower():
+                    raise
+                del target["message_thread_id"]
+                result = bot.send_message(**target, text=chunk)
+                if inspect.isawaitable(result):
+                    await result
             if row.get("_notification_run_id"):
                 record_delivered_chunk(get_db(), row["_notification_run_id"], self._lease_owner, index + 1)
 

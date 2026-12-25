@@ -25,6 +25,7 @@ from app.agent.settings_store import (
     merge_agent_settings,
     save_agent_settings,
     settings_version,
+    telegram_allowlists,
 )
 from app.agent.ui_events import publish_ui_event
 from app.agent.speech_to_text import speech_to_text_status
@@ -56,6 +57,7 @@ from app.skills.mcp_bridge.connection import restart_enabled_mcp_servers
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+_TELEGRAM_ALLOWLISTS = ("telegram_allowed_user_ids", "telegram_allowed_chat_ids")
 
 
 def reset_runtime_cache(*, reset_mcp: bool = True) -> None:
@@ -139,6 +141,19 @@ async def update_settings(body: SettingsUpdate):
                 },
             },
         )
+    # The Settings dialog sends both lists on every save. Keep only a changed one,
+    # so an untouched list goes on following the environment.
+    for name, saved in zip(_TELEGRAM_ALLOWLISTS, telegram_allowlists(settings, current)):
+        value = getattr(body, name)
+        if value is None or value.strip() == saved.strip():
+            continue
+        from app.integrations.telegram.bridge import _parse_id_set
+        try:
+            _parse_id_set(value, setting_name=name)
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc)) from None
+        patch[name] = value.strip()
+        telegram_changed = True
     updated = current
     if patch:
         try:
@@ -159,7 +174,7 @@ async def update_settings(body: SettingsUpdate):
             }
             # Execution detail affects the desktop presentation only, so it
             # should not flush the agent runtime cache or alter authorization.
-            runtime_changed = bool(changed_sections - {"execution_detail"})
+            runtime_changed = bool(changed_sections - {"execution_detail", *_TELEGRAM_ALLOWLISTS})
             mcp_changed = "mcp" in changed_sections or _browser_connection_changed(current, updated)
             if "memory" in changed_sections:
                 from app.agent.memory_store import get_memory_store
@@ -204,12 +219,6 @@ async def update_settings(body: SettingsUpdate):
     if assign_if_changed("telegram_bot_token", body.telegram_bot_token):
         changed = True
         runtime_changed = True
-        telegram_changed = True
-    if assign_if_changed("telegram_allowed_user_ids", body.telegram_allowed_user_ids):
-        changed = True
-        telegram_changed = True
-    if assign_if_changed("telegram_allowed_chat_ids", body.telegram_allowed_chat_ids):
-        changed = True
         telegram_changed = True
     if assign_if_changed("model_name", body.model_name):
         changed = True

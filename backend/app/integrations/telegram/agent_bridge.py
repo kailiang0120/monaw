@@ -282,8 +282,9 @@ class TelegramAgentBridge:
         thread_id: int | str | None,
         chat_title: str = "",
         sender_name: str = "",
+        conversation_id: str = "",
     ) -> str:
-        conversation_id = self.current_session(chat_id, thread_id)
+        conversation_id = conversation_id or self.current_session(chat_id, thread_id)
         self.initialize_conversation(
             conversation_id,
             _telegram_title(chat_id, chat_title=chat_title, sender_name=sender_name),
@@ -677,7 +678,9 @@ class TelegramAgentBridge:
         chat_title: str = "",
         sender_name: str = "",
         on_event: EventCallback | None = None,
+        conversation_id: str = "",
     ) -> TelegramTurnResult:
+        """Run one turn, in ``conversation_id`` when the caller already stored uploads there."""
         message = text.strip()
         input_attachments = [
             attachment
@@ -690,6 +693,7 @@ class TelegramAgentBridge:
             thread_id,
             chat_title,
             sender_name,
+            conversation_id,
         )
         if not message and not input_attachments:
             return TelegramTurnResult(

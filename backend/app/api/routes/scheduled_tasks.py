@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from app.agent.database import ScheduledTaskCapacityError, ScheduledTaskConflictError, get_db
 from app.agent.conversation_workspace import validate_workspace_dir
-from app.agent.scheduler import ScheduledTaskService, get_scheduled_task_service
+from app.agent.scheduler import ScheduledTaskService, get_scheduled_task_service, require_timezone
 from app.agent.model_registry import OptionalProviderId
 from app.agent.report_workflows import ReportWorkflows, WorkflowBinding
 from app.agent.ui_events import publish_ui_event
@@ -207,6 +207,22 @@ def _task_fields(model: ScheduledTaskBase | ScheduledTaskUpdate) -> dict[str, An
     return fields
 
 
+def _check_new_values(fields: dict[str, Any], current: dict[str, Any] | None = None) -> None:
+    """Refuse values that would only fail later; a saved task may keep those it already has."""
+    current = current or {}
+
+    def notifies_nobody(row: dict[str, Any]) -> bool:
+        return bool(row.get("notify_telegram")) and not str(row.get("telegram_chat_id") or "").strip()
+
+    if "timezone" in fields and fields["timezone"] != current.get("timezone"):
+        try:
+            fields["timezone"] = require_timezone(fields["timezone"])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    if notifies_nobody({**current, **fields}) and not notifies_nobody(current):
+        raise HTTPException(400, "Choose a Telegram chat to notify, or turn off the Telegram notification.")
+
+
 def _compute_next_run_or_400(fields: dict[str, Any], current: dict[str, Any] | None = None) -> str:
     row = {**(current or {}), **fields}
     if not int(row.get("enabled") if row.get("enabled") is not None else 1):
@@ -253,6 +269,7 @@ async def list_scheduled_tasks():
 @router.post("", response_model=ScheduledTaskOut)
 async def create_scheduled_task(body: ScheduledTaskCreate):
     fields = _task_fields(body)
+    _check_new_values(fields)
     fields["id"] = uuid.uuid4().hex
     fields["next_run_at"] = _initial_next_run_or_400(fields)
     task = get_db().create_scheduled_task(fields)
@@ -276,6 +293,7 @@ async def update_scheduled_task(task_id: str, body: ScheduledTaskUpdate):
     ):
         raise HTTPException(400, "Explicitly select the workflow or switch to a prompt task.")
     _validate_merged_task(fields, current)
+    _check_new_values(fields, current)
     next_input_keys = {
         "schedule_kind",
         "cron_expr",
@@ -389,6 +407,7 @@ async def preview_schedule(body: SchedulePreviewRequest):
             timezone=body.timezone,
         )
     )
+    _check_new_values(row)
     after = datetime.now(timezone.utc)
     next_values: list[str] = []
     try:

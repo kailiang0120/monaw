@@ -388,6 +388,8 @@ def _is_bundled_skill(skill_path: Path) -> bool:
 
 
 def load_tools(settings, *, skills_dir: Path | None = None) -> tuple[list[SkillSpec], ToolRegistry]:
+    # Retry skills that failed last time; their files may have been fixed since.
+    _LAST_LOAD_ERRORS.clear()
     skill_specs = discover_skills(settings, skills_dir=skills_dir, include_disabled=False)
     registry = ToolRegistry()
 

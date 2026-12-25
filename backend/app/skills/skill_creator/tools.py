@@ -55,9 +55,9 @@ def _normalize_skill_name(value: str) -> tuple[str, str]:
         raise ValueError("Skill name must be 64 characters or less.")
     if raw in _RESERVED_WINDOWS_NAMES:
         raise ValueError(f"'{raw}' is a reserved Windows name.")
-    from app.agent.skill_loader import discovered_skill_names
+    from app.agent import skill_loader
 
-    if raw in discovered_skill_names():
+    if raw in skill_loader.discovered_skill_names(skills_dir=skill_loader.SKILLS_DIR):
         raise ValueError(f"'{raw}' is a protected built-in skill name.")
     folder = raw.replace("-", "_")
     return raw, folder
@@ -69,6 +69,13 @@ def _safe_skill_dir(folder: str) -> Path:
     if root != path and root not in path.parents:
         raise ValueError("Skill path escapes the skills directory.")
     return path
+
+
+def _existing_skill_folder(skill_name: str) -> str:
+    """Folder of the user's skill with this name; an imported one keeps its own folder name."""
+    from app.agent.skill_loader import _skill_catalog
+
+    return next((entry.slug for entry in _skill_catalog(skills_dir=SKILLS_DIR) if entry.name == skill_name), "")
 
 
 def _safe_staging_dir(folder: str) -> Path:
@@ -159,14 +166,13 @@ def _raw_skill_create(
     description: str,
     instructions: str,
     tools_py: str = "",
-    enabled: bool = False,
     overwrite: bool = False,
-    reload_runtime: bool = True,
     display_name: str = "",
     summary: str = "",
 ) -> str:
     try:
         skill_name, folder = _normalize_skill_name(name)
+        folder = _existing_skill_folder(skill_name) or folder
         skill_dir = _safe_skill_dir(folder)
     except ValueError as exc:
         return _error(str(exc), reason_code="invalid_skill_name")
@@ -276,9 +282,7 @@ def skill_create(
     description: str,
     instructions: str,
     tools_py: str = "",
-    enabled: bool = False,
     overwrite: bool = False,
-    reload_runtime: bool = True,
     display_name: str = "",
     summary: str = "",
 ) -> str:
@@ -294,9 +298,7 @@ def skill_create(
         "summary": summary,
         "instructions": instructions,
         "tools_py": tools_py,
-        "enabled": False,
         "overwrite": overwrite,
-        "reload_runtime": False,
     }
     ticket = create_ticket(
         action_type="skill_creator",
@@ -413,11 +415,16 @@ def skill_list(settings) -> str:
     return _json({"status": "ok", "skills": skills})
 
 
+def _execute_skill_create(input_str: str) -> str:
+    args = json.loads(input_str) if input_str else {}
+    # Requests waiting since an earlier version carry two options that never had an effect.
+    args.pop("enabled", None)
+    args.pop("reload_runtime", None)
+    return _raw_skill_create(**args)
+
+
 def register_tools(registry, settings) -> None:
-    register_executor(
-        "skill_create",
-        lambda input_str: _raw_skill_create(**(json.loads(input_str) if input_str else {})),
-    )
+    register_executor("skill_create", _execute_skill_create)
     register_executor("skill_reload", lambda _input_str: _raw_skill_reload())
     register_executor(
         "backend_restart",
@@ -429,8 +436,9 @@ def register_tools(registry, settings) -> None:
             {
                 "name": "skill_create",
                 "description": (
-                    "Create or overwrite an optional Monaw runtime skill under backend/app/skills. "
-                    "Use for new SKILL.md instructions and optional tools.py code."
+                    "Create or overwrite one of the user's own Monaw skills. "
+                    "Use for new SKILL.md instructions and optional tools.py code. "
+                    "The skill is saved turned off; the user turns it on in Settings."
                 ),
                 "parameters": {
                     "type": "object",
@@ -441,9 +449,7 @@ def register_tools(registry, settings) -> None:
                         "summary": {"type": "string", "description": "One-line human-facing summary for Settings."},
                         "instructions": {"type": "string", "description": "Markdown body for SKILL.md."},
                         "tools_py": {"type": "string", "default": "", "description": "Optional complete Python tools.py source."},
-                        "enabled": {"type": "boolean", "default": False, "description": "Enable the new skill immediately."},
                         "overwrite": {"type": "boolean", "default": False, "description": "Replace an existing non-built-in skill."},
-                        "reload_runtime": {"type": "boolean", "default": True, "description": "Reload runtime tools after writing."},
                     },
                     "required": ["name", "description", "instructions"],
                 },

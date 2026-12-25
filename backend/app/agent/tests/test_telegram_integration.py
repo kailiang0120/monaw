@@ -12,6 +12,7 @@ from telegram.error import BadRequest
 from app.agent import response_attachments as attachments_module
 from app.agent.llm_constants import GEMINI_CHAT_MODELS, OPENAI_CHAT_MODELS
 from app.agent.response_attachments import collect_response_attachments, resolve_attachment_path
+from app.agent.settings_store import AgentSettings
 from app.agent.speech_to_text import (
     VOICE_INPUT_NOT_CONFIGURED_MESSAGE,
     SpeechToTextNotConfigured,
@@ -157,6 +158,7 @@ def test_telegram_bot_requires_allowlist_by_default(monkeypatch):
     monkeypatch.setattr(telegram_bridge.settings, "telegram_allowed_user_ids", "")
     monkeypatch.setattr(telegram_bridge.settings, "telegram_allowed_chat_ids", "")
     monkeypatch.setattr(telegram_bridge.settings, "telegram_allow_all", False)
+    monkeypatch.setattr(telegram_bridge, "load_agent_settings", lambda _settings: AgentSettings())
 
     with pytest.raises(RuntimeError, match="TELEGRAM_ALLOWED_USER_IDS"):
         telegram_bridge.build_application("123:abc")
@@ -661,8 +663,8 @@ def test_help_message_lists_all_registered_commands():
         assert f"/{command.command}" in text
 
 
-def test_telegram_permission_notice_uses_inline_buttons():
-    text, keyboard = _permission_notice({
+def test_telegram_permission_notice_says_the_action_was_not_run():
+    text = _permission_notice({
         "event": "approval_required",
         "data": {
             "ticket_id": "ticket-1",
@@ -671,14 +673,15 @@ def test_telegram_permission_notice_uses_inline_buttons():
         },
     })
 
-    assert "Approval required" in text
-    assert "ticket-1" in text
-    assert keyboard.inline_keyboard[0][0].callback_data == (
-        f"{TELEGRAM_PERMISSION_CALLBACK_PREFIX}:approve:ticket-1"
-    )
-    assert keyboard.inline_keyboard[0][1].callback_data == (
-        f"{TELEGRAM_PERMISSION_CALLBACK_PREFIX}:reject:ticket-1"
-    )
+    assert text.startswith("Not run: this action needs approval.")
+    assert "Action: Delete file\nReason: High-risk action" in text
+    assert "desktop app" in text
+
+    grant = _permission_notice({
+        "event": "access_grant_required",
+        "data": {"ticket_id": "grant-1", "target_type": "path", "target_identifier": "C:/Work"},
+    })
+    assert grant.startswith("Not run:") and "Target: path C:/Work" in grant and "desktop app" in grant
 
 
 def test_telegram_permission_callback_resumes_approval(monkeypatch):
@@ -919,6 +922,7 @@ def test_prepare_telegram_message_input_downloads_photo_and_document(monkeypatch
                 control_session_id=kwargs.get("control_session_id", ""),
                 principal_id=kwargs.get("principal_id", ""),
                 conversation_id=kwargs.get("conversation_id", ""),
+                kind="",
                 created_at=0.0,
                 expires_at=9999999999.0,
             )
@@ -1190,5 +1194,170 @@ def test_telegram_agent_bridge_rate_limits_per_user():
         assert second.status == "blocked"
         assert second.reason_code == "telegram_user_rate_limited"
         assert len(calls) == 1
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def _offline_application(tmp_dir, monkeypatch, runner):
+    """The real application with a fake Telegram server; returns it and what the bot sent."""
+    import time
+
+    from telegram import Update
+    from telegram.ext import ApplicationBuilder
+    from telegram.request import BaseRequest
+
+    sent = []
+
+    class Offline(BaseRequest):
+        read_timeout = 1
+
+        async def initialize(self):
+            pass
+
+        async def shutdown(self):
+            pass
+
+        async def do_request(self, url, method, request_data=None, **_kwargs):
+            name = url.rsplit("/", 1)[1]
+            parameters = request_data.parameters if request_data else {}
+            result = True
+            if name == "getMe":
+                result = {"id": 1, "is_bot": True, "first_name": "b", "username": "b"}
+            elif name.startswith("send"):
+                sent.append((name, parameters))
+                if name != "sendChatAction":
+                    result = {"message_id": 1, "date": 1, "chat": {"id": 1, "type": "private"}}
+            return 200, json.dumps({"ok": True, "result": result}).encode()
+
+    monkeypatch.setattr(
+        telegram_bridge, "ApplicationBuilder",
+        lambda: ApplicationBuilder().request(Offline()).get_updates_request(Offline()),
+    )
+    monkeypatch.setattr(
+        telegram_bridge, "telegram_authorization_from_settings",
+        lambda: TelegramAuthorization(frozenset({111, 222}), frozenset()),
+    )
+    application = telegram_bridge.build_application("123:abc")
+    application.bot_data["agent_bridge"] = TelegramAgentBridge(
+        session_store=TelegramSessionStore(tmp_dir / "sessions.json"),
+        settings_factory=lambda: SimpleNamespace(
+            model_provider="openai", model_name=OPENAI_CHAT_MODELS[0], reasoning_effort="medium",
+        ),
+        runner=runner,
+        initialize_conversation=lambda _conv_id, _title: None,
+    )
+
+    async def receive(user_id, text, **extra):
+        message = {
+            "message_id": 1, "date": int(time.time()), "text": text,
+            "chat": {"id": user_id, "type": "private", "first_name": "u"},
+            "from": {"id": user_id, "is_bot": False, "first_name": "u"},
+            **extra,
+        }
+        if text.startswith("/"):
+            message["entities"] = [{"type": "bot_command", "offset": 0, "length": len(text.split()[0])}]
+        await application.update_queue.put(Update.de_json({"update_id": 1, "message": message}, application.bot))
+
+    def texts(chat_id):
+        return [item["text"] for name, item in sent if name == "sendMessage" and item["chat_id"] == chat_id]
+
+    return application, receive, sent, texts
+
+
+async def _until(condition):
+    async with asyncio.timeout(10):
+        while not condition():
+            await asyncio.sleep(0.01)
+
+
+def test_a_long_request_holds_up_only_its_own_chat(monkeypatch):
+    tmp_dir = _workspace_tmp_dir()
+    turns = []
+
+    async def scenario():
+        release = asyncio.Event()
+
+        async def runner(**kwargs):
+            turns.append((kwargs["message"], kwargs["conversation_id"]))
+            if kwargs["message"] == "long job":
+                await release.wait()
+            yield {"event": "done", "data": {"summary": f"done {kwargs['message']}"}}
+
+        application, receive, _sent, texts = _offline_application(tmp_dir, monkeypatch, runner)
+        async with application:
+            await application.start()
+            try:
+                await receive(111, "long job")
+                await receive(111, "second message")
+                await receive(111, "/compact")
+                await receive(111, "/status")
+                await receive(222, "quick job")
+                busy = telegram_bridge.CHAT_BUSY_MESSAGE
+                await _until(lambda: texts(111).count(busy) == 2 and len(texts(111)) == 3 and texts(222))
+                assert texts(222) == ["done quick job"]
+                assert "done long job" not in texts(111)
+
+                # Photos of one album take turns instead of being refused.
+                await receive(111, "album photo", media_group_id="album")
+                # /new must not move the running request, and applies to what is sent next.
+                await receive(111, "/new")
+                release.set()
+                await _until(lambda: "done album photo" in texts(111))
+                await receive(111, "/new")
+                await receive(111, "after new")
+                await _until(lambda: "done after new" in texts(111))
+            finally:
+                release.set()
+                await application.stop()
+        return application.bot_data["agent_bridge"].current_session(111)
+
+    try:
+        current = asyncio.run(scenario())
+        by_message = dict(turns)
+        assert [message for message, _ in turns if message != "quick job"] == ["long job", "album photo", "after new"]
+        assert by_message["long job"] == default_conversation_id(111)
+        assert by_message["after new"] == current != by_message["long job"]
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def test_replies_stay_in_the_forum_topic(monkeypatch):
+    tmp_dir = _workspace_tmp_dir()
+    monkeypatch.setattr(attachments_module, "_is_read_allowed_by_policy", lambda _path: True)
+    report = tmp_dir / "report.txt"
+    report.write_text("x", encoding="utf-8")
+
+    async def runner(**_kwargs):
+        yield {"event": "approval_required", "data": {"ticket_id": "t", "action": "Delete file"}}
+        yield {"event": "done", "data": {"summary": "answer", "attachments": [{"path": str(report)}]}}
+
+    async def scenario():
+        application, receive, sent, _texts = _offline_application(tmp_dir, monkeypatch, runner)
+        chat = {"id": -100123, "type": "supergroup", "title": "g", "is_forum": True}
+        async with application:
+            await application.start()
+            try:
+                await receive(111, "hello", chat=chat, message_thread_id=77, is_topic_message=True)
+                await _until(lambda: any(name == "sendDocument" for name, _ in sent))
+                await receive(111, "/whoami", chat=chat, message_thread_id=77, is_topic_message=True)
+                await _until(lambda: len(sent) == 5)
+                in_topic = list(sent)
+                # A reply thread in an ordinary group is not a topic; Telegram refuses its id.
+                sent.clear()
+                await receive(111, "/whoami", chat={**chat, "is_forum": False}, message_thread_id=88)
+                await _until(lambda: sent)
+            finally:
+                await application.stop()
+        return in_topic, sent
+
+    try:
+        in_topic, in_group = asyncio.run(scenario())
+        assert [name for name, _ in in_topic] == [
+            "sendChatAction", "sendMessage", "sendMessage", "sendDocument", "sendMessage",
+        ]
+        assert {item.get("message_thread_id") for _, item in in_topic} == {77}
+        notice = in_topic[1][1]
+        assert notice["text"].startswith("Not run:") and "reply_markup" not in notice
+        assert "message_thread_id" not in in_group[0][1]
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)

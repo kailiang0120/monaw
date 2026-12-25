@@ -1069,3 +1069,151 @@ def test_saved_context_and_notification_resume_survive_restart(tmp_path, monkeyp
     assert run["final_text"] == "Report ready"
     assert run["notification_status"] == "sent"
     db.close()
+
+
+@pytest.fixture
+def task_db(tmp_path, monkeypatch):
+    """One database behind the chat tools, the REST routes, and the scheduler."""
+    db = Database(tmp_path / "agent.db")
+    db.init_db()
+    for module in (scheduling_tools, scheduled_tasks_route, scheduler_module):
+        monkeypatch.setattr(module, "get_db", lambda: db)
+    monkeypatch.setattr(scheduled_tasks_route, "get_scheduled_task_service", lambda: None)
+    yield db
+    db.close()
+
+
+@pytest.fixture
+def task_api(task_db):
+    app = FastAPI()
+    app.include_router(scheduled_tasks_route.router, prefix="/api")
+    return TestClient(app)
+
+
+@pytest.mark.parametrize("zone", ["Malay Peninsula Standard Time", "GMT+8", "+08:00", "Nowhere/City"])
+def test_unknown_time_zones_are_refused_by_the_tool_and_every_route(task_db, task_api, monkeypatch, zone):
+    monkeypatch.setattr(scheduling_tools, "create_ticket", lambda **_: pytest.fail("asked for approval"))
+    cron = {"scheduleKind": "cron", "cronExpr": "0 9 * * *"}
+
+    staged = json.loads(scheduling_tools.scheduled_task_create("t", "p", cron_expr="0 9 * * *", timezone_name=zone))
+    created = task_api.post("/api/scheduled-tasks", json={"title": "t", "prompt": "p", "timezone": zone, **cron})
+    preview = task_api.post("/api/scheduled-tasks/preview", json={"timezone": zone, **cron})
+
+    assert staged["status"] == "error" and zone in staged["error"] and "IANA" in staged["error"]
+    assert created.status_code == 400 and zone in created.json()["detail"]
+    assert preview.status_code == 400
+    assert task_db.list_scheduled_tasks() == []
+
+    task_db.create_scheduled_task({"id": "good", "title": "t", "prompt": "p", "schedule_kind": "cron",
+                                   "cron_expr": "0 9 * * *", "timezone": "Asia/Kuala_Lumpur"})
+    assert task_api.patch("/api/scheduled-tasks/good", json={"timezone": zone}).status_code == 400
+    assert task_db.get_scheduled_task("good")["timezone"] == "Asia/Kuala_Lumpur"
+
+
+def test_saved_task_with_an_unknown_zone_keeps_running_and_can_be_edited(task_db, task_api):
+    row = task_db.create_scheduled_task({"id": "old", "title": "t", "prompt": "p", "schedule_kind": "cron",
+                                         "cron_expr": "0 9 * * *", "timezone": "Malay Peninsula Standard Time"})
+
+    after = datetime(2026, 5, 8, 0, 0, tzinfo=timezone.utc)
+    assert ScheduledTaskService.compute_next_run(row, after=after) == datetime(2026, 5, 8, 9, 0, tzinfo=timezone.utc)
+    assert [task["id"] for task in task_api.get("/api/scheduled-tasks").json()] == ["old"]
+    # The dialog sends every field back, including the zone it was given.
+    edited = task_api.patch("/api/scheduled-tasks/old", json={"title": "New", "timezone": row["timezone"]})
+    assert edited.status_code == 200
+    assert edited.json()["title"] == "New"
+
+
+@pytest.mark.parametrize(
+    ("schedule", "error"),
+    [
+        ({"schedule_kind": "once", "run_at": "2020-01-01T09:00:00"}, "Schedule never fires"),
+        ({"schedule_kind": "cron", "cron_expr": "every day"}, "Invalid cron expression"),
+        ({"schedule_kind": "interval"}, "interval_seconds"),
+    ],
+)
+def test_impossible_schedules_are_refused_before_asking_for_approval(monkeypatch, schedule, error):
+    monkeypatch.setattr(scheduling_tools, "create_ticket", lambda **_: pytest.fail("asked for approval"))
+
+    assert error in json.loads(scheduling_tools.scheduled_task_create("t", "p", **schedule))["error"]
+
+
+def test_approval_text_states_the_first_run_in_the_chosen_zone():
+    staged = json.loads(
+        scheduling_tools.scheduled_task_create("t", "p", cron_expr="0 9 * * *", timezone_name="Asia/Kuala_Lumpur")
+    )
+
+    assert staged["status"] == "pending_approval"
+    assert " 09:00, time zone Asia/Kuala_Lumpur]" in staged["action"]
+
+
+def test_a_telegram_notification_needs_a_chat(task_db, task_api, monkeypatch):
+    from app.integrations.telegram import bridge
+
+    def allow(users=(), chats=()):
+        authorization = bridge.TelegramAuthorization(frozenset(users), frozenset(chats))
+        monkeypatch.setattr(bridge, "telegram_authorization_from_settings", lambda: authorization)
+
+    task = {"title": "t", "prompt": "p", "schedule_kind": "interval", "interval_seconds": 60, "notify_telegram": True}
+    allow(users=(111, 222))
+    assert json.loads(scheduling_tools.scheduled_task_create(**task))["reason_code"] == "telegram_chat_required"
+    assert json.loads(scheduling_tools._raw_scheduled_task_create(**task))["reason_code"] == "telegram_chat_required"
+
+    # With one possible recipient the tool fills it in, and the approval text names it.
+    allow(users=(111,))
+    assert "[notify Telegram 111]" in json.loads(scheduling_tools.scheduled_task_create(**task))["action"]
+
+    body = {"title": "t", "prompt": "p", "scheduleKind": "interval", "intervalSeconds": 60, "notifyTelegram": True}
+    refused = task_api.post("/api/scheduled-tasks", json=body)
+    assert refused.status_code == 400 and "Telegram chat" in refused.json()["detail"]
+
+    old = {"schedule_kind": "interval", "interval_seconds": 60, "title": "t", "prompt": "p"}
+    task_db.create_scheduled_task({"id": "quiet", **old})
+    task_db.create_scheduled_task({"id": "old", "notify_telegram": 1, **old})
+    assert task_api.patch("/api/scheduled-tasks/quiet", json={"notifyTelegram": True}).status_code == 400
+    assert task_api.patch("/api/scheduled-tasks/old", json={"title": "New", "notifyTelegram": True}).status_code == 200
+
+
+def test_chat_tools_tell_the_desktop_list_about_changes(task_db):
+    from app.agent import ui_events
+
+    ui_events.reset_ui_events_for_tests()
+    task = json.loads(
+        scheduling_tools._raw_scheduled_task_create("t", "p", schedule_kind="interval", interval_seconds=60)
+    )["task"]
+    scheduling_tools.scheduled_task_delete(task["id"])
+    scheduling_tools.scheduled_task_delete(task["id"])
+
+    assert [(event.event, event.data) for event in ui_events._history] == [
+        ("scheduled_tasks.changed", {"task_id": task["id"], "action": "created"}),
+        ("scheduled_tasks.changed", {"task_id": task["id"], "action": "deleted"}),
+    ]
+
+
+@pytest.mark.parametrize("topic_exists", [True, False])
+def test_notification_reaches_a_forum_topic_of_an_allowed_chat(monkeypatch, topic_exists):
+    from telegram.error import BadRequest
+
+    from app.integrations.telegram import bridge
+    from app.integrations.telegram import service as telegram_service
+
+    authorization = bridge.TelegramAuthorization(frozenset(), frozenset({-100123}))
+    monkeypatch.setattr(bridge, "telegram_authorization_from_settings", lambda: authorization)
+    assert not scheduler_module.telegram_chat_allowed("-100999:77")
+    sent = []
+
+    class Bot:
+        async def send_message(self, **payload):
+            if "message_thread_id" in payload and not topic_exists:
+                raise BadRequest("Message thread not found")
+            sent.append(payload)
+
+    monkeypatch.setattr(telegram_service, "get_telegram_bot", lambda: Bot())
+    service = ScheduledTaskService(settings_factory=lambda: object())
+    asyncio.run(
+        service._notify_telegram(
+            {"id": "t", "title": "Report", "telegram_chat_id": "-100123:77"}, final_text="Ready", status="succeeded", error="",
+        )
+    )
+
+    topic = {"message_thread_id": 77} if topic_exists else {}
+    assert sent == [{"chat_id": "-100123", **topic, "text": "Report\n\nReady"}]

@@ -10,7 +10,7 @@ Monaw can run a saved prompt or a verified [local report workflow](report-workfl
 | `interval` | Runs every N seconds. | `intervalSeconds` / `interval_seconds` |
 | `once` | Runs once at a specific timestamp. | `runAt` / `run_at` |
 
-Schedules store a timezone. If a timezone is invalid, runtime calculation falls back to UTC.
+Schedules store a timezone. An unknown timezone is refused when a task is saved. A task saved earlier with one runs on UTC.
 
 ## Where To Use It
 
@@ -34,7 +34,7 @@ The backend service starts during FastAPI startup. It polls SQLite for due work 
 | `overlapPolicy` | What to do when the previous run is still active. |
 | `reuseConversation` | Whether every run should use one shared scheduled-task conversation instead of creating a fresh chat. |
 | `notifyTelegram` | Whether to send a Telegram result message. |
-| `telegramChatId` | Telegram chat id to notify. |
+| `telegramChatId` | Telegram chat id to notify; `chat:topic` sends to one forum topic. Required when `notifyTelegram` is on. |
 | `workspaceDir` | Existing absolute folder used by the scheduled conversation. Empty retains the default chat-workspace behavior. |
 | `modelProvider`, `modelName`, `modelReasoningEffort` | Saved model selection. Empty provider/name explicitly follow the defaults at execution time. |
 

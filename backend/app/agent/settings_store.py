@@ -466,6 +466,9 @@ class AgentSettings(BaseModel):
     # Controls what the desktop shows for Runs. This is presentation-only and
     # is intentionally not copied into build_runtime_namespace().
     execution_detail: Literal["simple", "detailed", "developer"] = "simple"
+    # None means never saved here, so the environment's list applies; see telegram_allowlists().
+    telegram_allowed_user_ids: str | None = None
+    telegram_allowed_chat_ids: str | None = None
 
 
 def confirmation_settings_for_mode(
@@ -935,6 +938,17 @@ def local_api_keys(base_settings) -> dict[str, str]:
     return {service_id: key for service_id, key in keys.items() if key}
 
 
+def telegram_allowlists(base_settings, agent_settings: AgentSettings) -> tuple[str, str]:
+    """Allowed user IDs and chat IDs. A saved list, even an empty one, replaces the environment's."""
+    return tuple(
+        saved if saved is not None else str(getattr(base_settings, name, "") or "")
+        for name, saved in (
+            ("telegram_allowed_user_ids", agent_settings.telegram_allowed_user_ids),
+            ("telegram_allowed_chat_ids", agent_settings.telegram_allowed_chat_ids),
+        )
+    )
+
+
 def build_runtime_namespace(base_settings, agent_settings: AgentSettings):
     return SimpleNamespace(
         model_provider=agent_settings.llm.provider,
@@ -975,6 +989,7 @@ def api_settings_payload(base_settings, agent_settings: AgentSettings) -> dict[s
 
     runtime_settings = build_runtime_namespace(base_settings, agent_settings)
     payload = agent_settings.model_dump()
+    allowed_user_ids, allowed_chat_ids = telegram_allowlists(base_settings, agent_settings)
     from app.security.mcp_credentials import SECRET_NAME
     for server in payload["mcp"]["servers"]:
         server["legacy_secret_fields"] = {target: [k for k in server[target] if SECRET_NAME.search(k)]
@@ -995,11 +1010,8 @@ def api_settings_payload(base_settings, agent_settings: AgentSettings) -> dict[s
             "has_tavily_key": bool(base_settings.tavily_api_key),
             "has_keenable_key": bool(getattr(base_settings, "keenable_api_key", "")),
             "has_telegram_bot_token": bool(getattr(base_settings, "telegram_bot_token", "")),
-            "has_telegram_allowlist": bool(
-                getattr(base_settings, "telegram_allowed_user_ids", "")
-                or getattr(base_settings, "telegram_allowed_chat_ids", "")
-            ),
+            "has_telegram_allowlist": bool(allowed_user_ids or allowed_chat_ids),
         },
-        "telegram_allowed_user_ids": getattr(base_settings, "telegram_allowed_user_ids", ""),
-        "telegram_allowed_chat_ids": getattr(base_settings, "telegram_allowed_chat_ids", ""),
+        "telegram_allowed_user_ids": allowed_user_ids,
+        "telegram_allowed_chat_ids": allowed_chat_ids,
     }

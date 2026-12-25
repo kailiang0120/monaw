@@ -24,6 +24,7 @@ from app.agent.settings_store import (
     merge_agent_settings,
     save_agent_settings,
     settings_version,
+    telegram_allowlists,
 )
 from app.agent.skill_loader import default_skill_flags
 from app.agent.runtime_paths import MONAW_HOME_DIR
@@ -817,3 +818,60 @@ def test_account_catalog_cache_is_scoped_to_identity_and_preserves_empty_capabil
     identity[0] = "first"
     monkeypatch.setattr(catalog, "_fetch_account_models", fetch_during_account_switch)
     assert catalog.account_models() == []
+
+
+def test_saved_telegram_allowlist_survives_restart_and_wins_over_the_environment(tmp_path, monkeypatch):
+    """Saving in Settings outlives the process, and clearing a list does not bring the .env one back."""
+    from fastapi.testclient import TestClient
+
+    from app.agent import settings_store
+    from app.config import settings
+    from app.integrations.telegram import bridge, service
+    from app.main import app
+
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"identity": {"agent_name": "Monaw"}}), encoding="utf-8")
+    restarts = []
+
+    async def restart(token):
+        restarts.append(token)
+
+    monkeypatch.setattr(settings_store, "_SETTINGS_FILE", path)
+    monkeypatch.setattr(service, "restart_telegram_bot", restart)
+    monkeypatch.setattr(settings, "telegram_allowed_user_ids", "111")
+    monkeypatch.setattr(settings, "telegram_allowed_chat_ids", "-100")
+    monkeypatch.setattr(settings, "telegram_allow_all", False)
+    client = TestClient(app)
+
+    # An unrelated save sends the lists back unchanged; they keep following the environment.
+    body = {"execution_detail": "detailed", "telegram_allowed_user_ids": "111", "telegram_allowed_chat_ids": "-100"}
+    assert client.put("/api/settings", json=body).status_code == 200
+    assert load_agent_settings().telegram_allowed_user_ids is None
+    assert restarts == []
+
+    response = client.put("/api/settings", json={"telegram_allowed_user_ids": "222, 333", "telegram_allowed_chat_ids": ""})
+    assert response.json()["telegram_allowed_user_ids"] == "222, 333"
+    assert response.json()["telegram_allowed_chat_ids"] == ""
+    assert len(restarts) == 1
+
+    # The environment's own values are untouched, as they would be in a new process.
+    assert settings.telegram_allowed_user_ids == "111"
+    authorization = bridge.telegram_authorization_from_settings()
+    assert authorization.allowed_user_ids == {222, 333}
+    assert authorization.allowed_chat_ids == frozenset()
+
+    response = client.put("/api/settings", json={"telegram_allowed_user_ids": ""})
+    assert response.json()["api_keys"]["has_telegram_allowlist"] is False
+    with pytest.raises(RuntimeError, match="TELEGRAM_ALLOWED_USER_IDS"):
+        bridge.build_application("123:abc")
+
+    refused = client.put("/api/settings", json={"telegram_allowed_user_ids": "222, kai"})
+    assert refused.status_code == 400
+    assert load_agent_settings().telegram_allowed_user_ids == ""
+
+
+def test_telegram_allowlists_use_the_environment_until_saved():
+    base = SimpleNamespace(telegram_allowed_user_ids="111", telegram_allowed_chat_ids="-100")
+
+    assert telegram_allowlists(base, AgentSettings()) == ("111", "-100")
+    assert telegram_allowlists(base, AgentSettings(telegram_allowed_user_ids="")) == ("", "-100")

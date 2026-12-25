@@ -127,7 +127,7 @@ Browser profiles and allowed domains are configured under **Settings > Browser**
 
 Each conversation can use its own project folder, selected before its first message. Chats without a selected project work directly in `Documents\monaw\YYYY-MM-DD` (using your Windows Documents location, including redirection). Chats created on the same local date share that working folder and appear under **Default workspace**. The saved workspace determines relative file paths, command locations, and project `AGENTS.md` instructions. Existing chats keep their saved workspace and files. Chat history stays in `.monaw\runtime\agent.db`.
 
-Memory has two scopes: **global** for your preferences and **workspace** for project context. Manage it under **Settings > Identity**. See the [memory guide](docs/memory.md).
+Memory has two scopes: **global** for your preferences and **workspace** for project context. Turn it on or off and search what is saved under **Settings > Identity**; ask Monaw in chat to change or forget something. See the [memory guide](docs/memory.md).
 
 Your data lives under `%USERPROFILE%\.monaw` by default, separately from the installed app. This includes conversations, settings, memory, logs, and artifacts. Saved provider keys and the Telegram token are encrypted using Windows data protection. Your Chrome profile stays in Chrome's own folder.
 

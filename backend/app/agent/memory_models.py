@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import secrets
+import unicodedata
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,9 @@ MIN_CONTENT_CHARS = 8
 MAX_CONTENT_CHARS = 500
 DUPLICATE_SIMILARITY = 0.8
 MIN_GROUNDED_TERM_SHARE = 0.5
+# The stopword list is mostly English, so elsewhere function words count as terms
+# and are easily matched. A higher share keeps grounding as strict there.
+MIN_GROUNDED_TERM_SHARE_NON_ENGLISH = 0.75
 # Share of the prompt budget rules and preferences may take before the rest of
 # them compete with facts on relevance.
 PINNED_BUDGET_SHARE = 0.6
@@ -59,7 +63,16 @@ LEGACY_LAYOUT = ("long-term", "short-term", "archive", "personalities", ".system
 _ENTRY_RE = re.compile(r"^[-*]\s+(?P<text>.*?)\s*(?:<!--\s*(?P<meta>.*?)\s*-->)?\s*$")
 _META_PAIR_RE = re.compile(r"(\w+):(\S+)")
 _FRONT_MATTER_RE = re.compile(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)(.*)\Z", re.S)
-_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_'-]*")
+# Han, kana, Thai, Lao, Myanmar and Khmer, which are written without spaces between words.
+_UNSPACED = (
+    "\u3005\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003ffff\u3041-\u3096\u309d-\u309f\u30a1-\u30fa\u30fc-\u30ff"
+    "\u0e01-\u0e4e\u0e81-\u0ece\u1000-\u1049\u1050-\u109f\u1780-\u17d3"
+)
+# Accents and vowel signs, which ``\w`` leaves out although they belong to the word.
+_MARKS = "\u0300-\u036f\u0483-\u0489\u0591-\u05c7\u0610-\u061a\u064b-\u065f\u0670\u0900-\u0963\u0966-\u0dff"
+_TOKEN_RE = re.compile(rf"[{_UNSPACED}]+|(?![{_UNSPACED}])[^\W_](?:(?![{_UNSPACED}])[\w'{_MARKS}-])*")
+_UNSPACED_RE = re.compile(rf"[{_UNSPACED}]")
+_KANA_RE = re.compile("[\u3040-\u30ff]")
 
 # Function words plus the boilerplate every memory carries ("The user prefersâ€¦"),
 # which would otherwise make every memory look related to every query.
@@ -75,13 +88,31 @@ _STOPWORDS = frozenset(
     yes yet you your yours yourself
     user users assistant prefer prefers preferred like likes want wants wanted always never
     remember note
+    пользователь пользователя предпочитает предпочитаю 사용자 사용자가 사용자는 사용자의
     """.split()
+)
+
+# The same kind of words in Chinese and Japanese. Negations stay out: they change
+# the meaning, and nothing after this step could tell the two memories apart.
+_UNSPACED_STOP_RE = re.compile(
+    "|".join(
+        sorted(
+            """
+            用户 用戶 使用者 助手 助理 喜欢 喜歡 偏好 偏爱 偏愛 希望 想要 总是 總是 永远 永遠 一直 记住 記住 记得 記得
+            请 請 的 了 是 在 和 与 與 或 我 你 您 他 她 它 们 們 这 這 那 也 都 就 吗 嗎 呢 吧 啊 把 被 给 給 对 對 很
+            ユーザー アシスタント 覚えて いつも 好き 好む 好み ます です ください する した して 私 僕
+            は が を に で と の も へ や
+            """.split(),
+            key=len,
+            reverse=True,
+        )
+    )
 )
 
 # Words a paraphrased memory adds on top of what the user actually said.
 _GROUNDING_FILLER = frozenset(
     {"currently", "current", "work", "works", "working", "use", "uses", "using", "instead",
-     "project", "repo", "repository", "workspace", "folder"}
+     "project", "repo", "repository", "workspace", "folder", "使用", "目前", "项目", "項目", "工作"}
 )
 
 _SECRET_PATTERNS = [
@@ -106,7 +137,13 @@ _DURABLE_SIGNAL_RE = re.compile(
     r"|in (?:the )?future|always|never|i prefer|i'?d prefer|prefer(?:ably)?|i like|i love|i hate|i dislike"
     r"|i don'?t like|i do not like|call me|my name is|i'?m an?\b|i am an?\b|i work|i use|we use|our team"
     r"|our convention|convention is|this (?:repo|project|workspace|folder) (?:uses|is)|stop (?:doing|using)"
-    r"|don'?t (?:ever|use)|instead of)\b",
+    r"|don'?t (?:ever|use)|instead of)\b"
+    # Chinese, Japanese, Korean and Russian, where word boundaries do not help.
+    r"|记住|記住|记得|記得|别忘|別忘|不要忘|从现在|從現在|从今|從今|以后|以後|今后|今後|总是|總是|永远|永遠|从不|從不"
+    r"|我喜欢|我喜歡|我偏好|我讨厌|我討厭|我不喜|我叫|我的名字|叫我|我们用|我們用|我们使用|我們使用|我在.{1,20}工作"
+    r"|覚えて|忘れないで|これから|いつも|常に|絶対に|好き|好み|嫌い|私の名前|と呼んで"
+    r"|기억해|잊지|앞으로|항상|절대|좋아|싫어|선호|제 이름|내 이름"
+    r"|запомни|не забудь|не забывай|отныне|впредь|всегда|никогда|предпочитаю|мне нрав|меня зовут|мы использу",
     re.I,
 )
 
@@ -152,6 +189,7 @@ class _ScopeFile:
     path: Path
     workspace: str
     entries: list[MemoryEntry]
+    unreadable: bool = False
 
 
 def _now() -> str:
@@ -173,16 +211,31 @@ def _stem(term: str) -> str:
     return term
 
 
+def _unspaced_terms(run: str) -> list[str]:
+    """Character pairs stand in for words in scripts written without spaces."""
+    terms: list[str] = []
+    for part in _UNSPACED_STOP_RE.split(run):
+        if len(part) > 1:
+            terms.extend(part[index:index + 2] for index in range(len(part) - 1))
+        elif part >= "\u3400" and not _KANA_RE.match(part):
+            terms.append(part)  # One Chinese character is often a whole word.
+    return terms
+
+
 def search_terms(text: str) -> list[str]:
     """Content-bearing, lightly stemmed terms (hyphenated words also yield their parts)."""
     terms: list[str] = []
-    for token in _TOKEN_RE.findall(str(text or "").lower()):
+    for token in _TOKEN_RE.findall(unicodedata.normalize("NFC", str(text or "")).lower()):
+        if _UNSPACED_RE.match(token):
+            terms.extend(_unspaced_terms(token))
+            continue
         if token.endswith("'s"):
             token = token[:-2]
         parts = [token, *re.split(r"[-_']+", token)] if re.search(r"[-_']", token) else [token]
         for part in parts:
             part = part.strip("-_'")
-            if len(part) < 2 or part in _STOPWORDS:
+            # One Korean syllable can be a word, such as the negation "안".
+            if (len(part) < 2 and not "\uac00" <= part <= "\ud7a3") or part in _STOPWORDS:
                 continue
             terms.append(_stem(part))
     return terms
@@ -191,6 +244,9 @@ def search_terms(text: str) -> list[str]:
 def _similarity(left: str, right: str) -> float:
     left_terms, right_terms = set(search_terms(left)), set(search_terms(right))
     if not left_terms or not right_terms:
+        return 0.0
+    if any(not term.isascii() for term in left_terms ^ right_terms):
+        # The difference may be a negation, which is only recognised in English.
         return 0.0
     return len(left_terms & right_terms) / len(left_terms | right_terms)
 
@@ -214,7 +270,10 @@ def grounded_in(content: str, user_text: str) -> bool:
     if not wanted:
         return False
     said = set(search_terms(user_text))
-    return len(wanted & said) / len(wanted) >= MIN_GROUNDED_TERM_SHARE
+    needed = sum(
+        MIN_GROUNDED_TERM_SHARE if term.isascii() else MIN_GROUNDED_TERM_SHARE_NON_ENGLISH for term in wanted
+    )
+    return len(wanted & said) >= needed
 
 
 def normalize_workspace(path: str | os.PathLike[str] | None) -> str:
@@ -253,6 +312,11 @@ def _decode_refs(value: str) -> tuple[str, ...]:
         return ()
 
 
+def long_enough(content: str) -> bool:
+    """A Chinese, Japanese or Korean character says about as much as two Latin letters."""
+    return sum(2 if char >= "\u2e80" else 1 for char in content) >= MIN_CONTENT_CHARS
+
+
 def _parse_scope_file(raw: str, *, scope: str, workspace: str, fallback_time: str) -> list[MemoryEntry]:
     match = _FRONT_MATTER_RE.match(raw or "")
     body = match.group(2) if match else (raw or "")
@@ -267,7 +331,7 @@ def _parse_scope_file(raw: str, *, scope: str, workspace: str, fallback_time: st
             return
         content = _clean_content(current["text"])
         meta = current["meta"]
-        if len(content) >= MIN_CONTENT_CHARS:
+        if long_enough(content):
             entry_id = str(meta.get("id") or "")
             if not re.fullmatch(r"m-[0-9a-f]{6,16}", entry_id) or entry_id in seen:
                 # Hand-written bullets get a stable id from their content.

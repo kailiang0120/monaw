@@ -405,7 +405,7 @@ export function ScheduledTaskDialog({
           {notifyTelegram && (
             <StackedRow
               label="Telegram chat"
-              description="Which conversation the result is delivered to."
+              description="Required. Which conversation the result is delivered to."
               action={
                 <button type="button" onClick={fillTelegramChat} className="st-btn st-btn-ghost">
                   Use most recent

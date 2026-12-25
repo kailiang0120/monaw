@@ -31,6 +31,12 @@ def telegram_chat_key(chat_id: int | str, thread_id: int | str | None = None) ->
     return raw
 
 
+def split_telegram_chat_key(key: str) -> tuple[str, int | None]:
+    """Undo ``telegram_chat_key``: the chat id, and the topic id when there is one."""
+    chat_id, _, thread_id = str(key or "").strip().partition(":")
+    return chat_id, int(thread_id) if thread_id else None
+
+
 def default_conversation_id(chat_id: int | str, thread_id: int | str | None = None) -> str:
     compact = _compact_identifier(telegram_chat_key(chat_id, thread_id), max_length=55)
     return f"telegram_{compact}"[:64]
