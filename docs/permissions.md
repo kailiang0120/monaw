@@ -213,7 +213,8 @@ changed workspace is rejected.
 Continue starts a new attempt from a safe checkpoint. It does not replay an
 interrupted Shell, Browser, MCP, or other opaque tool call. An effect without
 reliable evidence remains `needs_review`; inspect the external state before
-retrying an equivalent action. File Verify is a read-only check against saved
+retrying an equivalent action. A built-in tool that reports it changed nothing, or
+a command that ran to its own non-zero exit, is a failed step and needs no review. File Verify is a read-only check against saved
 file identity and fingerprints. It does not repair a file or override a denied
 permission.
 
@@ -222,8 +223,9 @@ deletes, and same-volume `fs_move` operations with a valid private snapshot and
 no conflicting later change. The separate `fs_rename` tool is opaque and does
 not have Undo. Undo rechecks current READ and MUTATE permissions, including
 when its confirmed inverse removes a file created by the original operation. Folder
-trees, links, cross-volume changes, Copy, and Shell/Browser/MCP side effects do
-not have general Undo through the current API. If a user edits or replaces the
+trees, links, batch copy, move and delete, cross-volume changes, Copy, and
+Shell/Browser/MCP side effects do not have general Undo through the current API.
+Undoing a file written into a new folder removes the file and leaves the folder. If a user edits or replaces the
 target, changes its parent scope, or revokes permission, Monaw preserves the
 current file and marks Undo conflicted or unavailable.
 

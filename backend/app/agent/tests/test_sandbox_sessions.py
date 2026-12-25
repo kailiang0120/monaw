@@ -237,3 +237,60 @@ def test_unpolled_session_stops_at_its_lifetime(backend):
         assert registry.poll(handle.session_id).reason_code == "session_expired"
     finally:
         registry.stop(handle.session_id, "kill")
+
+
+@pytest.mark.parametrize("signal_name", ["terminate", "kill"])
+def test_exec_stop_ends_the_whole_process_tree(monkeypatch, tmp_path, signal_name):
+    import psutil
+
+    _allow_exec(monkeypatch)
+    marker = tmp_path / "pid.txt"
+    script = tmp_path / "child.py"
+    script.write_text(
+        f"import os, time\nopen({str(marker)!r}, 'w').write(str(os.getpid()))\ntime.sleep(60)\n", encoding="utf-8"
+    )
+    shell, _ = _python_command("pass")
+    command = f'& "{sys.executable}" "{script}"' if os.name == "nt" else f'"{sys.executable}" "{script}"; true'
+    started = json.loads(exec_tools.exec_start(command, shell=shell, workdir=str(tmp_path), _bypass_gate=True))
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not (marker.exists() and marker.read_text()):
+        time.sleep(0.05)
+    child = int(marker.read_text())
+
+    stopped = json.loads(exec_tools.exec_stop(started["command_id"], signal=signal_name))
+
+    assert (stopped["status"], stopped["stopped"], stopped["error"]) == ("ok", True, "")
+    assert not psutil.pid_exists(child)
+
+
+def test_exec_poll_keeps_returning_the_latest_output(monkeypatch, tmp_path):
+    _allow_exec(monkeypatch)
+    shell, command = _python_command("[print('line', n) for n in range(20000)]")
+    started = json.loads(exec_tools.exec_start(command, shell=shell, workdir=str(tmp_path), _bypass_gate=True))
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        polled = json.loads(exec_tools.exec_poll(started["command_id"], tail_lines=2))
+        if polled["exit_code"] is not None:
+            break
+        time.sleep(0.05)
+
+    assert polled["stdout"] == "line 19998\nline 19999\n"
+
+
+def test_session_reports_a_failing_command(monkeypatch, tmp_path):
+    _allow_exec(monkeypatch)
+    shell, command = _python_command("import sys; sys.exit(4)")
+    started = json.loads(exec_tools.exec_start(command, shell=shell, workdir=str(tmp_path), _bypass_gate=True))
+
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        polled = json.loads(exec_tools.exec_poll(started["command_id"]))
+        if polled["exit_code"] is not None:
+            break
+        time.sleep(0.05)
+    stopped = json.loads(exec_tools.exec_stop(started["command_id"]))
+
+    assert (polled["status"], polled["exit_code"]) == ("error", 4)
+    assert polled["error"] == "Command exited with code 4."
+    assert (stopped["stopped"], stopped["exit_code"]) == (False, 4)

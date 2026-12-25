@@ -21,7 +21,9 @@ Execution and safety:
 
 Output and sessions:
 - Use `return_mode` (`full`, `head_tail`, `tail`, or `summary`) with `max_stdout`, `max_stderr`, and `tail_lines` to bound responses.
+- A command that finishes with a non-zero `exit_code` returns `status: error` with its output. Read the exit code before retrying; some tools (for example `findstr` with no match) use it for a normal answer.
 - Long-running commands use `exec_start`, `exec_poll`, `exec_write_stdin`, and `exec_stop`; stdin is rechecked by policy for every write.
 - Stdin writes must remain on the backend selected when the session started; a backend mismatch is blocked rather than writing into a host process under a different policy decision.
 - Sessions expire after a bounded lifetime and completed output remains pollable until the session is cleaned up.
-- Large or truncated output is written under the runtime artifact directory and returned with artifact/manifest paths. Those artifacts follow the configured retention policy.
+- `exec_poll` keeps returning the latest output. `exec_stop` ends the command and the processes it started, and reports `stopped: true` when they are gone.
+- Output that does not fit the response is written under the runtime artifact directory and returned with artifact/manifest paths. Beyond the configured output limit, the artifact keeps the beginning and the end and says how many bytes were omitted. Artifacts follow the configured retention policy.

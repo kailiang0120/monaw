@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import locale
 import os
 import signal
 import shutil
@@ -26,6 +27,12 @@ def _truncate(text: str, limit: int) -> str:
     return text[:limit] + "\n...[truncated]"
 
 
+def _truncate_start(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return "...[truncated]\n" + text[-limit:]
+
+
 def _tail_lines(text: str, limit: int) -> str:
     if limit <= 0:
         return text
@@ -36,9 +43,9 @@ def _tail_lines(text: str, limit: int) -> str:
 def _format_output(text: str, *, max_chars: int, tail_lines: int = 0, return_mode: str = "full") -> str:
     normalized_mode = (return_mode or "full").strip().lower()
     if tail_lines > 0 or normalized_mode == "tail":
-        return _truncate(_tail_lines(text, tail_lines or 200), max_chars)
+        return _truncate_start(_tail_lines(text, tail_lines or 200), max_chars)
     if normalized_mode == "summary":
-        return _truncate(_tail_lines(text, tail_lines or 80), max_chars)
+        return _truncate_start(_tail_lines(text, tail_lines or 80), max_chars)
     if normalized_mode == "head_tail" and len(text) > max_chars:
         half = max(1, max_chars // 2)
         return text[:half] + "\n...[truncated middle]...\n" + text[-half:]
@@ -54,23 +61,75 @@ class _CappedProcessResult:
     cancelled: bool = False
 
 
-class _OutputBudget:
+def _trim_cut_utf8(data: bytes, *, at_start: bool) -> bytes:
+    """Drop the partial UTF-8 character left where output was omitted."""
+    if at_start:
+        index = 0
+        while index < min(3, len(data)) and data[index] & 0xC0 == 0x80:
+            index += 1
+        return data[index:]
+    for back in range(1, min(4, len(data) + 1)):
+        byte = data[-back]
+        if byte & 0xC0 == 0x80:
+            continue
+        width = 4 if byte >= 0xF0 else 3 if byte >= 0xE0 else 2 if byte >= 0xC0 else 1
+        return data[:-back] if width > back else data
+    return data
+
+
+def decode_output(data: bytes) -> str:
+    """Decode process output as UTF-8, or per line in the system encoding."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        legacy = locale.getencoding()
+        lines = []
+        for line in data.splitlines(keepends=True):
+            try:
+                lines.append(line.decode("utf-8"))
+            except UnicodeDecodeError:
+                lines.append(line.decode(legacy, errors="replace"))
+        text = "".join(lines)
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class OutputCapture:
+    """Keep the start and the most recent end of a stream within a byte limit."""
+
     def __init__(self, limit: int) -> None:
-        self.remaining = max(1, int(limit))
+        self._head_limit = max(1, int(limit) // 2)
+        self._tail_limit = max(1, int(limit) - self._head_limit)
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._omitted = 0
         self._lock = threading.Lock()
 
-    def take(self, chunk: str) -> tuple[str, bool]:
-        if not chunk:
-            return "", False
+    def write(self, chunk: bytes) -> None:
         with self._lock:
-            if self.remaining <= 0:
-                return "", True
-            if len(chunk) > self.remaining:
-                kept = chunk[: self.remaining]
-                self.remaining = 0
-                return kept, True
-            self.remaining -= len(chunk)
-            return chunk, False
+            room = self._head_limit - len(self._head)
+            if room > 0:
+                self._head += chunk[:room]
+                chunk = chunk[room:]
+            self._tail += chunk
+            overflow = len(self._tail) - self._tail_limit
+            if overflow > 0:
+                del self._tail[:overflow]
+                self._omitted += overflow
+
+    def text(self) -> str:
+        with self._lock:
+            head, tail, omitted = bytes(self._head), bytes(self._tail), self._omitted
+        if not omitted:
+            return decode_output(head + tail)
+        start = decode_output(_trim_cut_utf8(head, at_start=False))
+        end = decode_output(_trim_cut_utf8(tail, at_start=True))
+        return f"{start}\n...[{omitted} bytes omitted]...\n{end}"
+
+    def read_from(self, stream) -> None:
+        if stream is None:
+            return
+        while chunk := stream.read1(65536):
+            self.write(chunk)
 
 
 def _resource_int(request: SandboxExecutionRequest, key: str, default: int) -> int:
@@ -86,34 +145,19 @@ def _bounded_timeout(request: SandboxExecutionRequest) -> int:
     return min(requested, configured)
 
 
-def _stream_capture_limits(request: SandboxExecutionRequest) -> tuple[int, int, int]:
+def _output_captures(request: SandboxExecutionRequest) -> tuple[OutputCapture, OutputCapture]:
+    """Split the configured output budget between stdout and stderr."""
     total = _resource_int(request, "max_output_bytes", _DEFAULT_MAX_OUTPUT_BYTES)
-    stdout = min(max(1, int(request.max_stdout or 8192)) + 1, total)
-    stderr = min(max(1, int(request.max_stderr or 4096)) + 1, total)
-    return stdout, stderr, total
+    stderr = max(1, total // 4)
+    return OutputCapture(total - stderr), OutputCapture(stderr)
 
 
-def _read_stream_capped(stream, sink: list[str], *, limit: int, budget: _OutputBudget) -> None:
-    if stream is None:
-        return
-    remaining = max(1, int(limit))
-    truncated = False
-    while True:
-        chunk = stream.read(4096)
-        if not chunk:
-            break
-        if remaining <= 0:
-            truncated = True
-            continue
-        kept = chunk[:remaining]
-        remaining -= len(kept)
-        kept, budget_truncated = budget.take(kept)
-        if kept:
-            sink.append(kept)
-        if len(chunk) > len(kept) or budget_truncated:
-            truncated = True
-    if truncated:
-        sink.append("\n...[truncated]")
+def _local_popen_kwargs() -> dict[str, object]:
+    if os.name == "nt":
+        # A private console keeps the UTF-8 code page set by shell_command()
+        # away from any console Monaw itself was started in.
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+    return {"start_new_session": True}
 
 
 def _run_command_capped(
@@ -121,15 +165,12 @@ def _run_command_capped(
     request: SandboxExecutionRequest,
     *,
     popen_kwargs: dict | None = None,
-    on_timeout: Callable[[subprocess.Popen[str]], None] | None = None,
-    on_cancel: Callable[[subprocess.Popen[str]], None] | None = None,
+    on_timeout: Callable[[subprocess.Popen[bytes]], None] | None = None,
+    on_cancel: Callable[[subprocess.Popen[bytes]], None] | None = None,
     use_request_cwd: bool = True,
     use_request_env: bool = True,
 ) -> _CappedProcessResult:
-    stdout_limit, stderr_limit, total_limit = _stream_capture_limits(request)
-    budget = _OutputBudget(total_limit)
-    stdout_chunks: list[str] = []
-    stderr_chunks: list[str] = []
+    stdout_capture, stderr_capture = _output_captures(request)
     cwd = (request.workdir or None) if use_request_cwd else None
     env = request.env if use_request_env else None
     proc = subprocess.Popen(
@@ -138,21 +179,10 @@ def _run_command_capped(
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
         **(popen_kwargs or {}),
     )
-    stdout_thread = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stdout, stdout_chunks),
-        kwargs={"limit": stdout_limit, "budget": budget},
-        daemon=True,
-    )
-    stderr_thread = threading.Thread(
-        target=_read_stream_capped,
-        args=(proc.stderr, stderr_chunks),
-        kwargs={"limit": stderr_limit, "budget": budget},
-        daemon=True,
-    )
+    stdout_thread = threading.Thread(target=stdout_capture.read_from, args=(proc.stdout,), daemon=True)
+    stderr_thread = threading.Thread(target=stderr_capture.read_from, args=(proc.stderr,), daemon=True)
     stdout_thread.start()
     stderr_thread.start()
     timed_out = False
@@ -192,8 +222,8 @@ def _run_command_capped(
         stderr_thread.join(timeout=1)
     return _CappedProcessResult(
         returncode=proc.returncode,
-        stdout="".join(stdout_chunks),
-        stderr="".join(stderr_chunks),
+        stdout=stdout_capture.text(),
+        stderr=stderr_capture.text(),
         timed_out=timed_out,
         cancelled=cancelled,
     )
@@ -207,15 +237,10 @@ def _run_local_process(
     """Run a local shell command and build the common execution result."""
     started_at = time.monotonic()
     try:
-        popen_kwargs: dict[str, object] = {}
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kwargs["start_new_session"] = True
         completed = _run_command_capped(
             command,
             request,
-            popen_kwargs=popen_kwargs,
+            popen_kwargs=_local_popen_kwargs(),
             on_timeout=_kill_process_tree,
             on_cancel=_kill_process_tree,
         )
@@ -238,7 +263,7 @@ def _run_local_process(
         command_id = uuid.uuid4().hex[:12]
         stdout_path = ""
         stderr_path = ""
-        if request.save_output_to or len(raw_stdout) > len(stdout) or len(raw_stderr) > len(stderr):
+        if request.save_output_to or raw_stdout != stdout or raw_stderr != stderr:
             stdout_path = _write_artifact(command_id, "stdout", raw_stdout)
             stderr_path = _write_artifact(command_id, "stderr", raw_stderr)
         manifest_path = write_artifact_manifest(
@@ -283,7 +308,7 @@ def _run_local_process(
         )
 
 
-def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
+def _kill_process_tree(proc: subprocess.Popen[bytes]) -> None:
     if proc.poll() is not None:
         return
     if os.name == "nt":
@@ -306,10 +331,36 @@ def _script_suffix(shell: str) -> str:
     return {"powershell": ".ps1", "pwsh": ".ps1", "cmd": ".cmd", "bash": ".sh"}[shell.lower()]
 
 
+# PowerShell reports only the script's own success, so a failing native command
+# or cmdlet at the end of the script would otherwise exit 0. Windows PowerShell
+# also clears $? when a successful native command wrote to a redirected stderr.
+# Errors the command itself chose to silence are not failures.
+_POWERSHELL_EXIT = r"""
+if ($?) { exit 0 }
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+if (-not $Error.Count -or "$ErrorActionPreference" -in 'SilentlyContinue', 'Ignore') { exit 0 }
+if ("$($Error[0].FullyQualifiedErrorId)" -like 'NativeCommandError*') { exit 0 }
+if ("$($Error[0].InvocationInfo.Line)" -match '-(ErrorAction|EA)[\s:]+[''"]?(SilentlyContinue|Ignore|0)\b') { exit 0 }
+exit 1
+"""
+_POWERSHELL_UTF8 = (
+    "try { [Console]::InputEncoding = [Console]::OutputEncoding = $OutputEncoding = "
+    "New-Object System.Text.UTF8Encoding $false } catch { }; "
+)
+
+
 def _write_script(command: str, shell: str) -> str:
+    requested = shell.lower()
+    powershell = requested in {"powershell", "pwsh"}
+    if powershell:
+        command = f"{command}\n{_POWERSHELL_EXIT}"
+    elif requested == "cmd":
+        command = f"@chcp 65001 >nul 2>&1\n{command}"
     with tempfile.NamedTemporaryFile(
         mode="w",
-        encoding="utf-8",
+        # Windows PowerShell reads a script without a BOM in the ANSI code page.
+        encoding="utf-8-sig" if powershell else "utf-8",
+        newline="\n" if requested == "bash" else None,
         suffix=_script_suffix(shell),
         delete=False,
     ) as handle:
@@ -321,14 +372,16 @@ def shell_command(shell: str, script_path: str) -> list[str]:
     requested = shell.lower()
     if requested in {"powershell", "pwsh"}:
         shell_exe = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+        quoted_path = script_path.replace("'", "''")
         return [
             shell_exe,
             "-NoLogo",
             "-NoProfile",
             "-ExecutionPolicy",
             "Bypass",
-            "-File",
-            script_path,
+            "-Command",
+            f"{_POWERSHELL_UTF8}& '{quoted_path}'; "
+            "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }; exit 0",
         ]
     if requested == "cmd":
         return ["cmd.exe", "/C", script_path]

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import codecs
 import fnmatch
+import functools
 import io
 import json
 import os
@@ -35,6 +37,8 @@ from app.agent.run_context import (
 from app.agent.tool_cancellation import current_call_id, register_cancellation, unregister_cancellation
 
 _MAX_READ_BYTES = 1024 * 1024
+_SEARCH_CHUNK_CHARS = 1024 * 1024
+_SEARCH_MAX_LINE_CHARS = 8 * 1024 * 1024
 _DEFAULT_READ_BYTES = 65536
 _MAX_LIST_LIMIT = 1000
 _MAX_SEARCH_RESULTS = 200
@@ -58,6 +62,38 @@ def _json(data: dict[str, Any]) -> str:
 
 def _error(reason_code: str, error: str, **extra: Any) -> str:
     return _json({"status": "error", "reason_code": reason_code, "error": error, **extra})
+
+
+# Tools whose operation belongs to one of the mutation handlers below.
+_MUTATION_TOOLS = frozenset({
+    "fs_write", "fs_append", "fs_patch", "fs_mkdir", "fs_copy", "fs_move", "fs_rename", "fs_delete",
+    "file_write", "file_append", "file_patch", "create_folder", "copy", "move", "rename", "delete",
+})
+
+
+def _note_effect(outcome: str) -> None:
+    execution = current_operation_execution()
+    if execution is not None and getattr(execution, "tool_name", "") in _MUTATION_TOOLS:
+        execution.attest_builtin_outcome(outcome)
+
+
+def _mutation(handler):
+    """Record that nothing changed until the handler calls ``_effect_starts``.
+
+    An error before that point settles as a harmless failure; one after it
+    leaves the operation uncertain and the run waiting for review.
+    """
+    @functools.wraps(handler)
+    def tracked(*args, **kwargs):
+        _note_effect("no_effect")
+        return handler(*args, **kwargs)
+
+    return tracked
+
+
+def _effect_starts() -> None:
+    _note_effect("unknown")
+
 
 def _safe_int(value: Any, default: int, *, minimum: int, maximum: int) -> int:
     try:
@@ -308,6 +344,7 @@ class _WalkBudget:
         self._cancelled = threading.Event()
         self._call_id = current_call_id()
         self.exhausted_reason = ""
+        self.unreadable_folders = 0
 
     def __enter__(self) -> _WalkBudget:
         register_cancellation(self._call_id, self._cancelled.set)
@@ -338,7 +375,8 @@ def _walk(base: Path, budget: _WalkBudget, *, max_depth: int | None = None) -> I
     Links and junctions are yielded but never followed (and dropped when they
     leave ``base``), blocked roots nested under ``base`` are yielded as
     restricted but not entered, nothing below ``max_depth`` is read, and the
-    walk ends as soon as ``budget`` is exhausted.
+    walk ends as soon as ``budget`` is exhausted. An unreadable ``base`` raises;
+    unreadable folders below it are counted on ``budget``.
     """
     if max_depth is not None and max_depth < 1:
         return
@@ -350,6 +388,9 @@ def _walk(base: Path, budget: _WalkBudget, *, max_depth: int | None = None) -> I
             with os.scandir(directory) as iterator:
                 children = sorted(iterator, key=lambda entry: entry.name.lower())
         except OSError:
+            if not parent_parts:
+                raise
+            budget.unreadable_folders += 1
             continue
         for entry in children:
             if budget.exhausted():
@@ -421,10 +462,11 @@ def _walk_entries(
     max_items: int,
     max_depth: int | None = None,
     pattern: tuple[str, ...] | None = None,
-) -> tuple[list[dict[str, Any]], str]:
+) -> tuple[list[dict[str, Any]], str, int]:
     """Collect up to ``max_items`` walk payloads in path order.
 
-    Returns the entries and why the walk stopped early ("" when it completed).
+    Returns the entries, why the walk stopped early ("" when it completed), and
+    how many folders could not be read.
     """
     collected: list[tuple[list[str], dict[str, Any]]] = []
     truncated_reason = ""
@@ -441,14 +483,33 @@ def _walk_entries(
                 continue
         truncated_reason = truncated_reason or budget.exhausted_reason
     collected.sort(key=lambda pair: pair[0])
-    return [payload for _key, payload in collected], truncated_reason
+    return [payload for _key, payload in collected], truncated_reason, budget.unreadable_folders
 
 
-def _truncated_result(result: dict[str, Any], truncated_reason: str) -> str:
+def _truncated_result(result: dict[str, Any], truncated_reason: str, **skipped: int) -> str:
     result["truncated"] = bool(truncated_reason)
     if truncated_reason:
         result["truncated_reason"] = truncated_reason
+    result.update({name: count for name, count in skipped.items() if count})
     return _json(result)
+
+
+def _unreadable_folder_error(path: Path, exc: OSError) -> str:
+    return _error("folder_unreadable", f"The folder could not be read: {path} ({exc.strerror or exc})")
+
+
+def _validate_encoding(content: str, encoding: str) -> str | None:
+    try:
+        str(content or "").encode(encoding or "utf-8")
+    except LookupError:
+        return _error("invalid_encoding", f"Unknown text encoding '{encoding}'. The file was not changed.")
+    except UnicodeEncodeError as exc:
+        return _error(
+            "encoding_error",
+            f"The text contains characters that '{encoding}' cannot store "
+            f"(first: {exc.object[exc.start]!r}). The file was not changed.",
+        )
+    return None
 
 
 def _validate_write_budget(content: str, encoding: str) -> str | None:
@@ -776,8 +837,9 @@ def _p3_plan_file_write(
     after_bytes: bytes,
     encoding: str,
     read_authorized: bool,
+    missing_parent: bool = False,
 ) -> tuple[MutationPlan, dict[str, bytes], Any]:
-    if read_authorized:
+    if read_authorized and not missing_parent:
         fingerprint = fingerprint_path(path, include_bytes=True)
         before = PathState.from_fingerprint(fingerprint)
         before_bytes = fingerprint.data or b"" if fingerprint.exists else None
@@ -825,6 +887,36 @@ def _p3_legacy_text_bytes(text: str, encoding: str) -> bytes:
     result = buffer.getvalue()
     writer.detach()
     return result
+
+
+def _with_newlines(text: str, newline: str) -> str:
+    return text.replace("\r\n", "\n").replace("\n", newline)
+
+
+def _patch_text_bytes(data: bytes, old: str, new: str, count: int, encoding: str) -> tuple[bytes, int]:
+    """Replace text without touching any other byte; return the result and match count.
+
+    Models usually send bare newlines, so ``old`` and ``new`` follow the file's
+    own line endings unless ``new`` spells out CRLF and ``old`` matches exactly.
+    """
+    codec = codecs.lookup(encoding or "utf-8").name
+    # These codecs strip or add a BOM; the plain ones keep the file's own as text.
+    if codec == "utf-8-sig":
+        codec = "utf-8"
+    elif codec == "utf-16":
+        codec = "utf-16-be" if data.startswith(codecs.BOM_UTF16_BE) else "utf-16-le"
+    text = data.decode(codec)
+    crlf = text.count("\r\n")
+    native, other = ("\r\n", "\n") if crlf * 2 > text.count("\n") else ("\n", "\r\n")
+    candidates = [(_with_newlines(old, end), _with_newlines(new, end)) for end in (native, other)]
+    if "\r\n" in new:
+        candidates.insert(0, (old, new))
+    for old_text, new_text in candidates:
+        occurrences = text.count(old_text)
+        if occurrences:
+            updated = text.replace(old_text, new_text, count)
+            return updated.encode(codec), min(occurrences, count)
+    return data, 0
 
 
 def _p3_dry_run_text_plan(
@@ -876,17 +968,11 @@ def _p3_dry_run_text_plan(
             after_bytes = (before_bytes or b"") + appended
     elif operation == "patch":
         if before.exists and read_authorized and before_bytes is not None:
-            reader = io.TextIOWrapper(
-                io.BytesIO(before_bytes), encoding=encoding or "utf-8", newline=None
+            max_count = _safe_int(patch_count, 1, minimum=1, maximum=100000)
+            after_bytes, replacements = _patch_text_bytes(
+                before_bytes, str(patch_old or ""), str(patch_new or ""), max_count, encoding
             )
-            try:
-                text_before = reader.read()
-            finally:
-                reader.detach()
-            old_text = str(patch_old or "")
-            new_text = str(patch_new or "")
-            occurrences = text_before.count(old_text)
-            if occurrences == 0:
+            if replacements == 0:
                 return (
                     build_plan(
                         operation,
@@ -899,10 +985,6 @@ def _p3_dry_run_text_plan(
                     0,
                     "patch_text_not_found",
                 )
-            max_count = _safe_int(patch_count, 1, minimum=1, maximum=100000)
-            replacements = min(occurrences, max_count)
-            text_after = text_before.replace(old_text, new_text, max_count)
-            after_bytes = _p3_legacy_text_bytes(text_after, encoding)
     else:
         raise ValueError("Dry Run text planner only supports append and patch")
 
@@ -1422,15 +1504,19 @@ def file_list(path: str, pattern: str = "*", recursive: bool = False, limit: int
     glob_pattern = _glob_parts(pattern or "*")
     if recursive:
         glob_pattern = ("**", *glob_pattern)
-    entries, truncated_reason = _walk_entries(
-        base,
-        max_items=max_items,
-        max_depth=_glob_max_depth(glob_pattern),
-        pattern=glob_pattern,
-    )
+    try:
+        entries, truncated_reason, unreadable = _walk_entries(
+            base,
+            max_items=max_items,
+            max_depth=_glob_max_depth(glob_pattern),
+            pattern=glob_pattern,
+        )
+    except OSError as exc:
+        return _unreadable_folder_error(base, exc)
     return _truncated_result(
         {"status": "ok", "operation": "list", "path": str(base), "count": len(entries), "entries": entries},
         truncated_reason,
+        unreadable_folders=unreadable,
     )
 
 
@@ -1479,6 +1565,33 @@ def file_read(path: str, start: int = 0, max_bytes: int = _DEFAULT_READ_BYTES, e
     )
 
 
+def _create_parents(parent: Path) -> list[Path]:
+    """Create missing parent folders and return them, outermost first."""
+    missing = []
+    current = parent
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    created: list[Path] = []
+    try:
+        for folder in reversed(missing):
+            folder.mkdir()
+            created.append(folder)
+    except OSError:
+        _remove_created_parents(created)
+        raise
+    return created
+
+
+def _remove_created_parents(created: list[Path]) -> None:
+    for folder in reversed(created):
+        try:
+            folder.rmdir()
+        except OSError:
+            return
+
+
+@_mutation
 def file_write(
     path: str,
     content: str,
@@ -1492,7 +1605,7 @@ def file_write(
 ) -> str:
     if not path:
         return _json({"status": "error", "error": "path is required"})
-    shape_error = _validate_path_shape(path, operation="write")
+    shape_error = _validate_path_shape(path, operation="write") or _validate_encoding(content, encoding)
     if shape_error:
         return shape_error
     budget_error = _validate_write_budget(content, encoding)
@@ -1557,12 +1670,14 @@ def file_write(
                 if execution is not None:
                     execution.native_file_no_effect("operation_failed")
                 return _json({"status": "error", "error": f"Path is a directory: {resolved}"})
-            if not dry_run and not resolved.parent.exists():
+            missing_parent = not resolved.parent.exists()
+            if missing_parent and not create_parents:
                 if execution is not None:
                     execution.native_file_no_effect("operation_failed")
                 return _error(
                     "parent_directory_unavailable",
-                    "A verifiable native write requires an existing parent directory; no file change was made.",
+                    f"The parent folder does not exist: {resolved.parent}. "
+                    "Set create_parents=true to create it; no file change was made.",
                 )
 
             read_authorized, read_result = _p3_read_access(
@@ -1600,6 +1715,7 @@ def file_write(
                     after_bytes=after_bytes,
                     encoding=encoding or "utf-8",
                     read_authorized=read_authorized,
+                    missing_parent=missing_parent,
                 )
             except Exception:
                 if dry_run and read_authorized:
@@ -1691,10 +1807,23 @@ def file_write(
                 })
 
             staged: Path | None = None
+            created_parents: list[Path] = []
             snapshot_plan = plan
+
+            def discard_stage() -> None:
+                if staged is not None:
+                    staged.unlink(missing_ok=True)
+                _remove_created_parents(created_parents)
+
             if not expected_before.exists:
                 try:
                     execution.assert_native_file_preflight_allowed()
+                    if missing_parent:
+                        # The approved plan recorded the parent as missing. Only
+                        # now, past the gate, can its real identity be bound.
+                        created_parents = _create_parents(resolved.parent)
+                        expected_before = PathState.from_fingerprint(fingerprint_path(resolved))
+                        plan = replace(plan, operands=(replace(plan.operands[0], before=expected_before),))
                     staged, staged_state = _p3_stage_new_file(resolved, after_bytes)
                     staged_after = replace(
                         plan.operands[0].after,
@@ -1708,8 +1837,7 @@ def file_write(
                     )
                     snapshot_plan = replace(plan, operands=(staged_operand,))
                 except Exception:
-                    if staged is not None:
-                        staged.unlink(missing_ok=True)
+                    discard_stage()
                     execution.native_file_no_effect("operation_failed")
                     return _error("staging_failed", "The new file could not be staged safely; no target file was changed.")
 
@@ -1718,7 +1846,7 @@ def file_write(
                 plan=snapshot_plan,
                 before_bytes_by_path=before_bytes_by_path,
                 authorized_roots=[str(resolved)],
-                cleanup_before_abort=(lambda: staged.unlink(missing_ok=True)) if staged is not None else None,
+                cleanup_before_abort=discard_stage,
             )
             if snapshot_error:
                 return snapshot_error
@@ -1730,8 +1858,7 @@ def file_write(
                 action_description=description,
             )
             if boundary_error:
-                if staged is not None:
-                    staged.unlink(missing_ok=True)
+                discard_stage()
                 return boundary_error
             try:
                 if staged is not None:
@@ -1753,6 +1880,7 @@ def file_write(
                     _p3_verify_effect(execution, store)
                 except Exception:
                     execution.native_file_verification_unavailable()
+                _remove_created_parents(created_parents)
                 return _error(
                     "native_write_failed",
                     "The native write did not complete cleanly. Its effect was checked and may need review.",
@@ -1769,6 +1897,7 @@ def file_write(
                 "path": str(resolved),
                 "before": before,
                 "after": _stat_payload(resolved),
+                **({"created_folders": [str(folder) for folder in created_parents]} if created_parents else {}),
                 "verification_result": "completed",
                 "preview": plan.to_preview_dict(),
             })
@@ -1813,15 +1942,24 @@ def file_write(
         if not create_parents:
             return _json({"status": "error", "error": f"Parent directory does not exist: {resolved.parent}"})
         if not dry_run:
+            _effect_starts()
             resolved.parent.mkdir(parents=True, exist_ok=True)
     if dry_run:
         return _json({"status": "ok", "operation": "write", "dry_run": True, "path": str(resolved), "before": before, "would_write_bytes": len(content.encode(encoding or "utf-8"))})
 
-    with resolved.open("w", encoding=encoding or "utf-8", newline="") as handle:
-        handle.write(content)
+    _write_file_bytes(resolved, _p3_legacy_text_bytes(content, encoding or "utf-8"))
     return _json({"status": "ok", "operation": "write", "path": str(resolved), "before": before, "after": _stat_payload(resolved)})
 
 
+def _write_file_bytes(path: Path, data: bytes) -> None:
+    """Replace a file's contents; a locked or read-only file fails untouched."""
+    with path.open("r+b" if path.exists() else "xb") as handle:
+        _effect_starts()
+        handle.write(data)
+        handle.truncate()
+
+
+@_mutation
 def file_append(
     path: str,
     content: str,
@@ -1833,7 +1971,7 @@ def file_append(
 ) -> str:
     if not path:
         return _json({"status": "error", "error": "path is required"})
-    shape_error = _validate_path_shape(path, operation="append")
+    shape_error = _validate_path_shape(path, operation="append") or _validate_encoding(content, encoding)
     if shape_error:
         return shape_error
     budget_error = _validate_write_budget(content, encoding)
@@ -1868,6 +2006,7 @@ def file_append(
         if not create_parents:
             return _json({"status": "error", "error": f"Parent directory does not exist: {resolved.parent}"})
         if not dry_run:
+            _effect_starts()
             resolved.parent.mkdir(parents=True, exist_ok=True)
     if dry_run:
         try:
@@ -1896,6 +2035,7 @@ def file_append(
         })
 
     with resolved.open("a", encoding=encoding or "utf-8", newline="") as handle:
+        _effect_starts()
         handle.write(content)
     return _json({"status": "ok", "operation": "append", "path": str(resolved), "before": before, "after": _stat_payload(resolved)})
 
@@ -1938,6 +2078,7 @@ def file_search(
     limit = _safe_int(max_results, 50, minimum=1, maximum=_MAX_SEARCH_RESULTS)
     glob_pattern = _glob_parts(glob or "**/*")
     matches: list[dict[str, Any]] = []
+    unreadable_files = binary_files = 0
     with _WalkBudget() as budget:
         candidates: Iterable[Path] = (
             [base]
@@ -1948,34 +2089,70 @@ def file_search(
                 if not item.restricted and _glob_matches(item, glob_pattern) and item.entry.is_file()
             )
         )
-        for file_path in candidates:
-            if len(matches) >= limit or budget.exhausted():
-                break
-            matches.extend(_file_matches(file_path, needle, case_sensitive=case_sensitive, limit=limit - len(matches)))
+        try:
+            for file_path in candidates:
+                if len(matches) >= limit or budget.exhausted():
+                    break
+                if _sensitive_path_blocked(file_path):
+                    continue
+                try:
+                    with file_path.open("rb") as handle:
+                        encoding = _search_encoding(handle.read(8192))
+                        if not encoding:
+                            binary_files += 1
+                            continue
+                        handle.seek(0)
+                        matches.extend(_file_matches(
+                            file_path, io.TextIOWrapper(handle, encoding=encoding, errors="replace"), needle,
+                            case_sensitive=case_sensitive, limit=limit - len(matches), budget=budget,
+                        ))
+                except OSError:
+                    unreadable_files += 1
+        except OSError as exc:
+            return _unreadable_folder_error(base, exc)
     return _truncated_result(
         {"status": "ok", "operation": "search", "path": str(base), "query": query, "count": len(matches), "matches": matches},
         budget.exhausted_reason or ("limit" if len(matches) >= limit else ""),
+        unreadable_folders=budget.unreadable_folders,
+        unreadable_files=unreadable_files,
+        binary_files_skipped=binary_files,
     )
 
 
-def _file_matches(file_path: Path, needle: str, *, case_sensitive: bool, limit: int) -> list[dict[str, Any]]:
-    """Return up to ``limit`` line matches from the first read slice of one file."""
-    if _sensitive_path_blocked(file_path):
-        return []
-    try:
-        with file_path.open("rb") as handle:
-            text = handle.read(_DEFAULT_READ_BYTES).decode("utf-8", errors="replace")
-    except OSError:
-        return []
-    if needle not in (text if case_sensitive else text.lower()):
-        return []
+def _search_encoding(sample: bytes) -> str:
+    """Pick a text encoding from a file's first bytes; "" means binary."""
+    if sample.startswith(codecs.BOM_UTF8):
+        return "utf-8-sig"
+    if sample.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return "utf-16"
+    return "" if b"\0" in sample else "utf-8"
+
+
+def _file_matches(
+    file_path: Path, reader: io.TextIOBase, needle: str, *, case_sensitive: bool, limit: int, budget: _WalkBudget
+) -> list[dict[str, Any]]:
+    """Return up to ``limit`` line matches, reading until the file or budget ends."""
     matches: list[dict[str, Any]] = []
-    for line_number, line in enumerate(text.splitlines(), start=1):
-        column = (line if case_sensitive else line.lower()).find(needle)
-        if column < 0:
-            continue
-        matches.append({"path": str(file_path), "line": line_number, "column": column + 1, "preview": line.strip()[:300]})
-        if len(matches) >= limit:
+    first_line = 1
+    pending = ""
+    while not budget.exhausted():
+        chunk = reader.read(_SEARCH_CHUNK_CHARS)
+        text = pending + chunk
+        if not text:
+            break
+        # Hold back the unfinished last line, unless it is unreasonably long.
+        cut = len(text) if not chunk or len(text) > _SEARCH_MAX_LINE_CHARS else text.rfind("\n") + 1
+        text, pending = text[:cut], text[cut:]
+        if needle in (text if case_sensitive else text.lower()):
+            for line_number, line in enumerate(text.split("\n"), start=first_line):
+                column = (line if case_sensitive else line.lower()).find(needle)
+                if column < 0:
+                    continue
+                matches.append({"path": str(file_path), "line": line_number, "column": column + 1, "preview": line.strip()[:300]})
+                if len(matches) >= limit:
+                    return matches
+        first_line += text.count("\n")
+        if not chunk:
             break
     return matches
 
@@ -2026,10 +2203,14 @@ def file_tree(path: str, depth: int = 2, limit: int = 200) -> str:
         return _json({"status": "error", "error": f"Not a directory: {base}"})
     max_depth = _safe_int(depth, 2, minimum=0, maximum=8)
     max_items = _safe_int(limit, 200, minimum=1, maximum=_MAX_LIST_LIMIT)
-    entries, truncated_reason = _walk_entries(base, max_items=max_items, max_depth=max_depth)
+    try:
+        entries, truncated_reason, unreadable = _walk_entries(base, max_items=max_items, max_depth=max_depth)
+    except OSError as exc:
+        return _unreadable_folder_error(base, exc)
     return _truncated_result(
         {"status": "ok", "operation": "tree", "path": str(base), "count": len(entries), "entries": entries},
         truncated_reason,
+        unreadable_folders=unreadable,
     )
 
 
@@ -2063,6 +2244,7 @@ def file_hash(path: str, algorithm: str = "sha256") -> str:
     return _json({"status": "ok", "operation": "hash", "path": str(resolved), "algorithm": normalized, "hash": digest.hexdigest(), "stat": _stat_payload(resolved)})
 
 
+@_mutation
 def file_patch(
     path: str,
     old: str,
@@ -2077,7 +2259,7 @@ def file_patch(
         return _json({"status": "error", "error": "path is required"})
     if old == "":
         return _json({"status": "error", "error": "old text is required"})
-    shape_error = _validate_path_shape(path, operation="patch")
+    shape_error = _validate_path_shape(path, operation="patch") or _validate_encoding(new, encoding)
     if shape_error:
         return shape_error
     budget_error = _validate_write_budget(new, encoding)
@@ -2103,6 +2285,10 @@ def file_patch(
     if not resolved.is_file():
         return _json({"status": "error", "error": f"Not a file: {resolved}"})
     before = _stat_payload(resolved)
+    not_decodable = _error(
+        "encoding_mismatch",
+        f"The file is not valid '{encoding or 'utf-8'}' text. Pass its real encoding; the file was not changed.",
+    )
     if dry_run:
         try:
             plan, _before_state, replacements, preview_error = _p3_dry_run_text_plan(
@@ -2117,6 +2303,8 @@ def file_patch(
                 patch_new=new,
                 patch_count=count,
             )
+        except UnicodeDecodeError:
+            return not_decodable
         except Exception:
             return _error("preview_unavailable", "A patch preview could not be built safely.")
         if preview_error:
@@ -2130,18 +2318,18 @@ def file_patch(
             "before": before,
             "preview": plan.to_preview_dict(),
         })
-    content = resolved.read_text(encoding=encoding or "utf-8")
     max_count = _safe_int(count, 1, minimum=1, maximum=100000)
-    occurrences = content.count(old)
-    if occurrences == 0:
+    try:
+        updated, replaced = _patch_text_bytes(resolved.read_bytes(), old, new, max_count, encoding)
+    except UnicodeDecodeError:
+        return not_decodable
+    if replaced == 0:
         return _json({"status": "error", "error": "old text was not found", "reason_code": "patch_text_not_found"})
-    updated = content.replace(old, new, max_count)
-    replaced = min(occurrences, max_count)
-    with resolved.open("w", encoding=encoding or "utf-8", newline="") as handle:
-        handle.write(updated)
+    _write_file_bytes(resolved, updated)
     return _json({"status": "ok", "operation": "patch", "path": str(resolved), "replacements": replaced, "before": before, "after": _stat_payload(resolved)})
 
 
+@_mutation
 def fs_mkdir(
     path: str,
     parents: bool = True,
@@ -2174,6 +2362,9 @@ def fs_mkdir(
         return _json({"status": "error", "operation": "mkdir", "error": f"Directory already exists: {resolved}", "reason_code": "directory_exists"})
     if dry_run:
         return _json({"status": "ok", "operation": "mkdir", "dry_run": True, "path": str(resolved), "before": before})
+    if not parents and not resolved.parent.is_dir():
+        return _json({"status": "error", "operation": "mkdir", "error": f"Parent directory does not exist: {resolved.parent}"})
+    _effect_starts()
     resolved.mkdir(parents=parents, exist_ok=exist_ok)
     return _json({"status": "ok", "operation": "mkdir", "path": str(resolved), "before": before, "after": _stat_payload(resolved)})
 
@@ -2233,6 +2424,95 @@ def _gate_directory_replacement(
     return None
 
 
+def _remove_tree(path: Path) -> None:
+    """Delete a file or folder, including read-only files inside it."""
+    def make_writable(function, failed_path, _exc_info) -> None:
+        os.chmod(failed_path, stat.S_IWRITE | stat.S_IREAD)
+        function(failed_path)
+
+    if path.is_dir():
+        shutil.rmtree(path, onerror=make_writable)
+    else:
+        path.unlink(missing_ok=True)
+
+
+def _overlap_error(source: Path, destination: Path, *, operation: str) -> str | None:
+    """Refuse a transfer that would replace or fill the very thing it reads."""
+    if _same_resolved_path(source, destination):
+        return None
+    if _within_base(destination, source) and source.is_dir():
+        detail = "The destination is inside the source folder"
+    elif operation != "copy" and _within_base(source, destination):
+        detail = "The destination contains the source"
+    else:
+        return None
+    return _error(
+        "source_destination_overlap", f"{detail}; nothing was changed.",
+        operation=operation, source=str(source), destination=str(destination),
+    )
+
+
+def _is_case_change(source: Path, name: str) -> bool:
+    """True when only the spelling of the on-disk name differs from ``name``."""
+    return bool(name and source.name) and source.name != name and _same_resolved_path(source, source.with_name(name))
+
+
+def _move_into_place(source: Path, destination: Path) -> str:
+    """Move ``source`` to ``destination``, replacing it only once that succeeds.
+
+    A failure leaves both operands as they were. Returns the path of a replaced
+    folder that could not be removed afterwards, or "".
+    """
+    token = uuid.uuid4().hex
+    aside: Path | None = None
+    incoming = source
+    same_volume = source.stat().st_dev == destination.parent.stat().st_dev
+    _effect_starts()
+    try:
+        if not same_volume:
+            incoming = destination.with_name(f".{destination.name}.monaw-{token}.new")
+            if source.is_dir():
+                shutil.copytree(source, incoming)
+            else:
+                shutil.copy2(source, incoming)
+        if destination.exists():
+            if destination.is_dir() or source.is_dir():
+                aside = destination.with_name(f".{destination.name}.monaw-{token}.old")
+                os.rename(destination, aside)
+                os.rename(incoming, destination)
+            else:
+                os.replace(incoming, destination)
+        else:
+            os.rename(incoming, destination)
+    except OSError as exc:
+        if aside is not None and aside.exists():
+            try:
+                os.rename(aside, destination)
+            except OSError as restore_exc:
+                raise OSError(f"{exc}. The previous destination is now at {aside}.") from restore_exc
+        if incoming is not source:
+            _remove_tree(incoming)
+        _note_effect("no_effect")
+        raise
+    leftover = ""
+    if aside is not None:
+        try:
+            _remove_tree(aside)
+        except OSError:
+            leftover = str(aside)
+    if incoming is not source:
+        try:
+            _remove_tree(source)
+        except OSError as exc:
+            raise OSError(f"{destination} is complete, but the source could not be fully removed: {exc}") from exc
+    return leftover
+
+
+def _transfer_failed(operation: str, exc: Exception) -> str:
+    return _error("transfer_failed", f"The {operation} failed: {exc}", operation=operation)
+
+
+@_mutation
 def fs_copy(
     source: str,
     destination: str,
@@ -2273,6 +2553,9 @@ def fs_copy(
     dst = _resolve_path(destination)
     if not src.exists():
         return _json({"status": "error", "operation": "copy", "error": f"Source not found: {src}"})
+    overlap = _overlap_error(src, dst, operation="copy")
+    if overlap:
+        return overlap
     if _same_resolved_path(src, dst):
         stat = _stat_payload(src)
         return _json({"status": "ok", "operation": "copy", "source": str(src), "destination": str(dst), "same_path": True, "before": stat, "after": stat})
@@ -2287,7 +2570,9 @@ def fs_copy(
     if not dst.parent.exists():
         if not create_parents:
             return _json({"status": "error", "operation": "copy", "error": f"Parent directory does not exist: {dst.parent}"})
+        _effect_starts()
         dst.parent.mkdir(parents=True, exist_ok=True)
+    _effect_starts()
     if src.is_dir():
         shutil.copytree(src, dst, dirs_exist_ok=overwrite)
     else:
@@ -2496,6 +2781,7 @@ def _p3_move_no_replace(
     os.unlink(source)
 
 
+@_mutation
 def fs_move(
     source: str,
     destination: str,
@@ -2554,7 +2840,10 @@ def fs_move(
                 execution.native_file_no_effect("operation_failed")
             return _json({"status": "error", "operation": "move", "error": f"Source not found: {source_lexical}"})
 
-        if os.path.normcase(str(source_lexical)) == os.path.normcase(str(destination_lexical)):
+        case_change = _is_case_change(_resolve_path(source), destination_lexical.name) and _same_resolved_path(
+            source_lexical, destination_lexical
+        )
+        if _same_resolved_path(source_lexical, destination_lexical) and not case_change:
             if execution is not None:
                 execution.native_file_no_effect("operation_failed")
             stat_payload = _p3_move_stat_payload(source_metadata)
@@ -2583,7 +2872,7 @@ def fs_move(
                 )
             destination_metadata = None
 
-        if destination_metadata is not None and destination_metadata.exists and not overwrite:
+        if destination_metadata is not None and destination_metadata.exists and not overwrite and not case_change:
             if execution is not None:
                 execution.native_file_no_effect("operation_failed")
             return _json({
@@ -2594,7 +2883,9 @@ def fs_move(
             })
 
         unsupported_reason = ""
-        if source_metadata.kind != "file":
+        if case_change:
+            unsupported_reason = "case_only_rename"
+        elif source_metadata.kind != "file":
             unsupported_reason = "regular_file_move_required"
         elif destination_metadata is None:
             unsupported_reason = "destination_parent_unavailable"
@@ -2852,6 +3143,13 @@ def fs_move(
                         "preview": plan.to_preview_dict(),
                     })
 
+    src = _resolve_path(source)
+    dst = _resolve_path(destination)
+    destination_name = Path(_policy_target_path(destination)).name
+    case_change = _same_resolved_path(src, dst) and _is_case_change(src, destination_name)
+    overlap = _overlap_error(src, dst, operation="move")
+    if overlap:
+        return overlap
     if not _bypass_gate:
         pending = _gate_transfer_paths(
             operation="move",
@@ -2866,7 +3164,7 @@ def fs_move(
     replacement = _gate_directory_replacement(
         operation="move",
         destination=destination,
-        overwrite=overwrite,
+        overwrite=overwrite and not case_change,
         payload_args=payload_args,
         bypass_confirmation=_bypass_gate,
     )
@@ -2875,17 +3173,17 @@ def fs_move(
     revalidate = _revalidate_mutation_target(source) or _revalidate_mutation_target(destination)
     if revalidate:
         return revalidate
-    src = _resolve_path(source)
-    dst = _resolve_path(destination)
     if not src.exists():
         return _json({"status": "error", "operation": "move", "error": f"Source not found: {src}"})
-    if _same_resolved_path(src, dst):
+    if case_change:
+        dst = src.with_name(destination_name)
+    elif _same_resolved_path(src, dst):
         stat = _stat_payload(src)
         return _json({"status": "ok", "operation": "move", "source": str(src), "destination": str(dst), "same_path": True, "before_source": stat, "before_destination": stat, "after": stat})
     budget_error = _validate_recursive_budget(src, operation="move")
     if budget_error:
         return budget_error
-    if dst.exists() and not overwrite:
+    if dst.exists() and not overwrite and not case_change:
         return _json({"status": "error", "operation": "move", "error": f"Destination already exists: {dst}", "reason_code": "destination_exists"})
     before_source = _stat_payload(src)
     before_destination = _stat_payload(dst) if dst.exists() else _missing_stat_payload(dst)
@@ -2896,16 +3194,21 @@ def fs_move(
     if not dst.parent.exists():
         if not create_parents:
             return _json({"status": "error", "operation": "move", "error": f"Parent directory does not exist: {dst.parent}"})
-        dst.parent.mkdir(parents=True, exist_ok=True)
-    if dst.exists() and overwrite:
-        if dst.is_dir():
-            shutil.rmtree(dst)
+    created_parents: list[Path] = []
+    leftover = ""
+    try:
+        created_parents = _create_parents(dst.parent)
+        if case_change:
+            os.rename(src, dst)
         else:
-            dst.unlink()
-    shutil.move(str(src), str(dst))
-    return _p3_move_attach_preview(_json({"status": "ok", "operation": "move", "source": str(src), "destination": str(dst), "before_source": before_source, "before_destination": before_destination, "after": _stat_payload(dst)}), fallback_preview)
+            leftover = _move_into_place(src, dst)
+    except OSError as exc:
+        _remove_created_parents(created_parents)
+        return _transfer_failed("move", exc)
+    return _p3_move_attach_preview(_json({"status": "ok", "operation": "move", "source": str(src), "destination": str(dst), "before_source": before_source, "before_destination": before_destination, "after": _stat_payload(dst), **({"replaced_folder_left_at": leftover} if leftover else {})}), fallback_preview)
 
 
+@_mutation
 def fs_rename(path: str, new_name: str, overwrite: bool = False, dry_run: bool = False, *, _bypass_gate: bool = False) -> str:
     if not path or not new_name:
         return _json({"status": "error", "error": "path and new_name are required"})
@@ -2917,6 +3220,7 @@ def fs_rename(path: str, new_name: str, overwrite: bool = False, dry_run: bool =
     source_label = path
     destination_label = str(Path(path).with_name(new_name))
     payload_args = {"path": path, "new_name": new_name, "overwrite": overwrite, "dry_run": dry_run}
+    case_change = _is_case_change(_resolve_path(path), new_name)
     if not _bypass_gate:
         pending = _gate_transfer_paths(
             operation="rename",
@@ -2931,7 +3235,7 @@ def fs_rename(path: str, new_name: str, overwrite: bool = False, dry_run: bool =
     replacement = _gate_directory_replacement(
         operation="rename",
         destination=destination_label,
-        overwrite=overwrite,
+        overwrite=overwrite and not case_change,
         payload_args=payload_args,
         bypass_confirmation=_bypass_gate,
     )
@@ -2944,22 +3248,24 @@ def fs_rename(path: str, new_name: str, overwrite: bool = False, dry_run: bool =
     destination = source.with_name(new_name)
     if not source.exists():
         return _json({"status": "error", "operation": "rename", "error": f"Path not found: {source}"})
-    if _same_resolved_path(source, destination):
+    if source.name == new_name:
         stat = _stat_payload(source)
         return _json({"status": "ok", "operation": "rename", "source": str(source), "destination": str(destination), "new_path": str(destination), "same_path": True, "before_source": stat, "before_destination": stat, "after": stat})
-    if destination.exists() and not overwrite:
+    if destination.exists() and not overwrite and not case_change:
         return _json({"status": "error", "operation": "rename", "error": f"Destination already exists: {destination}", "reason_code": "destination_exists"})
     before_source = _stat_payload(source)
     before_destination = _stat_payload(destination) if destination.exists() else _missing_stat_payload(destination)
     if dry_run:
         return _json({"status": "ok", "operation": "rename", "dry_run": True, "source": str(source), "destination": str(destination), "before_source": before_source, "before_destination": before_destination})
-    if destination.exists() and overwrite:
-        if destination.is_dir():
-            shutil.rmtree(destination)
+    leftover = ""
+    try:
+        if case_change:
+            os.rename(source, destination)
         else:
-            destination.unlink()
-    source.rename(destination)
-    return _json({"status": "ok", "operation": "rename", "source": str(source), "destination": str(destination), "new_path": str(destination), "before_source": before_source, "before_destination": before_destination, "after": _stat_payload(destination)})
+            leftover = _move_into_place(source, destination)
+    except OSError as exc:
+        return _transfer_failed("rename", exc)
+    return _json({"status": "ok", "operation": "rename", "source": str(source), "destination": str(destination), "new_path": str(destination), "before_source": before_source, "before_destination": before_destination, "after": _stat_payload(destination), **({"replaced_folder_left_at": leftover} if leftover else {})})
 
 
 def _p3_delete_regular_file(
@@ -3180,6 +3486,7 @@ def _p3_delete_dry_run_is_stable(path: Path) -> bool:
     return True
 
 
+@_mutation
 def fs_delete(path: str, recursive: bool = True, dry_run: bool = False, *, _bypass_gate: bool = False) -> str:
     if not path:
         return _json({"status": "error", "error": "path is required"})
@@ -3425,6 +3732,7 @@ def fs_delete(path: str, recursive: bool = True, dry_run: bool = False, *, _bypa
         if not recursive:
             resolved.rmdir()
         else:
+            _effect_starts()
             shutil.rmtree(resolved)
     else:
         resolved.unlink()

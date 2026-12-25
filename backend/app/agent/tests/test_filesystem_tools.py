@@ -519,3 +519,175 @@ def test_filesystem_search_does_not_read_blocked_roots_under_granted_path(policy
     result = json.loads(file_ops.file_search(str(policy_env.root), "needle"))
 
     assert [match["path"] for match in result["matches"]] == [str(policy_env.root / "public.txt")]
+
+
+def test_move_refuses_a_destination_that_contains_the_source(policy_env):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    project = policy_env.root / "project"
+    (project / "inner").mkdir(parents=True)
+    (project / "inner" / "data.txt").write_text("data", encoding="utf-8")
+    (project / "other.txt").write_text("other", encoding="utf-8")
+
+    onto_parent = json.loads(file_ops.fs_move(str(project / "inner"), str(project), overwrite=True))
+    into_itself = json.loads(file_ops.fs_move(str(project), str(project / "inner" / "x")))
+    copy_into_itself = json.loads(file_ops.fs_copy(str(project), str(project / "inner" / "x")))
+
+    for result in (onto_parent, into_itself, copy_into_itself):
+        assert result["reason_code"] == "source_destination_overlap"
+    assert (project / "other.txt").exists()
+    assert [path.name for path in (project / "inner").iterdir()] == ["data.txt"]
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+@pytest.mark.parametrize("operation", ["move", "rename"])
+def test_failed_replacement_keeps_the_destination(policy_env, monkeypatch, operation, kind):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    source, destination = policy_env.root / "source", policy_env.root / "destination"
+    for path, text in ((source, "new"), (destination, "precious")):
+        if kind == "folder":
+            path.mkdir()
+            (path / "data.txt").write_text(text, encoding="utf-8")
+        else:
+            path.write_text(text, encoding="utf-8")
+
+    real_rename, real_replace = file_ops.os.rename, file_ops.os.replace
+
+    def locked(real):
+        def call(src, dst, *args, **kwargs):
+            if Path(src) == source:
+                raise PermissionError("the source is in use")
+            return real(src, dst, *args, **kwargs)
+        return call
+
+    monkeypatch.setattr(file_ops.os, "rename", locked(real_rename))
+    monkeypatch.setattr(file_ops.os, "replace", locked(real_replace))
+    result = json.loads(
+        file_ops.fs_move(str(source), str(destination), overwrite=True)
+        if operation == "move"
+        else file_ops.fs_rename(str(source), destination.name, overwrite=True)
+    )
+
+    assert result["reason_code"] == "transfer_failed"
+    assert "in use" in result["error"]
+    kept = destination / "data.txt" if kind == "folder" else destination
+    assert kept.read_text(encoding="utf-8") == "precious"
+    assert sorted(path.name for path in policy_env.root.iterdir()) == ["destination", "source"]
+
+
+def test_folder_replacement_succeeds_and_leaves_no_temporary_folder(policy_env):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    for name in ("source", "destination"):
+        (policy_env.root / name).mkdir()
+        (policy_env.root / name / f"{name}.txt").write_text(name, encoding="utf-8")
+
+    result = json.loads(
+        file_ops.fs_move(str(policy_env.root / "source"), str(policy_env.root / "destination"), overwrite=True)
+    )
+
+    assert result["status"] == "ok"
+    assert [path.name for path in policy_env.root.rglob("*")] == ["destination", "source.txt"]
+
+
+@pytest.mark.skipif(file_ops.os.name != "nt", reason="needs a case-insensitive file system")
+@pytest.mark.parametrize("operation", ["move", "rename"])
+def test_case_only_rename_changes_the_name_on_disk(policy_env, operation):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    target = policy_env.root / "readme.md"
+    target.write_text("text", encoding="utf-8")
+
+    result = json.loads(
+        file_ops.fs_move(str(target), str(policy_env.root / "README.md"))
+        if operation == "move"
+        else file_ops.fs_rename(str(target), "README.md")
+    )
+
+    assert result["status"] == "ok"
+    assert "same_path" not in result
+    assert [path.name for path in policy_env.root.iterdir()] == ["README.md"]
+
+
+@pytest.mark.parametrize("old", ["one\ntwo", "one\r\ntwo"])
+def test_patch_keeps_crlf_line_endings(policy_env, old):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    target = policy_env.root / "crlf.txt"
+    target.write_bytes(b"\xef\xbb\xbfone\r\ntwo\r\nthree\r\n")
+
+    preview = json.loads(file_ops.file_patch(str(target), old, "1\n2", dry_run=True))
+    result = json.loads(file_ops.file_patch(str(target), old, "1\n2"))
+
+    assert preview["replacements"] == result["replacements"] == 1
+    assert target.read_bytes() == b"\xef\xbb\xbf1\r\n2\r\nthree\r\n"
+
+
+def test_patch_never_damages_a_file_it_cannot_encode(policy_env):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    target = policy_env.root / "legacy.txt"
+    original = "caf\u00e9 total\r\n".encode("cp1252")
+    target.write_bytes(original)
+
+    unreadable = json.loads(file_ops.file_patch(str(target), "total", "sum"))
+    unwritable = json.loads(file_ops.file_patch(str(target), "total", "sum \u2192", encoding="cp1252"))
+    append = json.loads(file_ops.file_append(str(target), "\u2192", encoding="cp1252"))
+    assert [unreadable["reason_code"], unwritable["reason_code"], append["reason_code"]] == [
+        "encoding_mismatch", "encoding_error", "encoding_error"]
+    assert target.read_bytes() == original
+
+    patched = json.loads(file_ops.file_patch(str(target), "total", "sum", encoding="cp1252"))
+    assert patched["status"] == "ok"
+    assert target.read_bytes() == "caf\u00e9 sum\r\n".encode("cp1252")
+
+
+def test_search_reads_whole_files_and_utf16(policy_env):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    (policy_env.root / "big.log").write_text("x" * 70_000 + "\nfiller\nthe needle\n", encoding="utf-8")
+    (policy_env.root / "exported.txt").write_bytes("first\r\nneedle".encode("utf-16"))
+    (policy_env.root / "image.bin").write_bytes(b"\x00\x01needle")
+
+    result = json.loads(file_ops.file_search(str(policy_env.root), "NEEDLE"))
+
+    found = [(Path(match["path"]).name, match["line"], match["column"]) for match in result["matches"]]
+    assert found == [("big.log", 3, 5), ("exported.txt", 2, 1)]
+    assert result["binary_files_skipped"] == 1
+    assert result["truncated"] is False
+
+
+def test_search_finds_text_across_read_chunks(policy_env, monkeypatch):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    monkeypatch.setattr(file_ops, "_SEARCH_CHUNK_CHARS", 4)
+    (policy_env.root / "a.txt").write_text("ab\ncd needle\nneedle", encoding="utf-8")
+
+    result = json.loads(file_ops.file_search(str(policy_env.root), "needle"))
+
+    assert [(match["line"], match["column"]) for match in result["matches"]] == [(2, 4), (3, 1)]
+
+
+def test_unreadable_folder_is_an_error_and_unreadable_children_are_counted(policy_env, monkeypatch):
+    policy_env.save_settings(_settings_for_root(policy_env.root))
+    locked = policy_env.root / "locked"
+    locked.mkdir()
+    real_scandir = file_ops.os.scandir
+
+    def scandir(path):
+        if Path(path) == locked:
+            raise PermissionError(13, "Access is denied")
+        return real_scandir(path)
+
+    monkeypatch.setattr(file_ops.os, "scandir", scandir)
+
+    for call in (
+        lambda: file_ops.file_list(str(locked)),
+        lambda: file_ops.file_tree(str(locked)),
+        lambda: file_ops.file_search(str(locked), "x"),
+    ):
+        assert json.loads(call())["reason_code"] == "folder_unreadable"
+    parent = json.loads(file_ops.file_list(str(policy_env.root), recursive=True))
+    assert parent["status"] == "ok"
+    assert parent["unreadable_folders"] == 1
+
+
+def test_batch_schema_names_the_item_fields():
+    registry = ToolRegistry()
+    filesystem_tools.register_tools(registry)
+    for name in ("fs_copy_many", "fs_move_many"):
+        item = registry.dispatch(name, {"items": []})["tool"]["parameters"]["properties"]["items"]["items"]
+        assert item["required"] == ["source", "destination"]

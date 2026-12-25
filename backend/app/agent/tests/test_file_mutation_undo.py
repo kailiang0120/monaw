@@ -336,6 +336,18 @@ def test_undo_of_a_new_file_removes_it(undo_context):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="requires Windows handle-bound delete")
+def test_undo_of_a_file_in_a_new_folder_removes_only_the_file(undo_context):
+    target = undo_context["root"] / "new" / "deep" / "file.txt"
+
+    operation_id, written = _perform_mutation(undo_context, "write", target)
+    assert written["created_folders"] == [str(target.parent.parent), str(target.parent)]
+    undone = _undo(undo_context, operation_id)
+
+    assert undone["status"] == "undone"
+    assert not target.exists()
+    assert list(target.parent.iterdir()) == []
+
+
 def test_recovery_cleanup_preserves_path_replacement_after_fingerprint(
     undo_context, monkeypatch: pytest.MonkeyPatch
 ):

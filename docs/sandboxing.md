@@ -33,7 +33,7 @@ The agent workspace is an allowed bind root by default. `direct_rw` mounts the e
 
 ## Sessions
 
-`exec_start` starts a local long-running command, `exec_poll` reads output and artifact paths, `exec_write_stdin` re-applies command and permission policy to every input payload, and `exec_stop` terminates the process. A completed session remains readable until cleanup; stale sessions are killed and expired.
+`exec_start` starts a local long-running command, `exec_poll` reads output and artifact paths, `exec_write_stdin` re-applies command and permission policy to every input payload, and `exec_stop` stops the command and every process it started. A command that ends with a non-zero exit code is reported as an error with that code. Long output keeps its start and end, with a marker for what was left out; the artifact holds all of it. A completed session remains readable until cleanup; stale sessions are killed and expired.
 
 ## Environment and troubleshooting
 

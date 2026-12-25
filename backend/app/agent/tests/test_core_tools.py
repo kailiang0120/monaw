@@ -1,6 +1,7 @@
 import io
 import json
 import sys
+import time
 import urllib.error
 from types import SimpleNamespace
 
@@ -12,7 +13,18 @@ from app.skills.web_search import tools as web_search_tools
 
 def test_calculator_uses_ast_math_only():
     assert core_tools._calculator("sqrt(16) + 2 ** 3") == "12.0"
-    assert core_tools._calculator("__import__('os').system('echo no')").startswith("Error:")
+    rejected = json.loads(core_tools._calculator("__import__('os').system('echo no')"))
+    assert rejected["status"] == "error"
+
+
+def test_calculator_reports_errors_and_never_blocks_on_huge_results():
+    started = time.monotonic()
+    for expression in ("9**(9**7)", "factorial(10**8)", "comb(10**7, 5*10**6)", "log(8, base=2)", "1/0"):
+        assert json.loads(core_tools._calculator(expression))["status"] == "error", expression
+    assert time.monotonic() - started < 1
+    assert core_tools._calculator("log(8, 2)") == "3.0"
+    assert core_tools._calculator("(2**20000) % 7") == str((2**20000) % 7)
+    assert core_tools._calculator("comb(10**6, 2)") == "499999500000"
 
 
 def test_datetime_returns_structured_timezone_payload():
@@ -173,3 +185,14 @@ def test_core_registers_system_control_tools():
 
     assert {"system_volume", "screen_brightness", "desktop_configuration"} <= names
     assert json.loads(system_controls.desktop_configuration(action="list_pages"))["status"] == "ok"
+
+
+def test_datetime_names_a_zone_the_scheduler_accepts(monkeypatch):
+    from app.agent import scheduler
+
+    if sys.platform == "win32":
+        name = json.loads(core_tools._datetime_tool())["timezone"]
+        assert scheduler.require_timezone(name) == name
+
+    monkeypatch.setattr(scheduler, "local_timezone_name", lambda: "Asia/Kuala_Lumpur")
+    assert json.loads(core_tools._datetime_tool())["timezone"] == "Asia/Kuala_Lumpur"
