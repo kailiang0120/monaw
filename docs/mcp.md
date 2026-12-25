@@ -141,7 +141,7 @@ Names are sanitized and shortened deterministically when needed. Use `mcp_list_t
 | `mcp_status` | Shows configured and active server status. |
 | `mcp_list_tools` | Lists reflected tools and original mappings. |
 | `mcp_refresh_tools` | Re-lists tools from one or all enabled servers. Follows app-startup permissions. |
-| `mcp_reconnect_server` | Restarts one configured server and refreshes tools. Follows app-startup permissions. |
+| `mcp_reconnect_server` | Restarts one configured server and refreshes tools. Returns `ok: false` with the reason when the server does not come back. Follows app-startup permissions. |
 
 Reflected tools follow the selected permission mode. Routine reads and browsing run automatically in Default; changes and commands ask for approval. Full Access removes action approval prompts, Auto Review reviews pending actions, and Custom follows the config file. `trusted_tools` suppresses the additional server risk prompt; it cannot override the selected mode's action confirmations or hard blocks. Risk overrides only change labels.
 

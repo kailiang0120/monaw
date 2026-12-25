@@ -11,9 +11,7 @@ import asyncio
 import base64
 import json
 import logging
-import mimetypes
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app.agent.harness.tool_protocol import ToolCallResult
@@ -207,29 +205,7 @@ def _model_supports_vision(provider: str, model_name: str) -> bool:
 
 
 def _image_payloads_for_message(msg: dict, include_images: bool) -> list[dict]:
-    if not include_images:
-        return []
-    raw_images = msg.get("images") or []
-    if not isinstance(raw_images, list):
-        return []
-
-    payloads: list[dict] = []
-    for image in raw_images:
-        if not isinstance(image, dict):
-            continue
-        path = str(image.get("path") or "").strip()
-        if not path:
-            continue
-        try:
-            data = Path(path).read_bytes()
-        except OSError:
-            logger.warning("Skipping missing image attachment: %s", path)
-            continue
-        mime_type = str(image.get("mime_type") or "").strip()
-        if not mime_type:
-            mime_type = mimetypes.guess_type(path)[0] or "image/png"
-        payloads.append({"path": path, "mime_type": mime_type, "data": data})
-    return payloads
+    return provider_requests.image_payloads_for_message(msg, include_images)
 
 
 def _normalise_messages_for_gemini(

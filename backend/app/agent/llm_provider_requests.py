@@ -5,8 +5,8 @@ from __future__ import annotations
 import base64
 import logging
 import mimetypes
-from pathlib import Path
 from typing import Any
+from app.agent.image_budget import request_image
 from app.agent.model_registry import GEMINI_4_MODELS, normalize_reasoning_effort
 from app.agent.model_usage import current_output_limit
 
@@ -150,14 +150,14 @@ def image_payloads_for_message(msg: dict, include_images: bool) -> list[dict]:
         path = str(image.get("path") or "").strip()
         if not path:
             continue
-        try:
-            data = Path(path).read_bytes()
-        except OSError:
-            logger.warning("Skipping missing image attachment: %s", path)
-            continue
         mime_type = str(image.get("mime_type") or "").strip()
         if not mime_type:
             mime_type = mimetypes.guess_type(path)[0] or "image/png"
+        try:
+            data, mime_type = request_image(path, mime_type)
+        except OSError:
+            logger.warning("Skipping missing image attachment: %s", path)
+            continue
         payloads.append({"path": path, "mime_type": mime_type, "data": data})
     return payloads
 

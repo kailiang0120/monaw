@@ -301,7 +301,9 @@ def diagnose_app_launch(alias: str) -> str:
             "blocked_target": blocked_target,
             "configured_app_rules": available,
             "next_step": (
-                "Grant access to this app before launching."
+                "Monaw is not allowed to launch this app."
+                if decision.blocked or blocked_target
+                else "Grant access to this app before launching."
                 if decision.requires_access_grant
                 else "Fix or add an app path in Settings."
                 if not target.get("found")
@@ -760,7 +762,9 @@ def focus_window(title: str = "", hwnd: int = 0, *, _bypass_gate: bool = False) 
 
     try:
         check_cancelled()
-        win32gui.ShowWindow(target_hwnd, win32con.SW_RESTORE)
+        # SW_RESTORE also un-maximizes, which would move everything just observed.
+        if win32gui.IsIconic(target_hwnd):
+            win32gui.ShowWindow(target_hwnd, win32con.SW_RESTORE)
         try:
             win32gui.SetForegroundWindow(target_hwnd)
         except Exception:

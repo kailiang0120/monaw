@@ -90,6 +90,7 @@ TEST_GROUPS = {
     "skills": {
         "test_background_capture.py",
         "test_computer_state.py",
+        "test_image_budget.py",
         "test_computer_input.py",
         "test_browser_fetch.py",
         "test_browser_extension_bridge.py",

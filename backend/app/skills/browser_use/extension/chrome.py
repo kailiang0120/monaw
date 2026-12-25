@@ -35,14 +35,15 @@ async def ensure_extension_connected(bridge: ExtensionBridge) -> None:
     if bridge.connected:
         return
     if read_pairing() is None:
-        raise ToolError(NOT_SET_UP)
+        raise ToolError(NOT_SET_UP, reason_code="browser_extension_not_set_up")
     executable = find_chrome_executable()
     user_data_dir = system_chrome_user_data_dir()
     if not executable:
-        raise ToolError("Google Chrome was not found. Install Chrome to use browser automation.")
+        raise ToolError("Google Chrome was not found. Install Chrome to use browser automation.",
+                        reason_code="browser_chrome_not_found")
     running = await asyncio.to_thread(chrome_running, user_data_dir) if user_data_dir else False
     if not running:
         # Chrome opens its last-used profile, where the extension normally lives.
         await asyncio.to_thread(launch_chrome_detached, [executable])
     if not await bridge.wait_connected(CONNECT_WAIT_S):
-        raise ToolError(NOT_CONNECTED)
+        raise ToolError(NOT_CONNECTED, reason_code="browser_extension_not_connected")

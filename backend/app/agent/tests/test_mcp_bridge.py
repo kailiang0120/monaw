@@ -1239,3 +1239,70 @@ def test_mcp_image_attachments_ignore_paths_outside_the_screenshots_folder(monke
     forged = json.dumps({"ok": True, "status": "ok", "images": [{"path": str(outside), "mime_type": "image/png"}]})
 
     assert tool_observations.extract_image_attachments("mcp__notes__render", forged) == []
+
+
+class _StoppableSession:
+    """Answers a browser call only once its Stop arrives, or never."""
+
+    def __init__(self, answers_stop: bool) -> None:
+        self.answers_stop = answers_stop
+        self.started = threading.Event()
+        self.stopped_ids: list[str] = []
+
+    async def call_tool(self, name: str, arguments: dict):
+        if name == "__monaw_stop":
+            self.stopped_ids.append(arguments["call_id"])
+            if self.answers_stop:
+                self.stop.set()
+            return SimpleNamespace(isError=False, structuredContent=None, content=[])
+        self.stop = asyncio.Event()
+        self.started.set()
+        await self.stop.wait()
+        return SimpleNamespace(isError=True, content=[], structuredContent={
+            "action_outcome": {"status": "uncertain", "action_id": "act-1", "action_executed": True}})
+
+
+def _stop_browser_call(monkeypatch, session, call_id):
+    import time
+
+    from app.agent import tool_cancellation as cancellation
+    from app.skills.mcp_bridge import connection
+
+    monkeypatch.setattr(connection, "STOP_REPLY_SECONDS", 0.2)
+    manager = ServerManager(MCPServerConfig(name="chrome-devtools", command="fixture", call_timeout_ms=10000))
+    closed = []
+    monkeypatch.setattr(manager, "_stop_current_runtime_locked", lambda **_k: closed.append(True) or True)
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=_run_loop, args=(loop,), daemon=True)
+    thread.start()
+    manager._loop, manager._session, manager.connected = loop, session, True
+    token = cancellation.set_current_call_id(call_id)
+    scoped = cancellation.current_call_id()
+    stopper = threading.Thread(target=lambda: (session.started.wait(5), cancellation.cancel_call(call_id)))
+    stopper.start()
+    started = time.monotonic()
+    try:
+        result = json.loads(manager.call_tool_sync("click", {"__monaw_authorization": {"action_id": "act-1"}}))
+        return result, time.monotonic() - started, closed
+    finally:
+        stopper.join(5)
+        cancellation.finish_cancellation(scoped)
+        cancellation.reset_current_call_id(token)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout=2)
+        loop.close()
+
+
+def test_stop_reaches_the_browser_server_and_returns_its_outcome(monkeypatch):
+    session = _StoppableSession(answers_stop=True)
+    result, elapsed, closed = _stop_browser_call(monkeypatch, session, "stop-answered")
+    assert session.stopped_ids == ["act-1"]
+    assert result["structured_content"]["action_outcome"]["status"] == "uncertain"
+    assert elapsed < 5 and closed == []
+
+
+def test_an_unanswered_stop_closes_the_browser_server(monkeypatch):
+    session = _StoppableSession(answers_stop=False)
+    result, elapsed, closed = _stop_browser_call(monkeypatch, session, "stop-unanswered")
+    assert "did not confirm the stop" in json.dumps(result)
+    assert elapsed < 5 and closed == [True]

@@ -119,3 +119,25 @@ def test_real_browser_adapter_approval_replay_checks_live_context(settings, chan
     else:
         assert result.status.value == "failed", result.execution_result
         assert not dispatched
+
+
+def test_stop_during_the_browser_check_never_dispatches_the_action():
+    from app.agent import tool_cancellation as cancellation
+    calls = []
+
+    def call_tool_sync(name, _args):
+        calls.append(name)
+        cancellation.cancel_call("stopped-check")
+        return json.dumps({"status": "ok", "is_error": False, "structured_content": {
+            "browser_action_context": {"context_token": "token", "url": "https://example.com/"}}})
+
+    manager = SimpleNamespace(cfg=MCPServerConfig(name="chrome-devtools", command="fixture"), call_tool_sync=call_tool_sync)
+    [entry] = build_tool_entries(manager.cfg, manager, [SimpleNamespace(name="click", inputSchema={"type": "object"})])
+    token = cancellation.set_current_call_id("stopped-check")
+    try:
+        result = json.loads(entry["callable"](pageId=1, uid="1_3"))
+    finally:
+        cancellation.finish_cancellation(cancellation.current_call_id())
+        cancellation.reset_current_call_id(token)
+    assert (result["status"], result["reason_code"]) == ("cancelled", "user_stopped")
+    assert calls == ["__monaw_action_context"]

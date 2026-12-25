@@ -313,3 +313,15 @@ def test_https_fetch_verifies_against_certifi_and_the_windows_store(monkeypatch)
         browser_tools_module._fetch_http_with_scrapling("https://example.com", timeout_ms=1000)
     https = [handler for handler in handlers if isinstance(handler, urllib.request.HTTPSHandler)]
     assert https and https[0]._context.verify_mode == ssl.CERT_REQUIRED
+
+
+@pytest.mark.parametrize("output", ["text", "markdown"])
+def test_a_selector_that_matches_nothing_is_an_error_not_the_whole_page(monkeypatch, output):
+    page = browser_tools_module._ScraplingParsedPage(
+        body=f"<html><title>Docs</title><body><p>{'Readable page text. ' * 40}</p></body></html>".encode(),
+        url="https://example.com/docs", status=200, headers={"content-type": "text/html"},
+    )
+    monkeypatch.setattr(browser_tools_module, "_fetch_http_with_scrapling", _fake_fetch(page))
+    raw = asyncio.run(browser_fetch(_policy(), "https://example.com/docs", mode="http", selector="#missing", output=output))
+    assert json.loads(raw)["reason_code"] == "selector_not_found"
+    assert "Readable" not in raw
