@@ -20,9 +20,11 @@ Choose **Open full Monaw** to view the same conversation, including history and 
 
 **New companion chat** starts a fresh conversation. Earlier conversations remain in the full app's history. The companion's latest chat stays in memory while hidden; after an application restart, find it in the main chat history.
 
-## Hide, restore, and quit
+## Close, hide, and quit
 
-The close button beside the mascot hides it. Restore it with Monaw's tray icon, **Show companion** in the tray menu, or the app-bar companion button. The tray menu also opens the full application and offers **Quit Monaw**.
+The close button beside the mascot closes only the mascot and returns to the full Monaw window as you left it, including its conversation, size, and maximized or full-screen state. It does not quit Monaw or stop a task. Reopen the mascot with the app-bar companion button, Monaw's tray icon, or **Show companion** in the tray menu; its latest chat is still there.
+
+The tray menu keeps the other actions separate: **Open Monaw** shows the full window, **Hide companion** hides the mascot without opening the full window, and **Quit Monaw** stops the application.
 
 Once companion mode is enabled, closing the full window hides that window and keeps Monaw running. Use **Quit Monaw** in the tray menu to stop the application and its backend. The ordinary close-to-quit behavior is retained until companion mode has been enabled in that application session.
 

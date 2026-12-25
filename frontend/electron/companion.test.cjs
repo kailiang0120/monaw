@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { createCompanion, clampBounds } = require('./companion.cjs')
 
-function fixture({ capture, load, icon = 'icon.png' } = {}) {
+function fixture({ capture, load, icon = 'icon.png', quitting = () => false } = {}) {
   const windows = [], handlers = {}, trays = [], main = []
   const screen = Object.assign(new EventEmitter(), {
     getAllDisplays: () => [{ id: 7, workArea: { x: -1000, y: 0, width: 1000, height: 800 } }],
@@ -46,7 +46,7 @@ function fixture({ capture, load, icon = 'icon.png' } = {}) {
     backendBaseUrl: 'http://127.0.0.1:8435', useDevServer: false,
     assertTrusted: e => { if (!e?.trusted) throw new Error('Untrusted') },
     trustedUrl: url => url.startsWith('file:'), openExternal: url => { main.push(url) },
-    showMain: id => main.push(id), hideMain: () => main.push('hidden'), quitting: () => false, quit: () => main.push('quit') })
+    showMain: id => main.push(id), hideMain: () => main.push('hidden'), quitting, quit: () => main.push('quit') })
   const event = () => ({ trusted: true, sender: { id: windows[0]?.webContents.id ?? 1 } })
   return { controller, handlers, windows, trays, screen, main, event, captures: () => captures }
 }
@@ -68,7 +68,7 @@ test('opt-in singleton, secure window, resize anchors on negative-coordinate mon
   f.handlers['companion:expand'](f.event(), true)
   assert.equal(w.bounds.width, 380)
   assert.equal(w.bounds.x + w.bounds.width, right)
-  f.handlers['companion:hide'](f.event())
+  f.handlers['companion:close'](f.event())
   assert.equal(w.visible, false)
   assert.deepEqual(w.sent, ['companion:hidden'])
   f.trays[0].emit('click')
@@ -80,6 +80,51 @@ test('opt-in singleton, secure window, resize anchors on negative-coordinate mon
   assert.equal(w.destroyed, true)
   assert.equal(f.trays[0].destroyed, true)
   assert.equal(f.screen.listenerCount('display-removed'), 0)
+})
+
+test('closing the mascot returns to the main window every time and never quits', async () => {
+  const f = fixture()
+  const button = () => f.handlers['companion:close'](f.event())
+  const osClose = () => { // Alt+F4 or another OS close request
+    let prevented = false
+    f.windows[0].emit('close', { preventDefault: () => { prevented = true } })
+    assert.equal(prevented, true)
+  }
+  for (const close of [button, osClose, button]) {
+    await f.handlers['companion:show'](f.event())
+    assert.equal(f.windows[0].visible, true)
+    assert.equal(f.main.at(-1), 'hidden')
+    f.main.length = 0
+    close()
+    assert.deepEqual(f.main, ['']) // shown once, with no conversation switch and no quit
+    assert.equal(f.windows[0].visible, false)
+  }
+  assert.equal(f.windows.length, 1)
+  assert.equal(f.windows[0].destroyed, false)
+  assert.throws(() => f.handlers['companion:close']({ trusted: true, sender: { id: 88 } }), /Companion/)
+})
+
+test('tray keeps hide, return and quit as separate actions', async () => {
+  const f = fixture()
+  await f.handlers['companion:show'](f.event())
+  const choose = label => { f.main.length = 0; f.trays[0].menu.find(item => item.label === label).click() }
+  choose('Hide companion')
+  assert.deepEqual(f.main, [])
+  assert.equal(f.windows[0].visible, false)
+  choose('Open Monaw')
+  assert.deepEqual(f.main, [''])
+  choose('Quit Monaw')
+  assert.deepEqual(f.main, ['quit'])
+})
+
+test('quitting the application closes the mascot without reopening the main window', async () => {
+  let quitting = false
+  const f = fixture({ quitting: () => quitting })
+  await f.handlers['companion:show'](f.event())
+  f.main.length = 0
+  quitting = true
+  f.windows[0].emit('close', { preventDefault: () => assert.fail('quit must not be blocked') })
+  assert.deepEqual(f.main, [])
 })
 
 test('bounds stay accessible on small or disconnected monitors', () => {
@@ -112,7 +157,7 @@ test('failed captures restore the companion and release the capture lock', async
 
 test('hiding during capture cancels the result without resurrecting the window', async () => {
   const f = fixture({ capture: () => {
-    f.handlers['companion:hide'](f.event())
+    f.handlers['companion:close'](f.event())
     return [{ display_id: '7', thumbnail: { isEmpty: () => false, toDataURL: () => 'private' } }]
   } })
   await f.handlers['companion:show'](f.event())

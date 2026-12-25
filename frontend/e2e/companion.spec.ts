@@ -1,6 +1,6 @@
 import { expect, test } from './desktop'
 
-test('companion shares a reviewed snapshot, persists chat, hands off and hides without quitting', async ({ desktop }, testInfo) => {
+test('companion shares a reviewed snapshot, persists chat, hands off and closes without quitting', async ({ desktop }, testInfo) => {
   const { app, page } = desktop
   try {
     // Synthetic desktop content: this test never captures the operator's screen.
@@ -42,7 +42,7 @@ test('companion shares a reviewed snapshot, persists chat, hands off and hides w
     expect(JSON.stringify(messages)).toContain('screen-snapshot.png')
     await companion.getByRole('button', { name: 'Open full Monaw' }).click()
     await expect(page.getByText('Fixture recover completed.', { exact: true })).toBeVisible()
-    await companion.getByRole('button', { name: 'Hide companion to tray' }).click()
+    await companion.getByRole('button', { name: 'Close companion and return to Monaw' }).click()
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('companion=1'))?.isVisible())).toBe(false)
     // Full app stays available; re-entry uses the existing companion and chat.
     await page.getByRole('button', { name: 'Open mascot companion' }).click()
@@ -74,4 +74,89 @@ test('companion shares a reviewed snapshot, persists chat, hands off and hides w
     const runs = (await desktop.api('/api/chat/runs')).data
     for (const run of runs) await desktop.api('/api/chat/stop', { run_id: run.run_id })
   }
+})
+
+test('closing the mascot returns to the main window as it was, and only Quit stops Monaw', async ({ desktop }) => {
+  const { app, page } = desktop
+  const windows = () => app.evaluate(({ BrowserWindow }) => {
+    const all = BrowserWindow.getAllWindows()
+    const describe = (mascot: boolean) => {
+      const w = all.find(item => item.webContents.getURL().includes('companion=1') === mascot)
+      return w && { visible: w.isVisible(), minimized: w.isMinimized(), maximized: w.isMaximized(), fullScreen: w.isFullScreen(), bounds: w.getBounds() }
+    }
+    return { count: all.length, main: describe(false), mascot: describe(true) }
+  })
+  const actOnMain = (action: 'maximize' | 'unmaximize' | 'enterFullScreen' | 'leaveFullScreen' | 'minimize' | 'close') =>
+    app.evaluate(({ BrowserWindow }, action) => {
+      const w = BrowserWindow.getAllWindows().find(item => !item.webContents.getURL().includes('companion=1'))!
+      if (action === 'enterFullScreen' || action === 'leaveFullScreen') w.setFullScreen(action === 'enterFullScreen')
+      else w[action]()
+    }, action)
+  const enter = () => page.getByRole('button', { name: 'Open mascot companion' }).click()
+
+  // An existing conversation and an unsent draft must survive every round trip.
+  await desktop.send('recover')
+  await expect(page.getByText('Fixture recover completed.', { exact: true })).toBeVisible()
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true })
+  await expect(composer).toBeEnabled()
+  await composer.fill('Unsent main draft')
+
+  const created = app.waitForEvent('window')
+  await enter()
+  const companion = await created
+  companion.on('pageerror', error => desktop.errors.push(error.message))
+  const closeButton = companion.getByRole('button', { name: 'Close companion and return to Monaw' })
+  const osClose = () => app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows().find(item => item.webContents.getURL().includes('companion=1'))!.close()
+  })
+  const expectReturned = async (before: Awaited<ReturnType<typeof windows>>['main']) => {
+    await expect.poll(async () => (await windows()).main).toEqual(before)
+    const after = await windows()
+    expect(after.mascot?.visible).toBe(false)
+    expect(after.count).toBe(2)
+    await expect(composer).toHaveValue('Unsent main draft')
+    await expect(page.getByText('Fixture recover completed.', { exact: true })).toBeVisible()
+    expect((await desktop.api('/api/settings')).status).toBe(200)
+  }
+  await expect.poll(async () => (await windows()).main?.visible).toBe(false)
+  await closeButton.click()
+  await expect.poll(async () => (await windows()).main?.visible).toBe(true)
+
+  for (const [prepare, state, reset] of [
+    [null, {}, null],
+    ['maximize', { maximized: true }, 'unmaximize'],
+    ['enterFullScreen', { fullScreen: true }, 'leaveFullScreen'],
+  ] as const) {
+    if (prepare) await actOnMain(prepare)
+    await expect.poll(async () => (await windows()).main).toMatchObject({ visible: true, maximized: false, fullScreen: false, ...state })
+    const before = (await windows()).main
+    // Mascot button first, then an OS close request such as Alt+F4.
+    for (const close of [() => closeButton.click(), osClose]) {
+      await enter()
+      await expect.poll(async () => { const w = await windows(); return [w.main?.visible, w.mascot?.visible] }).toEqual([false, true])
+      await close()
+      await expectReturned(before)
+    }
+    if (reset) await actOnMain(reset)
+  }
+
+  // The main window was reopened beside the mascot, then closed to the tray or minimized.
+  for (const away of ['close', 'minimize'] as const) {
+    await enter()
+    await companion.getByRole('button', { name: 'Talk to Monaw' }).click()
+    await companion.getByRole('button', { name: 'Open full Monaw' }).click()
+    await expect.poll(async () => (await windows()).main?.visible).toBe(true)
+    const before = (await windows()).main
+    await actOnMain(away)
+    await expect.poll(async () => (await windows()).main?.visible).toBe(false)
+    await companion.getByRole('button', { name: 'Collapse companion' }).click()
+    await closeButton.click()
+    await expectReturned(before)
+  }
+
+  // Quit while the mascot is open: the fixture requires a clean exit and a stopped backend.
+  await enter()
+  await expect.poll(async () => (await windows()).mascot?.visible).toBe(true)
+  expect(desktop.errors).toEqual([])
+  await desktop.close()
 })

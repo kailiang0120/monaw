@@ -582,7 +582,8 @@ app.whenReady().then(async () => {
     openExternal: openExternalUrl, quitting: () => appQuitting, quit: () => app.quit(),
     hideMain: () => mainWindow?.hide(),
     showMain: conversationId => {
-      companionHandoff = conversationId
+      // Without a conversation, keep any handoff the main window has not acknowledged yet.
+      if (conversationId) companionHandoff = conversationId
       if (!mainWindow || mainWindow.isDestroyed()) createWindow()
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.show(); mainWindow.focus()

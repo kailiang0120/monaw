@@ -31,7 +31,7 @@ describe('companion', () => {
     window.electronAPI = {
       isElectron: true, backendBaseUrl: '', getControlSession: vi.fn(),
       credentialStatus: vi.fn(), setCredential: vi.fn(), deleteCredential: vi.fn(), applyStoredCredentials: vi.fn(), changeMcpCredential: vi.fn(),
-      expandCompanion: vi.fn().mockResolvedValue(true), hideCompanion: vi.fn().mockResolvedValue(true),
+      expandCompanion: vi.fn().mockResolvedValue(true), closeCompanion: vi.fn().mockResolvedValue(true),
       openMainFromCompanion: vi.fn().mockResolvedValue(true),
       companionDisplays: vi.fn().mockResolvedValue([{ id: '1', label: 'Primary' }, { id: '2', label: 'Secondary' }]),
       captureCompanionScreen: vi.fn().mockResolvedValue({ dataUrl: png, displayId: '1', capturedAt: '2026-12-12T12:00:00Z' }),
@@ -50,6 +50,15 @@ describe('companion', () => {
     expect(window.electronAPI?.companionDisplays).not.toHaveBeenCalled()
     expect(screen.getByText('No background screen recording')).toBeInTheDocument()
     expect(document.body).toHaveClass('companion-body')
+  })
+
+  it('closes only the companion and keeps its chat for the next time', async () => {
+    await open()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Monaw' }), { target: { value: 'Unsent draft' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Close companion and return to Monaw' }))
+    expect(window.electronAPI?.closeCompanion).toHaveBeenCalledTimes(1)
+    expect(window.electronAPI?.openMainFromCompanion).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox', { name: 'Message Monaw' })).toHaveValue('Unsent draft')
   })
 
   it('captures the chosen display only on request and uploads only after Send', async () => {

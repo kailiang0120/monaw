@@ -68,7 +68,7 @@ function mcpCredential(input) {
 const electronAPI = Object.freeze({
   isCompanion: process.argv.includes('--monaw-companion'),
   showCompanion: () => ipcRenderer.invoke('companion:show'),
-  hideCompanion: () => ipcRenderer.invoke('companion:hide'),
+  closeCompanion: () => ipcRenderer.invoke('companion:close'),
   expandCompanion: (expanded) => {
     if (typeof expanded !== 'boolean') throw new TypeError('Invalid companion size')
     return ipcRenderer.invoke('companion:expand', expanded)

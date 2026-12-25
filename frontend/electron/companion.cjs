@@ -29,6 +29,9 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     window.setBounds(clampBounds({ ...next, x: old.x + old.width - next.width, y: old.y + old.height - next.height }, area))
   }
   function hide() { visibilityRevision++; if (alive()) { window.webContents.send('companion:hidden'); window.hide() } }
+  // Closing the mascot ends companion mode: bring the main window back first, then
+  // put the mascot away. Quitting Monaw is a separate, explicit action (`quit`).
+  function close() { showMain(''); hide() }
   function show() {
     if (opening) return opening
     opening = showWindow().finally(() => { opening = null })
@@ -55,7 +58,7 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
       for (const event of ['will-navigate', 'will-frame-navigate', 'will-redirect']) {
         own.webContents.on(event, (e, url) => { if (!trustedUrl(url)) e.preventDefault() })
       }
-      own.on('close', event => { if (!quitting()) { event.preventDefault(); hide() } })
+      own.on('close', event => { if (!quitting()) { event.preventDefault(); close() } })
       own.on('closed', () => { window = null })
       const openingRevision = visibilityRevision
       try {
@@ -88,7 +91,7 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     // Install the recovery path before hiding the main application.
     installTray(); await show(); if (alive() && window.isVisible()) hideMain(); return true
   })
-  ipcMain.handle('companion:hide', event => { companionSender(event); hide(); return true })
+  ipcMain.handle('companion:close', event => { companionSender(event); close(); return true })
   ipcMain.handle('companion:expand', (event, value) => {
     companionSender(event)
     if (typeof value !== 'boolean') throw new Error('Invalid companion size')

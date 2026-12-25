@@ -15,7 +15,7 @@ declare global {
     electronAPI?: {
       isCompanion?: boolean
       showCompanion?: () => Promise<boolean>
-      hideCompanion?: () => Promise<boolean>
+      closeCompanion?: () => Promise<boolean>
       expandCompanion?: (expanded: boolean) => Promise<boolean>
       openMainFromCompanion?: (conversationId?: string) => Promise<boolean>
       companionDisplays?: () => Promise<Array<{ id: string; label: string }>>

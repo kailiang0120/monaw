@@ -189,7 +189,7 @@ export default function Companion() {
         <picture><source media="(prefers-reduced-motion: reduce)" srcSet={still} /><img src={busy ? thinking : idle} alt="" draggable={false} /></picture>
         <span className={`companion-dot ${busy ? 'companion-dot--busy' : ''}`} />
       </button>
-      <button type="button" className="companion-hide companion-icon-btn" aria-label="Hide companion to tray" title="Hide to tray · reopen from Monaw’s tray icon" onClick={() => { setSnapshot(null); setDisplays([]); void api()?.hideCompanion?.() }}><Icon name="close" size={12} /></button>
+      <button type="button" className="companion-hide companion-icon-btn" aria-label="Close companion and return to Monaw" title="Close and return to Monaw" onClick={() => { setSnapshot(null); setDisplays([]); void api()?.closeCompanion?.().catch(e => setError(String(e))) }}><Icon name="close" size={12} /></button>
     </div>
   </main>
 }
