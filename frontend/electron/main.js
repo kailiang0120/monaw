@@ -452,15 +452,18 @@ function handleUntrustedNavigation(event, url) {
   event.preventDefault()
 }
 
-function installMediaPermissionHandler() {
+// Voice input, and a notification when an action waits for approval.
+const RENDERER_PERMISSIONS = new Set(['media', 'notifications'])
+
+function installPermissionHandler() {
   session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
-    const allowed = permission === 'media' && isTrustedRenderer(webContents, requestingOrigin)
+    const allowed = RENDERER_PERMISSIONS.has(permission) && isTrustedRenderer(webContents, requestingOrigin)
     console.log('[main] Permission check', { permission, requestingOrigin, allowed })
     return allowed
   })
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const requestingUrl = (details && details.requestingUrl) || webContents.getURL()
-    const allowed = permission === 'media' && isTrustedRenderer(webContents, requestingUrl)
+    const allowed = RENDERER_PERMISSIONS.has(permission) && isTrustedRenderer(webContents, requestingUrl)
     console.log('[main] Permission request', { permission, requestingUrl, allowed })
     callback(allowed)
   })
@@ -554,7 +557,7 @@ app.whenReady().then(async () => {
     console.error('[main] Profile-bound recovery is unavailable:', err.message)
   }
   installContentSecurityPolicy()
-  installMediaPermissionHandler()
+  installPermissionHandler()
   if (await portInUse(BACKEND_HOST, BACKEND_PORT)) {
     reportStartupFailure({ kind: 'port_in_use' })
     return

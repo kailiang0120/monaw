@@ -72,10 +72,10 @@ export function SandboxSettings({ sandbox, status, onChange, onStatus }: Props) 
           >
             <Dropdown
               ariaLabel="Container network"
-              value={sandbox.network.default}
+              // Earlier versions also offered 'allow_with_approval', which allowed the network just the same.
+              value={sandbox.network.default === 'deny' ? 'deny' : 'allow'}
               options={[
                 { value: 'deny', label: 'Blocked' },
-                { value: 'allow_with_approval', label: 'Follow approval mode' },
                 { value: 'allow', label: 'Allowed' },
               ]}
               onChange={(defaultNetwork) => onChange((current) => ({

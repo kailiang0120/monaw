@@ -823,6 +823,8 @@ class ToolCallOut(BaseModel):
     has_full_output: bool = False
     # Read from the full output, so a truncated preview keeps its host badge.
     on_host: bool = False
+    # Same for what a browser action verified, so an unverified action still says so.
+    browser_outcome: dict | None = None
 
 
 class MessageOut(BaseModel):

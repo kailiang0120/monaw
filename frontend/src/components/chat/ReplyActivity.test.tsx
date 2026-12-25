@@ -39,7 +39,7 @@ describe('ReplyActivity', () => {
     const tools = within(screen.getByRole('list', { name: 'Tool calls' }))
     expect(tools.getAllByRole('listitem')).toHaveLength(3)
     expect(tools.getByRole('button', { name: 'Used browser_fetch' })).toBeVisible()
-    expect(tools.getByRole('button', { name: /Failed fs_delete/ })).toBeVisible()
+    expect(tools.getByRole('button', { name: /Refused fs_delete/ })).toBeVisible()
     expect(tools.queryByText(/private/)).not.toBeInTheDocument()
   })
 
@@ -133,4 +133,27 @@ describe('ToolCallScroller', () => {
     expect(screen.getByText('Preview')).toBeVisible()
     expect(fetchMessageToolCalls).toHaveBeenCalledTimes(2)
   })
+})
+
+it('says why a call did not finish, also from a shortened history preview', () => {
+  const call = (id: string, output: string, status = 'error') => ({ id, tool: `tool_${id}`, input: '{}', output, status })
+  render(<ToolCallScroller toolCalls={[
+    call('a', '{"status": "denied", "reason_code": "user_denied", "reason": "' + 'x'.repeat(1300)),
+    call('b', '{"status": "denied", "reason_code": "action_not_allowed"}'),
+    call('c', '{"status": "error", "reason_code": "approval_timed_out"}'),
+    call('d', '{"status": "error", "reason_code": "tool_timeout"}'),
+    call('e', '{"status": "cancelled"}', 'cancelled'),
+    call('f', '{"status": "denied", "reason_code": "approval_unavailable"}'),
+    call('g', '{"is_error": true}'),
+  ]} />)
+  for (const label of ['You rejected tool_a', 'Refused tool_b', 'No approval in time for tool_c', 'Timed out tool_d',
+    'Stopped tool_e', 'Could not ask for approval of tool_f', 'Failed tool_g']) {
+    expect(screen.getByRole('button', { name: label })).toBeVisible()
+  }
+})
+
+it('keeps an unverified browser action marked after a reload', () => {
+  render(<ToolCallScroller toolCalls={[{ ...browserClick, output: '{"content": [cut', previewOnly: true,
+    browserOutcome: { status: 'uncertain' } }]} />)
+  expect(screen.getByText('Outcome uncertain')).toBeVisible()
 })

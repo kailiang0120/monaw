@@ -7,7 +7,14 @@ import { FileChangePreview } from '../FileChangePreview'
 import type { ApprovalNotice } from '../../hooks/useChat'
 import { normalizeFileChangePreview } from './MessageToolActivity'
 
-export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
+const CLOSED: Partial<Record<NonNullable<ApprovalNotice['decision']>, string>> = {
+  timed_out: 'Timed out waiting for approval · Not run',
+  withdrawn: 'No longer waiting for approval',
+  unavailable: 'Not run · Nobody could approve it here',
+}
+
+/** `waiting` is false once the reply has ended: nothing is left that an answer could resume. */
+export function ApprovalCard({ notice, waiting = true }: { notice: ApprovalNotice; waiting?: boolean }) {
   const [resolvedDecision, setResolvedDecision] = useState<'approved' | 'rejected' | null>(null)
   const [previewReadyId, setPreviewReadyId] = useState('')
   useEffect(() => {
@@ -21,6 +28,21 @@ export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
     setPreviewReadyId(ready ? notice.ticket_id : '')
   }, [notice.ticket_id])
   const filePreview = useMemo(() => normalizeFileChangePreview(notice.file_preview), [notice.file_preview])
+
+  const closed = notice.type === 'required'
+    ? (waiting || resolvedDecision ? undefined : CLOSED.withdrawn)
+    : notice.decision && CLOSED[notice.decision]
+  if (closed) {
+    return (
+      <div className="action-card ui-flex ui-start ui-gap-2 ui-text-s">
+        <Icon name="clock" size={14} className="ui-shrink-0 ui-ink-2" style={{ marginTop: 2 }} />
+        <div className="ui-min-w-0">
+          <span className="ui-font-medium ui-ink">{closed}</span>
+          <p className="ui-mt-1 ui-ink-2">{notice.action}</p>
+        </div>
+      </div>
+    )
+  }
 
   if (notice.type !== 'required' || resolvedDecision !== null) {
     const denied = notice.decision === 'deny' || resolvedDecision === 'rejected'

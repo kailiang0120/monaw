@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Icon } from './ui/Icon'
 import { fetchPendingApprovals } from '../lib/api/approvals'
 import type { ApprovalTicket } from '../lib/api/types'
+import { notifyApprovalNeeded } from '../lib/approvalNotification'
 import { ExecutionEnvironment } from './ExecutionEnvironment'
 import { ActionApprovalCard } from './ActionApprovalCard'
 import { ApprovalActions, useApprovalDecision } from './ApprovalActions'
@@ -35,23 +36,12 @@ export function ApprovalToast({ conversationId, isStreaming, refreshKey = 0 }: P
       if (unseen && !toast) {
         setToast(unseen)
         setSeenIds((prev) => new Set(prev).add(unseen.id))
-        if ('Notification' in window && Notification.permission === 'granted') {
-          new Notification('Approval Required', {
-            body: unseen.action_description,
-            tag: `approval-${unseen.id}`,
-          })
-        }
+        notifyApprovalNeeded(unseen.id)
       }
     } catch {
       // Approval polling should not interrupt the chat UI.
     }
   }, [conversationId, isStreaming, seenIds, toast])
-
-  useEffect(() => {
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission()
-    }
-  }, [])
 
   useEffect(() => {
     if (isStreaming) {

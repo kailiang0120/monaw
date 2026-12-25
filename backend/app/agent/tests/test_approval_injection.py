@@ -167,7 +167,7 @@ def test_user_only_or_malformed_exec_payload_never_reaches_auto_review(gate_setu
     assert requires_user_review(ticket)
     assert reviewer.calls == []
     assert gate_setup == []
-    assert ticket.status == TicketStatus.PENDING
+    assert ticket.resolved_by == "system:no_longer_waiting"  # It waited for the user; nothing else decided it.
     assert ticket.review_decision == ""
     assert events[0]["event"] == "approval_required"
     assert json.loads(result)["status"] == "error"

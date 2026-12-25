@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
 import { chatStream, type BrowserPreview, type PlaybookStreamEvent, type UserInputRequest } from '../lib/api/chatStream'
 import { ApiError } from '../lib/api/client'
+import { notifyApprovalNeeded } from '../lib/approvalNotification'
+import type { BrowserActionOutcome } from '../lib/browserAction'
 import { fetchChatRuns, newRunId, sendSteeringMessage, stopChatRun } from '../lib/api/steering'
 import { fetchMessages } from '../lib/api/conversations'
 import {
@@ -34,6 +36,7 @@ export interface ToolCall {
   browserPreview?: BrowserPreview
   // From history, where the output may be a preview too short to parse.
   onHost?: boolean
+  browserOutcome?: BrowserActionOutcome
 }
 
 export type ActivityItem =
@@ -136,6 +139,7 @@ function savedMessageToMessage(m: SavedMessage): Message {
           status: tc.status,
           previewOnly: tc.preview_only ?? false,
           onHost: tc.on_host ?? false,
+          browserOutcome: tc.browser_outcome ?? undefined,
         }))
       : undefined,
   }
@@ -578,6 +582,7 @@ export function useChat(conversationId: string | null) {
 
       const addApprovalNotice = (data: ApprovalEvent, type: ApprovalNotice['type']) => {
         if (typewriter.stopped || !data.ticket_id) return
+        if (type === 'required') notifyApprovalNeeded(data.ticket_id)
         const notice: ApprovalNotice = { ...data, type }
         setMessages((prev) =>
           prev.map((m) => {

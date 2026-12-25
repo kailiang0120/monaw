@@ -356,6 +356,14 @@ class ExecutionGateService:
             }
         return None
 
+    @staticmethod
+    def _approval_resolved(event_kind: str, ticket_id: str, decision: str, reason: str = "") -> list[dict[str, Any]]:
+        """Tell every open view that the request no longer waits for an answer."""
+        if event_kind != "approval_required":
+            return []
+        return [{"event": "approval_resolved", "data": {
+            "ticket_id": ticket_id, "decision": decision, **({"reason": reason} if reason else {})}}]
+
     async def await_ticket_resolution(
         self,
         *,
@@ -402,6 +410,8 @@ class ExecutionGateService:
                 reject_ticket(ticket_id, resolved_by="system")
                 signal_approval_resume(ticket_id, "rejected")
 
+        unanswerable = not current_interactive() or not getattr(ticket, "interactive", True)
+
         loop = asyncio.get_running_loop()
         deadline = loop.time() + (self.default_timeout_seconds if timeout is None else timeout)
         last_ping_at = loop.time()
@@ -420,6 +430,8 @@ class ExecutionGateService:
                     }, str(tool_dict.get("name") or ""), reason_code="pause_requested")
                     if operation_execution is not None:
                         operation_execution.preflight_rejected("pause_requested")
+                    for event_item in self._approval_resolved(event_kind, ticket_id, "withdrawn"):
+                        yield event_item
                     yield {
                         "_result": json.dumps({
                             "status": "cancelled",
@@ -430,10 +442,15 @@ class ExecutionGateService:
                     return
                 remaining = deadline - loop.time()
                 if remaining <= 0:
+                    if operation_execution is not None:
+                        operation_execution.preflight_rejected("approval_timed_out")
+                    for event_item in self._approval_resolved(event_kind, ticket_id, "timed_out"):
+                        yield event_item
                     yield {
                         "_result": json.dumps(
                             {
                                 "status": "error",
+                                "reason_code": "approval_timed_out",
                                 "error": (
                                     "Permission request timed out after "
                                     f"{_format_timeout(self.default_timeout_seconds if timeout is None else timeout)}."
@@ -462,6 +479,8 @@ class ExecutionGateService:
                 )
                 if operation_execution is not None:
                     operation_execution.preflight_rejected("pause_requested")
+                for event_item in self._approval_resolved(event_kind, ticket_id, "withdrawn"):
+                    yield event_item
                 yield {
                     "_result": json.dumps({
                         "status": "cancelled",
@@ -473,15 +492,21 @@ class ExecutionGateService:
             if decision in (None, "deny", "rejected", "superseded", "expired", "cancelled"):
                 if operation_execution is not None:
                     operation_execution.preflight_rejected("approval_rejected")
-                yield {
-                    "_result": json.dumps(
-                        {
-                            "status": "denied",
-                            "reason": "User denied access. Cannot proceed with this action.",
-                        }
-                    )
-                }
+                for event_item in self._approval_resolved(event_kind, ticket_id, "unavailable" if unanswerable else "deny"):
+                    yield event_item
+                yield {"_result": json.dumps({
+                    "status": "denied",
+                    **({"reason_code": "approval_unavailable",
+                        "reason": "This action needs the user's approval, and nobody can approve it in this run. "
+                                  "It did not run. Say so, and that it can be done from a chat in the Monaw app."}
+                       if unanswerable else
+                       {"reason_code": "user_denied",
+                        "reason": "User denied access. Cannot proceed with this action."}),
+                })}
                 return
+
+            for event_item in self._approval_resolved(event_kind, ticket_id, "approve"):
+                yield event_item
 
             try:
                 if event_kind == "approval_required":
@@ -513,6 +538,8 @@ class ExecutionGateService:
                 # After a timeout or Stop nobody waits on the ticket; drop it so
                 # the UI stops offering a prompt that can no longer be answered.
                 retire_grant(ticket_id)
+            else:
+                reject_ticket(ticket_id, resolved_by="system:no_longer_waiting")
 
     async def _resume_approved_ticket(
         self, ticket_id: str, *, tool_dict: dict | None = None,

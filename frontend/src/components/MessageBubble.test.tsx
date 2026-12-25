@@ -145,6 +145,25 @@ describe('MessageBubble', () => {
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled()
   })
 
+  it.each([
+    ['timed_out', /Timed out waiting for approval/],
+    ['withdrawn', /No longer waiting for approval/],
+    ['unavailable', /Nobody could approve it here/],
+  ] as const)('says how a request ended without an answer: %s', (decision, label) => {
+    render(<MessageBubble message={{ id: 'ended', role: 'assistant', content: '', streaming: true, approvals: [
+      { ticket_id: 't', action: 'Delete old files', reason: '', type: 'resolved', decision }] }} />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
+  it('offers no approval buttons once the reply was stopped', () => {
+    render(<MessageBubble message={{ id: 'stopped', role: 'assistant', content: '', streaming: false, runStatus: 'paused', approvals: [
+      { ticket_id: 't', action: 'Delete old files', reason: '', type: 'required' }] }} />)
+    expect(screen.getByText('No longer waiting for approval')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
   it('shows the trusted file diff before the user approves a write', () => {
     render(<MessageBubble message={{
       id: 'approval-file-preview',

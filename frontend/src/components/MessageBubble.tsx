@@ -135,7 +135,7 @@ export const MessageBubble = memo(function MessageBubble({
   const mascotStillSrc = inputRequest ? mascotAlertStill : runStatus === 'streaming' ? mascotThinkingStill
     : runStatus === 'complete' ? mascotSuccessStill : mascotAlertStill
   const latestProgress = latestProgressActivity(message.activityItems, visibleContent)
-  const waitingForApproval = message.approvals?.some(item => item.type === 'required')
+  const waitingForApproval = message.streaming !== false && message.approvals?.some(item => item.type === 'required')
   const browserActive = message.toolCalls?.length && isBrowserAction(message.toolCalls[message.toolCalls.length - 1].tool)
 
   return (
@@ -297,7 +297,7 @@ export const MessageBubble = memo(function MessageBubble({
       {message.approvals && message.approvals.length > 0 && (
         <div className="ui-stack-2">
           {message.approvals.map((a, i) => (
-            <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} />
+            <ApprovalCard key={`${a.ticket_id}-${i}`} notice={a} waiting={message.streaming !== false} />
           ))}
         </div>
       )}

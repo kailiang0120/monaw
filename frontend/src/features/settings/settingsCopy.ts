@@ -209,8 +209,8 @@ export const SANDBOX_COPY = {
   network: 'Applies to Docker containers. Host commands use your machine’s network.',
   networkHelp: {
     deny: 'Docker containers cannot access the network. Host commands are not isolated.',
-    allow_with_approval: 'Allows container network when the command is permitted by your approval mode.',
-    allow: 'Docker containers can access the network.',
+    allow_with_approval: 'Docker containers can access the network. Your approval mode still decides which commands run.',
+    allow: 'Docker containers can access the network. Your approval mode still decides which commands run.',
   },
   writeStrategy: 'Applies to Docker workspace files. Host commands write directly to your files.',
   writeStrategyHelp: {

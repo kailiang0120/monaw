@@ -168,6 +168,24 @@ def _output_ran_on_host(output: str) -> bool:
         return False
 
 
+def _browser_outcome(tool_name: str, outcome) -> dict | None:
+    """What the bundled browser adapter recorded, without anything another tool may claim."""
+    if not tool_name.startswith("mcp__chrome-devtools__") or not outcome:
+        return None
+    try:
+        value = json.loads(outcome) if isinstance(outcome, str) else outcome
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    if "status" not in value:
+        structured = value.get("structured_content")
+        value = value.get("action_outcome") or (structured.get("action_outcome") if isinstance(structured, dict) else None)
+    if not isinstance(value, dict):
+        return None
+    return {key: value[key] for key in ("status", "action_executed", "action_id", "verification", "recovery") if key in value}
+
+
 def _full_tool_calls(rows, *, limit: int | None) -> list[ToolCallOut]:
     tool_calls: list[ToolCallOut] = []
     for tc in rows:
@@ -186,6 +204,7 @@ def _full_tool_calls(rows, *, limit: int | None) -> list[ToolCallOut]:
                 has_full_input=not input_truncated,
                 has_full_output=not output_truncated,
                 on_host=_output_ran_on_host(output_text),
+                browser_outcome=_browser_outcome(str(tc["tool_name"]), output_text),
             )
         )
     return tool_calls
@@ -215,7 +234,12 @@ def _summary_tool_calls(db, *, message_id: int, limit: int) -> list[ToolCallOut]
             CASE
                 WHEN instr(output, '"execution_environment"') > 0 AND json_valid(output)
                 THEN json_extract(output, '$.sandbox.execution_environment.backend')
-            END AS host_backend
+            END AS host_backend,
+            CASE
+                WHEN tool_name LIKE 'mcp__chrome-devtools__%' AND instr(output, '"action_outcome"') > 0 AND json_valid(output)
+                THEN COALESCE(json_extract(output, '$.structured_content.action_outcome'),
+                              json_extract(output, '$.action_outcome'))
+            END AS browser_outcome
         FROM tool_calls
         WHERE message_id = ?
         ORDER BY id
@@ -233,6 +257,7 @@ def _summary_tool_calls(db, *, message_id: int, limit: int) -> list[ToolCallOut]
             has_full_input=int(row["input_length"] or 0) > len(str(row["input_preview"] or "")),
             has_full_output=int(row["output_length"] or 0) > len(str(row["output_preview"] or "")),
             on_host=_ran_on_host(row["on_host"], row["host_backend"]),
+            browser_outcome=_browser_outcome(str(row["tool_name"]), row["browser_outcome"]),
         )
         for row in rows
     ]

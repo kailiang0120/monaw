@@ -1,3 +1,5 @@
+import type { BrowserActionOutcome } from '../browserAction'
+
 export interface ConversationWorkspace {
   workspace_dir: string
 }
@@ -209,6 +211,7 @@ export interface SavedMessage {
     has_full_input?: boolean
     has_full_output?: boolean
     on_host?: boolean
+    browser_outcome?: BrowserActionOutcome | null
   }[]
   created_at: string
 }
@@ -1008,7 +1011,7 @@ export interface ApprovalEvent {
   ticket_id: string
   action: string
   reason: string
-  decision?: 'approve' | 'deny' | 'ask'
+  decision?: 'approve' | 'deny' | 'ask' | 'timed_out' | 'withdrawn' | 'unavailable'
   review_reason?: string
   resolved_by?: string
 }

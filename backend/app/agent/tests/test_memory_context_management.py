@@ -868,6 +868,28 @@ def test_truncated_tool_call_previews_still_say_whether_the_command_ran_on_the_h
     assert [call["on_host"] for call in detail] == [True, False, True, False]
 
 
+def test_truncated_history_keeps_what_a_browser_action_verified(monkeypatch, tmp_path):
+    db = Database(tmp_path / "agent.db")
+    db.init_db()
+    db.create_conversation("conv-web", "Browser history")
+    message_id = db.add_message("conv-web", "assistant", "Done.")
+    outcome = {"status": "uncertain", "recovery": {"reason_code": "page_changed"}, "private": "not shown"}
+    output = json.dumps({"content": ["x" * 3000], "structured_content": {"action_outcome": outcome}})
+    for tool in ("mcp__chrome-devtools__click", "mcp__other__click"):
+        db.add_tool_call(message_id=message_id, conv_id="conv-web", tool_name=tool, tool_input="{}",
+                         tool_output=output, status="ok")
+    monkeypatch.setattr(routes_mod, "get_db", lambda: db)
+    client = TestClient(app)
+
+    summary = client.get("/api/conversations/conv-web/messages?tool_call_mode=summary").json()["messages"][-1]["tool_calls"]
+    detail = client.get(f"/api/messages/{message_id}/tool-calls").json()
+
+    expected = [{"status": "uncertain", "recovery": {"reason_code": "page_changed"}}, None]
+    assert summary[0]["preview_only"] is True
+    assert [call["browser_outcome"] for call in summary] == expected
+    assert [call["browser_outcome"] for call in detail] == expected
+
+
 def test_messages_endpoint_returns_full_tool_calls_by_default(monkeypatch, tmp_path):
     db = Database(tmp_path / "agent.db")
     db.init_db()

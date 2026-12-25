@@ -127,6 +127,22 @@ function toolCallStatus(toolCall: ToolCall): 'running' | 'error' | 'finished' | 
   return done ? 'finished' : 'waiting'
 }
 
+/** Why a call did not finish. Refused, stopped and timed-out calls did not simply fail. */
+function toolCallFailure(toolCall: ToolCall): string {
+  const output = toolCall.output ?? ''
+  // History may cut the output, so read the first fields rather than parse it.
+  const field = (name: string) => output.slice(0, 2_000).match(new RegExp(`"${name}"\\s*:\\s*"([a-z_]+)"`))?.[1] ?? ''
+  const status = field('status') || String(toolCall.status || '').toLowerCase()
+  const reason = field('reason_code')
+  if (reason === 'approval_timed_out') return 'No approval in time for'
+  if (reason === 'approval_unavailable') return 'Could not ask for approval of'
+  if (/time(?:d_?)?out/.test(reason) || status === 'timeout') return 'Timed out'
+  if (status === 'cancelled') return 'Stopped'
+  if (status === 'blocked') return 'Blocked'
+  if (status === 'denied') return reason === 'user_denied' ? 'You rejected' : 'Refused'
+  return 'Failed'
+}
+
 function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatus> }) {
   if (status === 'running') {
     return <Spinner size={13} />
@@ -166,10 +182,10 @@ function toolCallActivityLabel(toolCall: ToolCall): string {
   const status = toolCallStatus(toolCall)
   if (toolCall.status === 'interrupted' && toolCall.output === undefined) return `No result for ${toolDisplayName(toolCall.tool)}`
   if (/^exec(?:_|$)/.test(toolCall.tool) && summary && summary !== '{}') {
-    const verb = status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'
+    const verb = status === 'running' ? 'Running' : status === 'error' ? toolCallFailure(toolCall) : 'Ran'
     return `${verb} ${summary}`
   }
-  const verb = status === 'running' ? 'Using' : status === 'error' ? 'Failed' : 'Used'
+  const verb = status === 'running' ? 'Using' : status === 'error' ? toolCallFailure(toolCall) : 'Used'
   return `${verb} ${toolDisplayName(toolCall.tool)}${summary && summary !== '{}' ? ` · ${summary}` : ''}`
 }
 
@@ -255,6 +271,7 @@ export function ToolCallScroller({
             status: toolCall.status,
             previewOnly: toolCall.preview_only ?? false,
             onHost: toolCall.on_host ?? false,
+            browserOutcome: toolCall.browser_outcome ?? undefined,
           }]),
         ))
       })
@@ -274,7 +291,7 @@ export function ToolCallScroller({
         const label = toolCallActivityLabel(toolCall)
         const environment = isExpanded && toolCall.output !== undefined ? toolEnvironment(toolCall.output) : undefined
         const filePreview = isExpanded ? readFileChangePreview(toolCall.output) : null
-        const outcome = browserActionOutcome(toolCall.tool, toolCall.output)
+        const outcome = toolCall.browserOutcome ?? browserActionOutcome(toolCall.tool, toolCall.output)
 
         return (
           <li

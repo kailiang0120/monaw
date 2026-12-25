@@ -19,7 +19,7 @@ from app.agent.harness.browser_workflow import BrowserWorkflow
 from app.agent.harness.tool_executor import ToolExecutor
 from app.agent.harness.tool_policy import ToolPolicy, ToolPolicyDecision
 from app.agent.harness.tool_recovery import ToolRecovery, GuardedToolResult
-from app.agent.harness.tool_protocol import ToolCallRequest as HarnessToolCallRequest, ToolCallResult
+from app.agent.harness.tool_protocol import ToolCallRequest as HarnessToolCallRequest, ToolCallResult, payload_status
 from app.agent.harness.turn_lifecycle import TurnLifecycle, TurnOutcome
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.harness.turn_transcript import TurnTranscript
@@ -149,9 +149,7 @@ class ToolBatchRunner:
             payload = json.loads(tool_output) if isinstance(tool_output, str) else tool_output
         except (json.JSONDecodeError, TypeError):
             return fallback
-        if not isinstance(payload, dict):
-            return fallback
-        status = str(payload.get("status") or "").lower()
+        status = payload_status(payload)
         if status == "cancelled":
             return "cancelled"
         if status in {"error", "blocked", "denied", "failed"}:
