@@ -26,6 +26,8 @@ MAX_ATTACHMENT_REGISTRY_ITEMS = 1000
 ATTACHMENT_EXPIRY_SECONDS = 7 * 24 * 60 * 60
 MAX_ATTACHMENT_DOWNLOAD_BYTES = 100 * 1024 * 1024
 ATTACHMENT_HANDLE_PREFIX = "attachment://"
+# A picture of the screen shared with one message; see screen_snapshots.
+SCREEN_SNAPSHOT = "screen_snapshot"
 MIN_SCREENSHOT_PREVIEW_DIMENSION_PX = 16
 MAX_GENERATED_SCREENSHOT_DIMENSION_PX = 100_000
 MAX_GENERATED_SCREENSHOT_PIXELS = 120_000_000
@@ -102,6 +104,10 @@ class AttachmentRecord:
     conversation_id: str = ""
     created_at: float = 0.0
     expires_at: float = 0.0
+    kind: str = ""
+    # For a screenshot: the destination the user saw, and whether the reply may use tools.
+    shared_with: str = ""
+    allow_tools: bool = False
 
 
 _ATTACHMENT_REGISTRY: dict[str, AttachmentRecord] = {}
@@ -136,6 +142,8 @@ def public_attachment_payload(record: AttachmentRecord) -> dict[str, Any]:
         payload["width"] = record.width
     if record.height is not None:
         payload["height"] = record.height
+    if record.kind:
+        payload.update(kind=record.kind, shared_with=record.shared_with, allow_tools=record.allow_tools)
     return payload
 
 
@@ -146,7 +154,8 @@ def public_runtime_attachments(attachments: Iterable[dict] | None) -> list[dict]
         attachment_id = str(item.get("id") or "")
         if not attachment_id:
             continue
-        payload = {key: item[key] for key in ("id", "name", "mime_type", "size", "width", "height", "conversation_id", "expires_at") if key in item}
+        payload = {key: item[key] for key in ("id", "name", "mime_type", "size", "width", "height", "conversation_id", "expires_at",
+                                            "kind", "shared_with", "allow_tools") if key in item}
         payload["path"] = attachment_handle(attachment_id)
         result.append(payload)
     return result
@@ -272,6 +281,9 @@ def _load_attachment_registry() -> None:
         )
         record.created_at = float(item.get("created_at") or record.created_at)
         record.expires_at = expires_at or record.expires_at
+        record.kind = str(item.get("kind") or "")
+        record.shared_with = str(item.get("shared_with") or "")
+        record.allow_tools = item.get("allow_tools") is True
         _ATTACHMENT_REGISTRY[str(attachment_id)] = record
 
 
@@ -360,6 +372,9 @@ def register_attachment_path(
     height: int | None = None,
     expires_in: int = ATTACHMENT_EXPIRY_SECONDS,
     enforce_policy: bool = False,
+    kind: str = "",
+    shared_with: str = "",
+    allow_tools: bool = False,
 ) -> AttachmentRecord | None:
     _load_attachment_registry()
     target = _valid_attachment_target(path, enforce_policy=enforce_policy)
@@ -376,9 +391,23 @@ def register_attachment_path(
         height=height,
         expires_in=expires_in,
     )
+    record.kind, record.shared_with, record.allow_tools = kind, shared_with, allow_tools
     _ATTACHMENT_REGISTRY[str(attachment_id)] = record
     _persist_attachment_registry()
     return record
+
+
+def forget_missing_attachments() -> None:
+    """Drop the records of files that were just deleted."""
+    _load_attachment_registry()
+    _persist_attachment_registry()
+
+
+def uploaded_record(attachment_id: str, *, control_session_id: str) -> AttachmentRecord | None:
+    """A file this session uploaded, whichever chat it was meant for."""
+    _load_attachment_registry()
+    record = _ATTACHMENT_REGISTRY.get(attachment_id)
+    return record if record is not None and record.control_session_id == control_session_id else None
 
 
 def _record_matches_scope(

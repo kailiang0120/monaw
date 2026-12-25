@@ -13,6 +13,7 @@ from app.agent.context_usage import (
     model_compaction_threshold,
     model_context_token_limit,
 )
+from app.agent.message_attachments import displayed_message
 from app.agent.memory_manager import (
     create_conversation_file,
     delete_conversation_file,
@@ -535,7 +536,7 @@ async def get_conversation_messages(
             MessageOut(
                 id=message_id,
                 role=msg["role"],
-                content=msg["content"],
+                content=displayed_message(msg["content"]) if msg["role"] == "user" else msg["content"],
                 thinking=msg.get("thinking", ""),
                 status=msg.get("status", "complete"),
                 response_duration_ms=msg.get("response_duration_ms"),

@@ -31,7 +31,8 @@ from app.agent.llm_client import LLMClient
 from app.agent.local_models import LocalModelError
 from app.agent.database import get_db
 from app.agent.runtime_paths import RUNTIME_DIR
-from app.agent.response_attachments import resolve_attachment_record, revalidate_attachment_path
+from app.agent.upload_files import delete_conversation
+from app.agent.response_attachments import SCREEN_SNAPSHOT, resolve_attachment_record, revalidate_attachment_path
 from app.agent.run_context import current_control_session_id, current_principal_id
 from app.agent.harness.context_protection import protected_failure_ranges
 from app.agent.harness.context_budget import ContextBudgetExceeded, input_budget
@@ -85,8 +86,8 @@ def create_conversation_file(conversation_id: str, title: str, workspace_dir: st
 
 
 def delete_conversation_file(conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
-    """Delete a conversation. Returns True if it existed."""
-    return get_db().delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
+    """Delete a conversation and its uploaded files. Returns True if it existed."""
+    return delete_conversation(get_db(), conversation_id, discard_stopped_runs=discard_stopped_runs)
 
 
 # ── MemoryManager ─────────────────────────────────────────────────────────────
@@ -126,6 +127,8 @@ class MemoryManager:
             )
             if record is None or not record.mime_type.startswith("image/"):
                 continue
+            if record.kind == SCREEN_SNAPSHOT or reference.get("kind") == SCREEN_SNAPSHOT:
+                continue  # Shared with its own message only.
             path = revalidate_attachment_path(record.path)
             if path is not None:
                 images.append({"path": str(path), "mime_type": record.mime_type})
@@ -679,7 +682,7 @@ class MemoryManager:
     def delete(self, conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
         """Delete conversation from memory and database."""
         found_memory = conversation_id in self._active_states
-        found_db = self._db.delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
+        found_db = delete_conversation(self._db, conversation_id, discard_stopped_runs=discard_stopped_runs)
         if found_memory:
             del self._active_states[conversation_id]
         return found_memory or found_db

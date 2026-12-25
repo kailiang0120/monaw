@@ -92,6 +92,8 @@ def _required_scope(method: str, path: str) -> str:
     # Deliberately absent from ALL_SCOPES and ordinary renderer/development tokens.
     if path.startswith("/api/settings/mcp-credentials"):
         return "mcp:credentials"
+    if path.startswith("/api/screen/snapshot"):
+        return "screen:capture"  # Only the desktop app's main process, after a click in the mascot.
     if path.startswith("/api/settings") or path.startswith("/api/openai-account"):
         return "settings:read" if method == "GET" else "settings:write"
     if path.startswith("/api/skills"):

@@ -1,9 +1,23 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from './desktop'
+
+async function screenshotThemes(page: Page, name: string) {
+  const scheme = page.locator('meta[name="color-scheme"]')
+  const before = await scheme.getAttribute('content')
+  for (const theme of ['light', 'dark', before!]) {
+    await scheme.evaluate((element, value) => element.setAttribute('content', value), theme)
+    if (theme !== before || theme === 'dark') await page.screenshot({ path: `test-results/companion-ui/${name}-${theme}.png`, animations: 'disabled' })
+  }
+}
 
 test('companion shares a reviewed snapshot, persists chat, hands off and closes without quitting', async ({ desktop }, testInfo) => {
   const { app, page } = desktop
   try {
-    // Synthetic desktop content: this test never captures the operator's screen.
+    // Synthetic desktop content: this test never captures the operator's screen. On Windows the
+    // backend takes the picture, and the Python fixture draws it instead.
+    const captures = async () => process.platform === 'win32'
+      ? (await desktop.events()).filter(event => event.kind === 'screen_capture').length
+      : app.evaluate(({ desktopCapturer }) => (desktopCapturer as typeof desktopCapturer & { count: number }).count)
     await app.evaluate(({ desktopCapturer, screen, nativeImage }) => {
       const capture = desktopCapturer as typeof desktopCapturer & { count: number }
       capture.count = 0
@@ -20,17 +34,44 @@ test('companion shares a reviewed snapshot, persists chat, hands off and closes 
     await expect(companion.getByRole('button', { name: 'Talk to Monaw' })).toBeVisible()
     expect(await companion.evaluate(() => window.electronAPI?.isCompanion)).toBe(true)
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(2)
-    expect(await app.evaluate(({ desktopCapturer }) => (desktopCapturer as typeof desktopCapturer & { count: number }).count)).toBe(0)
+    expect(await captures()).toBe(0)
     await companion.getByRole('button', { name: 'Talk to Monaw' }).click()
     await expect(companion.getByRole('textbox', { name: 'Message Monaw' })).toBeVisible()
     await companion.screenshot({ path: testInfo.outputPath('companion-welcome.png') })
     await companion.getByRole('button', { name: 'Help with this screen' }).click()
+    await expect(companion.getByText(/in the cloud \(OpenAI/)).toBeVisible()
+    await screenshotThemes(companion, 'picker')
     await companion.getByRole('button', { name: 'Take snapshot' }).click()
     await expect(companion.getByAltText('Screen snapshot to review before sending')).toBeVisible()
     await companion.getByRole('button', { name: 'Review snapshot at full size' }).click()
     await expect(companion.getByRole('dialog', { name: 'Review screen snapshot' })).toBeVisible()
     await companion.getByRole('button', { name: 'Back to message' }).click()
     await companion.getByRole('textbox', { name: 'Message Monaw' }).fill('[e2e:recover] Explain this screen')
+    if (process.platform === 'win32') await expect(companion.getByText(/1 private window is hidden/)).toBeVisible()
+    await expect(companion.getByRole('checkbox', { name: /Let Monaw use tools/ })).not.toBeChecked()
+    await expect(companion.getByText(/Whole screen, sent at/)).toBeVisible()
+    await screenshotThemes(companion, 'review')
+    await companion.getByRole('button', { name: 'Send message' }).click()
+    // The fixture answers this way only when it is offered no tools.
+    await expect(companion.getByText('Fixture auxiliary response')).toBeVisible()
+    await expect(companion.getByText(/Answered from the screenshot only/)).toBeVisible()
+    // The same picture again, this time with tools allowed for the request.
+    await companion.getByRole('button', { name: 'Share the last snapshot again' }).click()
+    // Only a part of it: that part keeps its own pixels instead of being made smaller.
+    await companion.getByRole('button', { name: 'Choose an area' }).click()
+    const review = companion.getByRole('dialog', { name: 'Review screen snapshot' })
+    await review.getByRole('button', { name: 'Choose an area' }).click()
+    const surface = (await review.getByRole('group', { name: 'Area to share' }).boundingBox())!
+    await companion.mouse.move(surface.x + surface.width * 0.1, surface.y + surface.height * 0.1)
+    await companion.mouse.down()
+    await companion.mouse.move(surface.x + surface.width * 0.4, surface.y + surface.height * 0.4, { steps: 4 })
+    await companion.mouse.up()
+    await screenshotThemes(companion, 'area')
+    await review.getByRole('button', { name: 'Use this area' }).click()
+    await review.getByRole('button', { name: 'Back to message' }).click()
+    await expect(companion.getByText(/Part of the screen, sent at \d+ × \d+/)).toBeVisible()
+    await companion.getByRole('checkbox', { name: /Let Monaw use tools/ }).check()
+    await companion.getByRole('textbox', { name: 'Message Monaw' }).fill('[e2e:recover] Look into it')
     await companion.getByRole('button', { name: 'Send message' }).click()
     await expect(companion.getByText('Fixture recover completed.')).toBeVisible()
     await expect(companion.getByRole('textbox', { name: 'Message Monaw' })).toBeEnabled()
@@ -40,6 +81,19 @@ test('companion shares a reviewed snapshot, persists chat, hands off and closes 
     expect(conversation).toBeTruthy()
     const messages = (await desktop.api(`/api/conversations/${conversation.id}/messages`)).data
     expect(JSON.stringify(messages)).toContain('screen-snapshot.png')
+    if (process.platform === 'win32') {
+      const events = await desktop.events()
+      const [, , width, height] = events.find(event => event.kind === 'screen_capture')!.bounds as number[]
+      const sent = events.filter(event => event.kind === 'pictures_sent').map(event => event.sizes as number[][])
+      // One picture per message that shared one, and none left over from the message before.
+      expect(sent.every(sizes => sizes.length === 1)).toBe(true)
+      const [whole, part] = [sent[0][0], sent[sent.length - 1][0]]
+      expect(whole[0] * whole[1]).toBeLessThanOrEqual(1024 * 576)
+      expect(whole[0] / whole[1]).toBeCloseTo(width / height, 1)
+      expect(Math.abs(part[0] - width * 0.3)).toBeLessThan(width * 0.02)
+      expect(part[0] * part[1]).toBeLessThanOrEqual(1024 * 576)
+    }
+    expect(messages.messages[0].content).toBe('[e2e:recover] Explain this screen')
     await companion.getByRole('button', { name: 'Open full Monaw' }).click()
     await expect(page.getByText('Fixture recover completed.', { exact: true })).toBeVisible()
     await companion.getByRole('button', { name: 'Close companion and return to Monaw' }).click()
@@ -48,7 +102,7 @@ test('companion shares a reviewed snapshot, persists chat, hands off and closes 
     await page.getByRole('button', { name: 'Open mascot companion' }).click()
     await expect(companion.getByText('Fixture recover completed.')).toBeVisible()
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(2)
-    expect(await app.evaluate(({ desktopCapturer }) => (desktopCapturer as typeof desktopCapturer & { count: number }).count)).toBe(1)
+    expect(await captures()).toBe(1)
     // Stop is a backend command, not merely disconnecting the companion's stream.
     await companion.getByRole('button', { name: 'New companion chat' }).click()
     await companion.getByRole('textbox', { name: 'Message Monaw' }).fill('[e2e:stream]')

@@ -210,7 +210,9 @@ events, the API returns `410 events_expired`; Monaw reloads the atomic Run
 snapshot and operation list. That restores the current status and operation
 timeline, though older intermediate state changes may be gone.
 
-Deleting a conversation removes its Run, operation, and event rows. Monaw
+Deleting a conversation removes its messages, the files and screenshots uploaded to
+it, and its Run, operation, and event rows. An upload that another conversation
+still uses is kept. Your original files are not touched. Monaw
 returns `409` while the conversation has an active, paused, interrupted, or
 `needs_review` Run, or an unresolved operation. Stop or resolve it before
 deleting the conversation so recovery evidence is not lost. After deletion,
@@ -228,6 +230,10 @@ workspace files, saved settings or credentials, or file-mutation snapshots.
 Deleting the `.monaw` folder manually also removes snapshots and any older
 workspace stored inside it. It does not remove `Documents\monaw` or selected
 project folders outside `.monaw`.
+
+Files from conversations deleted by earlier versions, and uploads that were never
+sent, are not removed automatically. **Settings > Storage** lists them under
+**Uploads no chat uses**, where you can delete them.
 
 ## Retention And Full Local Deletion
 

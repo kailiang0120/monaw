@@ -64,6 +64,13 @@ class FixtureProvider:
         from app.agent.llm_client import LLMResponse, ToolCallRequest
         from app.agent.run_context import current_conversation_id
 
+        # The bytes every real provider request is built from, so the test sees the true width and height.
+        from app.agent.llm_provider_requests import image_payloads_for_message
+        pictures = [image["data"] for message in messages for image in image_payloads_for_message(message, True)]
+        if pictures:
+            import io
+            from PIL import Image
+            record("pictures_sent", sizes=[list(Image.open(io.BytesIO(data)).size) for data in pictures])
         if not tools:
             return LLMResponse(content="Fixture auxiliary response")
         markers = re.findall(r"\[e2e:([a-z-]+)\]", json.dumps(messages))
@@ -236,6 +243,16 @@ def install() -> None:
                 # open Explorer or Chrome while exercising the Copy button.
                 module._open_folder = lambda _folder: False
                 module._open_extensions_page = lambda: False
+            elif module.__name__ == "app.skills.computer_use.screen_snapshot":
+                # Never read the operator's screen: a drawn picture with one private window on it.
+                def grab(bounds):
+                    from PIL import Image, ImageDraw
+                    record("screen_capture", bounds=list(bounds))
+                    picture = Image.new("RGB", (bounds[2], bounds[3]), (236, 238, 242))
+                    ImageDraw.Draw(picture).rectangle((bounds[2] // 10, bounds[3] // 8, bounds[2] // 2, bounds[3] // 2), fill=(90, 130, 190))
+                    return picture, (bounds[0], bounds[1])
+                module._grab_display = grab
+                module.blocked_window_rects = lambda: [(0, 0, 400, 300)]
             else:
                 original_now = module._utc_now
                 module._utc_now = lambda: original_now() + timedelta(seconds=float(
@@ -255,7 +272,8 @@ def install() -> None:
 
     class FixtureImports(importlib.abc.MetaPathFinder):
         def find_spec(self, fullname, path, target=None):
-            if fullname not in {"app.agent.llm_provider_adapters", "app.agent.runtime", "app.agent.scheduler", "app.api.routes.diagnostics"}:
+            if fullname not in {"app.agent.llm_provider_adapters", "app.agent.runtime", "app.agent.scheduler", "app.api.routes.diagnostics",
+                                "app.skills.computer_use.screen_snapshot"}:
                 return None
             spec = importlib.machinery.PathFinder.find_spec(fullname, path)
             if spec is not None and spec.loader is not None:

@@ -189,6 +189,10 @@ export interface UploadedAttachment {
   height?: number
   conversation_id?: string
   expires_at?: number | null
+  /** A screen snapshot is shared with its own message only, and with one destination. */
+  kind?: '' | 'screen_snapshot'
+  shared_with?: string
+  allow_tools?: boolean
 }
 
 export interface SavedMessage {

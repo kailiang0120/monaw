@@ -583,6 +583,8 @@ app.whenReady().then(async () => {
     useDevServer, assertTrusted: assertTrustedIpcSender, trustedUrl: isTrustedRendererUrl,
     openExternal: openExternalUrl, quitting: () => appQuitting, quit: () => app.quit(),
     hideMain: () => mainWindow?.hide(),
+    // The backend applies the same hidden-window list as the agent's screenshots. It finds windows only on Windows.
+    captureDisplay: process.platform === 'win32' ? captureDisplayWithoutPrivateWindows : null,
     showMain: conversationId => {
       // Without a conversation, keep any handoff the main window has not acknowledged yet.
       if (conversationId) companionHandoff = conversationId
@@ -695,6 +697,39 @@ async function getMcpCredentialService() {
     }))
   }
   return mcpCredentialService
+}
+
+function captureDisplayWithoutPrivateWindows(displayId) {
+  const display = screen.getAllDisplays().find((item) => String(item.id) === displayId)
+  if (!display) return Promise.reject(new Error('Choose an available display'))
+  const bounds = screen.dipToScreenRect(null, display.bounds)
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(bounds), 'utf8')
+    // This scope never appears in control:get-session, so a page cannot take a picture by itself.
+    const session = mintControlSession(CONTROL_SECRET, CONTROL_SESSION_ID, undefined, ['screen:capture'])
+    const request = http.request(`${BACKEND_BASE_URL}/api/screen/snapshot`, {
+      method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json',
+        'Content-Length': String(body.length) },
+    }, (response) => {
+      const chunks = []
+      let size = 0
+      response.on('data', (chunk) => {
+        size += chunk.length
+        if (size > 96 * 1024 * 1024) request.destroy(new Error('The snapshot is too large'))
+        else chunks.push(chunk)
+      })
+      response.on('end', () => {
+        try {
+          const result = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          if (response.statusCode !== 200) throw new Error(result.message || 'Screen capture failed. Try again.')
+          resolve({ dataUrl: result.data_url, hiddenWindows: result.hidden_windows })
+        } catch (error) { reject(error instanceof SyntaxError ? new Error('Screen capture failed. Try again.') : error) }
+      })
+    })
+    request.setTimeout(20_000, () => request.destroy(new Error('Screen capture took too long. Try again.')))
+    request.on('error', reject)
+    request.end(body)
+  })
 }
 
 function requestMcpBackend(method, suffix, payload) {

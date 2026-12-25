@@ -263,6 +263,7 @@ export function Sidebar({
                 onClick={() => onDelete(c.id)}
                 className="sidebar-row-action sidebar-row-action--reveal sidebar-row-action--danger"
                 aria-label={`Delete ${c.title}`}
+                title="Delete chat and the files uploaded to it"
                 disabled={Boolean(feedback?.pending)}
               >
                 <Icon name="delete" size={13} />

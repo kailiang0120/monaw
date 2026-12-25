@@ -6,9 +6,36 @@ The companion keeps Monaw available as a small mascot above your other windows. 
 
 Type a question and press **Send**, or press Enter. Shift+Enter inserts a new line. The companion uses the same selected model, default workspace, permissions, and task runtime as the full application. A model connection must already be configured in Monaw.
 
-**Help with this screen** opens a display selector. Choose a display, then **Take snapshot**. Monaw briefly hides the companion while capturing the display. The preview includes its capture time; remove it with **Remove screen snapshot** or send it with your question. A snapshot describes that moment, rather than a live view. Capture again when the screen changes.
+**Help with this screen** opens a display selector that names the model and whether it runs on this computer or in the cloud. If that model cannot read pictures, or its server is offline, Monaw says so before taking anything. It never switches to another model by itself.
 
-Capturing does not upload the image. **Send** uploads the selected snapshot to Monaw's local attachment store and submits it with the question to the configured model provider. Check the preview for private information before sending. Removing the preview, collapsing the bubble, or hiding the companion discards the unsent image from the companion. Sent attachments follow the normal conversation storage and retention rules.
+Choose a display, then **Take snapshot**. Nothing is uploaded at this point. The preview is the exact picture that would be sent. Check it for private information; a snapshot shows one moment, so take another when the screen changes.
+
+| Choice | What it does |
+| --- | --- |
+| **Choose an area** | Sends only the part you drag over, with its original detail where it fits. This is the best way to share small text, and usually uses fewer tokens than the whole screen. With the keyboard, use the arrow keys to move the area and Shift with the arrow keys to resize it. |
+| **Sharper** | Sends a larger picture for this question only. It may use more tokens. |
+| **Let Monaw use tools for this request** | Off by default: Monaw only looks at the picture and answers. When on, tools follow your usual permissions and approvals. |
+
+**Send** checks the model again, stores the picture with the conversation, and sends it with your question. Later questions do not send it again; choose **Share the last snapshot again** when you want that. If sending fails, your question and the picture are kept for another try. Removing the preview, collapsing the bubble, or closing the mascot discards an unsent picture. Deleting the conversation deletes its pictures and other uploads from this computer. What a cloud provider already received follows that provider's rules.
+
+### Windows Monaw hides
+
+On Windows, Monaw blacks out windows of password managers and terminals it recognizes, for its own agent and for the mascot, before the picture is made smaller. The preview says how many were hidden. The list cannot recognize everything: a bank page, a private message, or a password shown in a browser looks like any other window, so check the preview. On other systems Monaw cannot find these windows and the preview says so.
+
+### Picture size
+
+Models charge for width and height, not file size, so Monaw makes pictures smaller before sending them and never enlarges them.
+
+| Picture | Most pixels sent |
+| --- | --- |
+| Whole screen or area from the mascot | 1024 × 576 |
+| The same with **Sharper** | 1600 × 1000 |
+| Window or web page the agent captures | 1280 × 800, or 1600 × 1000 when you ask for more detail |
+| Any other image, including photos you attach | 1600 × 1000 for the model; your file is unchanged |
+
+These are pixel totals, so a wide or tall picture keeps its shape; no side is longer than 2,048. Text of ordinary size on a whole-screen picture is often unreadable to a model, and Monaw says so in the preview.
+
+The saving depends on the model. Models that charge by area use fewer tokens. Gemini 3 and later use a fixed amount per image whatever its size, and some older models have a minimum, so a smaller picture saves little or nothing there. The usage Monaw shows for images before a reply is an estimate from each provider's published rules.
 
 There is no background recording or automatic screen-analysis loop. This first version does not start at login, listen for speech, or monitor screen changes. If you ask Monaw to perform a task, its existing browser and computer-use tools remain governed by your configured permissions.
 
@@ -33,10 +60,10 @@ The mascot remains within a display's usable area when opening or collapsing its
 ## Development and validation
 
 - `frontend/electron/companion.cjs` owns the window, tray, display selection, capture, and validated IPC handlers.
-- `frontend/src/features/companion/Companion.tsx` owns the compact chat and unsent snapshot preview. It uses the existing authenticated uploads, chat stream, and Stop APIs.
+- `frontend/src/features/companion/Companion.tsx` owns the compact chat and unsent snapshot preview; `snapshotPicture.ts` makes the picture that is sent. `backend/app/agent/image_budget.py` limits every image again before a model request. It uses the existing authenticated uploads, chat stream, and Stop APIs.
 - The preload exposes fixed companion operations. IPC validates both renderer identity and the companion window for capture operations. No filesystem paths, arbitrary capture options, or continuous capture streams are exposed.
 - Electron unit tests cover window bounds, tray recovery, sender checks, failed captures, overlapping requests, and hiding during capture. Renderer tests cover delayed uploads, removal, duplicate-send prevention, stop confirmation, and task handoff.
-- `e2e/companion.spec.ts` exercises the real Electron/preload/backend flow with the controlled model provider and a synthetic screen image, including backend Stop, approval handoff, and Quit cleanup. It never captures the test operator's desktop.
+- `e2e/companion.spec.ts` exercises the real Electron/preload/backend flow with the controlled model provider and a synthetic screen image, including the width and height really sent to the model, backend Stop, approval handoff, and Quit cleanup. It never captures the test operator's desktop.
 
 Before a Windows release, also check real capture on multiple displays with mixed DPI, dragging and transparency, tray restoration, screen-recording restrictions, and a real vision-capable provider. Linux development checks do not establish Windows behavior.
 

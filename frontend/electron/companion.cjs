@@ -1,4 +1,6 @@
 // One opt-in companion per process. Screenshots stay in renderer memory until Send.
+// `captureDisplay` returns a picture with private windows already hidden; without it
+// (systems where Monaw cannot find them) the picture is taken here, and says so.
 const path = require('node:path')
 const { windowOpenTarget } = require('./navigation-policy')
 
@@ -12,7 +14,7 @@ function clampBounds(bounds, workArea) {
 
 function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray, Menu,
   icon, preload, backendBaseUrl, useDevServer, assertTrusted, trustedUrl, openExternal,
-  showMain, hideMain, quitting, quit }) {
+  showMain, hideMain, quitting, quit, captureDisplay = null }) {
   let window = null
   let tray = null
   let expanded = false
@@ -82,6 +84,15 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     ]))
     tray.on('click', () => { void show().catch(() => showMain('')) })
   }
+  async function captureUnfiltered(displayId) {
+    const { size, scaleFactor = 1 } = screen.getAllDisplays().find(item => String(item.id) === displayId) ?? {}
+    // Full size, so the user can share a readable part. The page makes the smaller picture that is sent.
+    const thumbnailSize = size ? { width: Math.round(size.width * scaleFactor), height: Math.round(size.height * scaleFactor) } : { width: 1600, height: 1000 }
+    const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize, fetchWindowIcons: false })
+    const source = sources.find(item => item.display_id === displayId)
+    if (!source || source.thumbnail.isEmpty()) throw new Error('Screen capture unavailable. Check your system screen-recording permission and try again.')
+    return { dataUrl: source.thumbnail.toDataURL(), hiddenWindows: null }
+  }
   function companionSender(event) {
     assertTrusted(event)
     if (!alive() || event.sender.id !== window.webContents.id) throw new Error('Companion window required')
@@ -118,11 +129,9 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     try {
       // Give the compositor time to remove the companion from the snapshot.
       await new Promise(resolve => setTimeout(resolve, 180))
-      const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1600, height: 1000 }, fetchWindowIcons: false })
-      const source = sources.find(item => item.display_id === displayId)
-      if (!source || source.thumbnail.isEmpty()) throw new Error('Screen capture unavailable. Check your system screen-recording permission and try again.')
+      const shot = captureDisplay ? await captureDisplay(displayId) : await captureUnfiltered(displayId)
       if (!alive() || visibilityRevision !== revision) throw new Error('Capture cancelled')
-      return { dataUrl: source.thumbnail.toDataURL(), displayId, capturedAt: new Date().toISOString() }
+      return { ...shot, displayId, capturedAt: new Date().toISOString() }
     } finally {
       capturing = false
       if (!own.isDestroyed() && visible && visibilityRevision === revision) { own.show(); own.focus() }

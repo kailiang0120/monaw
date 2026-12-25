@@ -54,9 +54,15 @@ from app.agent.harness.response_policy import TurnResponsePolicy
 from app.agent.harness.user_input import REQUEST_USER_INPUT, USER_INPUT_TOOL, user_input_prompt
 from app.agent.harness.task_tools import TASK_PROTOCOL, TaskToolRegistry
 from app.agent.harness.essential_tools import EssentialToolRegistry
-from app.agent.harness.tool_modes import CHAT_ONLY_PROMPT, context_hint, turn_tool_mode, unread_images_notice
+from app.agent.harness.tool_modes import (
+    CHAT_ONLY_PROMPT, NoToolRegistry, context_hint, turn_tool_mode, unread_images_notice,
+)
 from app.agent.harness.context_budget import ContextBudgetExceeded
 from app.agent.local_models import LocalModelError
+from app.agent.screen_snapshots import (
+    LOOK_ONLY_NOTICE, SCREENSHOT_PROMPT, ScreenshotNotSent, look_only, require_sendable, saved_screen_snapshots,
+    screen_snapshots,
+)
 from app.agent.ui_events import publish_ui_event
 from app.agent.durable.turn_run import register_active_lifecycle, unregister_active_lifecycle
 from app.agent.durable.models import is_safe_identifier, sanitize_public_evidence
@@ -437,11 +443,33 @@ class TurnLoop:
                 tool_mode, chat_only_notice = turn_tool_mode(self.llm_client, _base_prompt, self.registry)
                 if self.llm_client.local_status() != shown_status:
                     publish_ui_event("model_catalog.changed")
+            from app.agent.database import get_db
+
+            shared_screen = (
+                saved_screen_snapshots(get_db(), str(getattr(lifecycle.durable_run, "run_id", "") or ""))
+                if lifecycle.is_continuation else screen_snapshots(attachments)
+            )
+            if shared_screen:
+                try:
+                    require_sendable(self.llm_client, shared_screen)
+                except ScreenshotNotSent as exc:
+                    final_text = str(exc)
+                    _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", exc.reason_code),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                if look_only(shared_screen):
+                    # What is on the screen must not be able to start anything.
+                    tool_mode, chat_only_notice = "chat", LOOK_ONLY_NOTICE
             open_task_progress = getattr(self.memory, "open_task_progress", None)
             # The saved task plan needs its own tool. Without it, a turn neither starts nor completes a task.
-            if tool_mode == "essential":
+            if chat_only_notice:
+                tool_runner.registry = NoToolRegistry()
+            elif tool_mode == "essential":
                 tool_runner.registry = EssentialToolRegistry(self.registry, self.llm_client.context_token_limit)
-            elif callable(open_task_progress) and not chat_only_notice:
+            elif callable(open_task_progress):
                 task_progress = open_task_progress(
                     conversation_id, message, selected_workspace_dir(), continuation=lifecycle.is_continuation,
                 )
@@ -490,6 +518,8 @@ class TurnLoop:
                     base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
                     base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
+                if shared_screen:
+                    base_prompt = f"{base_prompt}\n\n{SCREENSHOT_PROMPT}" if base_prompt else SCREENSHOT_PROMPT
                 if chat_only_notice:
                     return f"{base_prompt}\n\n{CHAT_ONLY_PROMPT}" if base_prompt else CHAT_ONLY_PROMPT
                 if tool_mode == "essential":
@@ -521,7 +551,7 @@ class TurnLoop:
                 if steering is not None and checkpoint_ids:
                     steering.user_message_id = checkpoint_ids[0]
             initial_message = {"role": "user", "content": message}
-            initial_images = attachment_image_payloads(attachments)
+            initial_images = attachment_image_payloads(shared_screen if lifecycle.is_continuation else attachments)
             if initial_images:
                 initial_message["images"] = initial_images
                 initial_message["ephemeral"] = True
@@ -617,7 +647,7 @@ class TurnLoop:
                     effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
                     # The user recorded these steps, so they may use tools this model is not offered.
                     model_registry = tool_runner.registry
-                    if tool_mode == "essential":
+                    if tool_mode != "full":
                         tool_runner.registry = self.registry
                     try:
                         replay = await replay_in_turn(book, effective_parameters, tool_runner)

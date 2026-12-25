@@ -47,6 +47,10 @@ class AttachmentRef(BaseModel):
     height: int | None = Field(default=None, ge=1)
     conversation_id: str = ""
     expires_at: int | None = None
+    # A screenshot shared from the mascot goes with one message, to one destination.
+    kind: Literal["", "screen_snapshot"] = ""
+    shared_with: str = ""
+    allow_tools: bool = False
 
 
 class ChatSteerRequest(BaseModel):
@@ -85,6 +89,11 @@ class AttachmentUploadRequest(BaseModel):
     data_base64: str = Field(..., min_length=1)
     mime_type: str = ""
     conversation_id: Optional[str] = None
+    kind: Literal["", "screen_snapshot"] = ""
+    # The destination shown to the user (`key` from /api/screen/destination). Required for a screenshot.
+    shared_with: str = Field("", max_length=2048)
+    # Whether the reply to this screenshot may use tools. Approvals still apply.
+    allow_tools: bool = False
 
     @field_validator("conversation_id")
     @classmethod
@@ -94,6 +103,46 @@ class AttachmentUploadRequest(BaseModel):
                 "conversation_id must be 1-64 alphanumeric characters, hyphens, or underscores"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_screenshot(self):
+        if self.kind and not (self.shared_with and self.mime_type.startswith("image/")):
+            raise ValueError("A screenshot must be an image and name the destination it was shared with")
+        if not self.kind and (self.shared_with or self.allow_tools):
+            raise ValueError("shared_with and allow_tools apply only to a screenshot")
+        return self
+
+
+class ScreenSnapshotRequest(BaseModel):
+    """Bounds of one display in physical pixels."""
+
+    x: int = Field(..., ge=-100_000, le=100_000)
+    y: int = Field(..., ge=-100_000, le=100_000)
+    width: int = Field(..., ge=1, le=100_000)
+    height: int = Field(..., ge=1, le=100_000)
+
+
+class ScreenSnapshotOut(BaseModel):
+    data_url: str
+    width: int
+    height: int
+    # Windows blacked out because their app can show passwords or commands.
+    hidden_windows: int
+
+
+class ScreenDestinationOut(BaseModel):
+    key: str
+    provider: str
+    connection: str
+    model: str
+    model_label: str
+    local: bool
+    # The other computer that runs a local model, or "" for this one and for cloud models.
+    host: str
+    # Whether this model can use Monaw's tools at all.
+    tools: bool
+    # Why a screenshot cannot be sent now, or "".
+    problem: str
 
 
 class AttachmentUploadResponse(AttachmentRef):

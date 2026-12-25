@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 const { createCompanion, clampBounds } = require('./companion.cjs')
 
-function fixture({ capture, load, icon = 'icon.png', quitting = () => false } = {}) {
+function fixture({ capture, load, icon = 'icon.png', quitting = () => false, captureDisplay } = {}) {
   const windows = [], handlers = {}, trays = [], main = []
   const screen = Object.assign(new EventEmitter(), {
     getAllDisplays: () => [{ id: 7, workArea: { x: -1000, y: 0, width: 1000, height: 800 } }],
@@ -46,7 +46,7 @@ function fixture({ capture, load, icon = 'icon.png', quitting = () => false } = 
     backendBaseUrl: 'http://127.0.0.1:8435', useDevServer: false,
     assertTrusted: e => { if (!e?.trusted) throw new Error('Untrusted') },
     trustedUrl: url => url.startsWith('file:'), openExternal: url => { main.push(url) },
-    showMain: id => main.push(id), hideMain: () => main.push('hidden'), quitting, quit: () => main.push('quit') })
+    showMain: id => main.push(id), hideMain: () => main.push('hidden'), quitting, quit: () => main.push('quit'), captureDisplay })
   const event = () => ({ trusted: true, sender: { id: windows[0]?.webContents.id ?? 1 } })
   return { controller, handlers, windows, trays, screen, main, event, captures: () => captures }
 }
@@ -175,4 +175,26 @@ test('load or tray failure leaves the main app reachable', async () => {
   const missingIcon = fixture({ icon: '' })
   await assert.rejects(missingIcon.handlers['companion:show'](missingIcon.event()), /icon/)
   assert.equal(missingIcon.windows.length, 0)
+})
+
+test('a system that can find private windows takes the picture there and never falls back to an unfiltered one', async () => {
+  let fail = false
+  const f = fixture({ captureDisplay: async id => {
+    assert.equal(id, '7'); assert.equal(f.windows[0].visible, false)
+    if (fail) throw new Error('Could not hide private windows')
+    return { dataUrl: 'data:image/png;base64,safe', hiddenWindows: 2 }
+  } })
+  await f.handlers['companion:show'](f.event())
+  const shot = await f.handlers['companion:capture'](f.event(), '7')
+  assert.deepEqual([shot.dataUrl, shot.hiddenWindows, shot.displayId], ['data:image/png;base64,safe', 2, '7'])
+  fail = true
+  await assert.rejects(f.handlers['companion:capture'](f.event(), '7'), /Could not hide/)
+  assert.equal(f.windows[0].visible, true)
+  assert.equal(f.captures(), 0)
+})
+
+test('without that ability the picture says that nothing was hidden', async () => {
+  const f = fixture()
+  await f.handlers['companion:show'](f.event())
+  assert.equal((await f.handlers['companion:capture'](f.event(), '7')).hiddenWindows, null)
 })

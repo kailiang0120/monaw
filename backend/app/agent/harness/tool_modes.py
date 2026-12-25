@@ -15,6 +15,7 @@ from app.agent.context_usage import DEFAULT_COMPACTION_RATIO, count_text_tokens,
 from app.agent.harness.essential_tools import EssentialToolRegistry
 from app.agent.harness.task_tools import TASK_PROTOCOL
 from app.agent.local_models import FULL_TOOLS_CONTEXT_TOKENS, remember_mode_context
+from app.agent.tool_registry import ToolRegistry
 from app.agent.turn_text import completion_protocol_prompt
 
 # Full instructions and tool schemas may use this share of the input space; the rest
@@ -31,6 +32,13 @@ CHAT_ONLY_PROMPT = (
     "you cannot take.\n"
     "Reply to the user directly."
 )
+
+
+class NoToolRegistry(ToolRegistry):
+    """The tools of a reply that has none, so a model that names one anyway cannot run it."""
+
+    def explain_missing(self, name: str) -> str:
+        return f"'{name}' was not run: tools are off for this reply. Answer the user without it."
 
 
 def _is_local(client) -> bool:
@@ -106,7 +114,7 @@ def turn_tool_mode(client, prompt: Callable[..., str], registry) -> tuple[str, s
 
 
 def unread_images_notice(client, images: list[dict] | None) -> str:
-    if not images or not _is_local(client) or client.supports_vision:
+    if not images or getattr(client, "supports_vision", True):
         return ""
     return f"{client.model_name} can't read images, so the attached image was not included."
 

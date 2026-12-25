@@ -229,3 +229,15 @@ def test_estimates_follow_each_providers_published_rule(tmp_path, model, before,
     assert estimate_image_tokens({"data": raw.getvalue()}, llm_client=client) == before
     shrink_file(path, WINDOW_PIXELS)
     assert estimate_image_tokens({"path": str(path)}, llm_client=client) == after
+
+
+def test_the_model_is_told_when_an_attached_picture_was_made_smaller(tmp_path):
+    from app.agent.message_attachments import displayed_message, message_with_attachments
+
+    large, small = tmp_path / "large.png", tmp_path / "small.png"
+    Image.new("RGB", (3840, 2160)).save(large)
+    Image.new("RGB", (640, 480)).save(small)
+    files = [{"id": path.stem, "name": path.name, "mime_type": "image/png", "path": str(path)} for path in (large, small)]
+    text = message_with_attachments("Read this", files)
+    assert text.count("shown to you at 1686 x 948 instead of 3840 x 2160") == 1
+    assert displayed_message(text) == "Read this"

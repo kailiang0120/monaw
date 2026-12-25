@@ -133,6 +133,8 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/scheduled-tasks/{task_id}/run` | `agent:run` | `RunNowResponse` |
 | `GET` | `/api/scheduled-tasks/{task_id}/runs` | `agent:run` | `list` |
 | `POST` | `/api/scheduled-tasks/{task_id}/runs/{run_id}/notification/retry` | `agent:run` | `dict` |
+| `GET` | `/api/screen/destination` | `agent:run` | `ScreenDestinationOut` |
+| `POST` | `/api/screen/snapshot` | `screen:capture` | `ScreenSnapshotOut` |
 | `GET` | `/api/settings` | `settings:read` | `AgentSettingsPayload` |
 | `PUT` | `/api/settings` | `settings:write` | `AgentSettingsPayload` |
 | `GET` | `/api/settings/allowlisted-apps` | `settings:read` | `list` |
@@ -159,6 +161,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/skills/install` | `settings:write` | `SkillInstallResult` |
 | `POST` | `/api/speech-to-text/transcribe` | `agent:run` | `SpeechToTextTranscriptionResponse` |
 | `POST` | `/api/uploads` | `agent:run` | `AttachmentUploadResponse` |
+| `DELETE` | `/api/uploads/{upload_id}` | `agent:run` | `OkResponse` |
 | `GET` | `/health` | `unauthenticated` | `stream/file/none` |
 
 ## Run and recovery routes

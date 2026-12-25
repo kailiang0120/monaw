@@ -21,7 +21,7 @@ declare global {
       expandCompanion?: (expanded: boolean) => Promise<boolean>
       openMainFromCompanion?: (conversationId?: string) => Promise<boolean>
       companionDisplays?: () => Promise<Array<{ id: string; label: string }>>
-      captureCompanionScreen?: (displayId: string) => Promise<{ dataUrl: string; displayId: string; capturedAt: string }>
+      captureCompanionScreen?: (displayId: string) => Promise<{ dataUrl: string; displayId: string; capturedAt: string; hiddenWindows: number | null }>
       ackCompanionHandoff?: (id: string) => Promise<void>
       onCompanionHidden?: (listener: () => void) => () => void
       takeCompanionHandoff?: () => Promise<string>

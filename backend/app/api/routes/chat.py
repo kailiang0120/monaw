@@ -7,7 +7,9 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from app.agent.job_manager import cancel_job, create_job, get_job, list_jobs, run_job
+from app.agent.message_attachments import message_with_attachments
 from app.agent.response_attachments import runtime_attachment_from_ref
+from app.agent.screen_snapshots import ScreenshotNotSent, look_only, require_sendable, screen_snapshots
 from app.agent.settings_store import build_runtime_namespace, load_agent_settings
 from app.agent.steering import (
     InvalidInputReply,
@@ -25,31 +27,6 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-def _message_with_attachments(req: ChatRequest) -> str:
-    message = (req.message or "").strip()
-    if not req.attachments:
-        return message
-
-    lines = [
-        message,
-        "",
-        "Attached files are available for tool use by opaque handle:",
-    ]
-    for attachment in req.attachments:
-        details = [attachment.name]
-        if attachment.mime_type:
-            details.append(attachment.mime_type)
-        if attachment.size:
-            details.append(f"{attachment.size} bytes")
-        lines.append(f"- {' | '.join(details)}")
-        lines.append(f"  handle: attachment://{attachment.id}")
-    lines.append("")
-    lines.append(
-        "Use the attachment handle exactly as provided with filesystem tools when reading, analyzing, editing, or converting the attachment."
-    )
-    return "\n".join(lines).strip()
-
-
 def _runtime_attachments(req: ChatRequest, *, control_session_id: str, conversation_id: str) -> list[dict]:
     attachments: list[dict] = []
     for attachment in req.attachments:
@@ -63,6 +40,23 @@ def _runtime_attachments(req: ChatRequest, *, control_session_id: str, conversat
             raise HTTPException(status_code=404, detail=f"Attachment not found: {attachment.id}")
         attachments.append(runtime_attachment)
     return attachments
+
+
+async def _check_screenshot(req: ChatRequest, attachments: list[dict], merged) -> None:
+    """Refuse before anything is saved, so the user keeps the question and the picture."""
+    if not screen_snapshots(attachments):
+        return
+    if req.playbook_id and look_only(attachments):
+        raise HTTPException(status_code=422, detail="A playbook can't run on a message that only shares a screenshot.")
+    from app.agent.local_models import LocalModelError
+    from app.agent.runtime import get_runtime
+
+    client = get_runtime(merged).llm_client
+    try:
+        await client.prepare(load=False)
+        require_sendable(client, attachments)
+    except (LocalModelError, ScreenshotNotSent) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _prepare_conversation_workspace(req: ChatRequest, conv_id: str) -> None:
@@ -89,7 +83,6 @@ def _prepare_conversation_workspace(req: ChatRequest, conv_id: str) -> None:
 @router.post("/chat")
 async def chat(req: ChatRequest, request: Request):
     conv_id = req.conversation_id or str(uuid.uuid4())
-    message = _message_with_attachments(req)
     control_session_id = request.state.control_session.session_id
     owner_principal_id = request.state.control_session.profile_id or control_session_id
     runtime_attachments = _runtime_attachments(
@@ -97,6 +90,9 @@ async def chat(req: ChatRequest, request: Request):
         control_session_id=control_session_id,
         conversation_id=conv_id,
     )
+    message = message_with_attachments(req.message, runtime_attachments)
+    if runtime_attachments:
+        await _check_screenshot(req, runtime_attachments, build_runtime_namespace(settings, load_agent_settings(settings)))
     _prepare_conversation_workspace(req, conv_id)
 
     inbox = SteeringInbox(
@@ -236,15 +232,22 @@ async def steer_chat(body: ChatSteerRequest, request: Request):
     if inbox is None:
         raise HTTPException(status_code=409, detail="This turn is no longer running. Send the message as a new turn.")
     req = ChatRequest(message=body.message, conversation_id=inbox.conversation_id, attachments=body.attachments)
+
+    def resolve_attachments() -> list[dict]:
+        attachments = _runtime_attachments(req, control_session_id=session_id, conversation_id=inbox.conversation_id)
+        if screen_snapshots(attachments):
+            raise HTTPException(
+                status_code=409, detail="Wait for the current reply to finish, then share the screenshot.",
+            )
+        return attachments
+
     try:
         item = inbox.enqueue(SteeringMessage(
-            body.message_id, _message_with_attachments(req),
+            body.message_id, message_with_attachments(req.message, [item.model_dump() for item in req.attachments]),
             input_request_id=body.input_request_id,
             display_message=body.message,
             public_attachments=[attachment.model_dump() for attachment in body.attachments],
-        ), resolve_attachments=lambda: _runtime_attachments(
-            req, control_session_id=session_id, conversation_id=inbox.conversation_id,
-        ))
+        ), resolve_attachments=resolve_attachments)
     except InvalidInputReply as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
@@ -258,7 +261,6 @@ async def steer_chat(body: ChatSteerRequest, request: Request):
 async def create_chat_job(req: ChatRequest, request: Request):
     """Start a detached background job. Returns job_id immediately."""
     conv_id = req.conversation_id or str(uuid.uuid4())
-    message = _message_with_attachments(req)
     merged = build_runtime_namespace(settings, load_agent_settings(settings))
     control_session_id = request.state.control_session.session_id
     owner_principal_id = request.state.control_session.profile_id or control_session_id
@@ -267,6 +269,8 @@ async def create_chat_job(req: ChatRequest, request: Request):
         control_session_id=control_session_id,
         conversation_id=conv_id,
     )
+    message = message_with_attachments(req.message, runtime_attachments)
+    await _check_screenshot(req, runtime_attachments, merged)
     _prepare_conversation_workspace(req, conv_id)
     job = create_job(conv_id)
 

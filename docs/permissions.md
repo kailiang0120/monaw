@@ -183,6 +183,8 @@ Ticket statuses:
 
 The chat shows how a request ended: approved, rejected, timed out, or no longer waiting because the run stopped. A ticket nobody waits for any more is closed as `rejected` with `resolved_by` set to `system:no_longer_waiting`; approving it later does not run the action. When Monaw is in the background, a new request also shows a system notification if the operating system allows it.
 
+A screenshot shared from the [mascot](companion.md) is answered without tools unless you allow them for that request. Text inside a picture or web page never counts as your approval.
+
 Approval tickets are persisted as JSONL so pending and historical approvals survive restarts.
 
 Pending shell and MCP approvals fetch a separate **Action details** preview from `GET /api/approvals/{ticket_id}/preview`. It contains the exact command/script or structured parameters bound to that action, with known credentials and all explicit environment values hidden. The endpoint rechecks the pending status, expiry, principal, permission profile, payload integrity, and owning control session. Its response is not cached. Ordinary tool inputs, audit events, approval history, and support reports continue to omit private action parameters.
