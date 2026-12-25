@@ -405,6 +405,8 @@ export default function App() {
         if (affectsActiveConversation) void loadPendingAccessGrant()
         return
       }
+      // A turn learned what a local model can do now.
+      if (event.event === 'model_catalog.changed') window.dispatchEvent(new Event('monaw:model-catalog-changed'))
       if (event.event === 'usage.changed') {
         if (affectsActiveConversation) setUsageRefreshKey((value) => value + 1)
         return

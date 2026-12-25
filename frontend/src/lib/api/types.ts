@@ -86,7 +86,7 @@ export interface ScheduledTask {
   telegramChatId: string
   reuseConversation: boolean
   workspaceDir?: string
-  modelProvider?: '' | 'openai' | 'gemini' | 'codex'
+  modelProvider?: '' | ModelProvider
   modelName?: string
   modelReasoningEffort?: string
   lastRunAt: string
@@ -137,7 +137,7 @@ export interface ScheduledTaskInput {
   telegramChatId?: string
   reuseConversation?: boolean
   workspaceDir?: string
-  modelProvider?: '' | 'openai' | 'gemini' | 'codex'
+  modelProvider?: '' | ModelProvider
   modelName?: string
   modelReasoningEffort?: string
 }
@@ -196,6 +196,8 @@ export interface SavedMessage {
   thinking: string
   status?: 'complete' | 'paused' | 'error'
   response_duration_ms?: number | null
+  /** A limit that applied to this reply; absent or empty in older history. */
+  notice?: string
   attachments?: UploadedAttachment[]
   tool_calls: {
     id: number
@@ -584,10 +586,92 @@ export interface DataDeletionResult {
   deleted_at: string
 }
 
+/** Each model server the user added is its own connection, "local:<service id>". */
+export type LocalProvider = `local:${string}`
+export type ModelProvider = 'openai' | 'gemini' | 'codex' | LocalProvider
+
+/** full: every enabled tool; essential: find, read and edit files; chat: none. */
+export type LocalToolMode = 'full' | 'essential' | 'chat'
+
+/** "auto" uses what the server reports; 0 tokens uses its loaded context size. */
+export interface LocalModelOptions {
+  tool_mode: LocalToolMode
+  tools: 'auto' | 'on'
+  vision: 'auto' | 'on' | 'off'
+  context_tokens: number
+}
+
+export interface LocalService {
+  /** Never changes, so the default model, schedules and the saved key keep pointing here. */
+  id: string
+  name: string
+  base_url: string
+  models: string[]
+  options: Record<string, LocalModelOptions>
+}
+
+/** What a chat will use, after the server's report and the user's choices. */
+export interface LocalModelCapabilities {
+  tools: boolean
+  vision: boolean
+  context_tokens: number
+  context_known: boolean
+  /** The mode the user chose, and the one chats use as the backend decides it. */
+  chosen_mode: LocalToolMode
+  tool_mode: LocalToolMode
+  /** The context each mode's own instructions and tools need. */
+  full_context_tokens: number
+  essential_context_tokens: number
+  /** False until the server has been asked about this model. */
+  checked: boolean
+}
+
+/** Facts the server reports; null when it does not say. */
+export interface LocalModelInfo {
+  id: string
+  tools: boolean | null
+  vision: boolean | null
+  reasoning: boolean | null
+  context_tokens: number | null
+  max_context_tokens: number | null
+  /** Set when the server only forwards this model to another host. */
+  remote_host: string
+}
+
+export interface LocalModelTarget {
+  service_id: string
+  base_url: string
+  /** Omit to use the service's saved key, which is only sent to its saved address. */
+  api_key?: string
+}
+
+export interface LocalModelDiscovery {
+  ok: boolean
+  base_url: string
+  on_this_computer: boolean
+  server: string
+  lists_models: boolean
+  models: LocalModelInfo[]
+  error_code: string
+  error: string
+}
+
+export interface LocalModelTest {
+  ok: boolean
+  base_url: string
+  model: LocalModelInfo | null
+  capabilities: LocalModelCapabilities | null
+  tool_check: 'passed' | 'failed' | 'skipped'
+  tool_detail: string
+  duration_ms: number
+  error_code: string
+  error: string
+}
+
 export interface AgentSettings {
   permissions_config_path?: string
   llm: {
-    provider: 'openai' | 'gemini' | 'codex'
+    provider: ModelProvider
     model_name: string
     reasoning_effort: 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra'
     max_iterations_per_turn: number
@@ -596,7 +680,10 @@ export interface AgentSettings {
     /** Model tokens one chat message may use before the task pauses; 0 is no limit. */
     max_tokens_per_turn: number
     /** Model names the user added, by provider. */
-    custom_models?: Partial<Record<'openai' | 'gemini' | 'codex', string[]>>
+    custom_models?: Partial<Record<ModelProvider, string[]>>
+    /** The user's own model server and per-model choices. */
+    /** The user's own model servers. */
+    local_services: LocalService[]
   }
   speech_to_text: {
     provider: SpeechToTextProvider
@@ -681,6 +768,8 @@ export interface AgentSettings {
     has_google_key: boolean
     has_tavily_key: boolean
     has_keenable_key: boolean
+    /** IDs of the local services that have a saved key. */
+    local_services: string[]
     has_telegram_bot_token: boolean
     has_telegram_allowlist: boolean
   }
@@ -703,6 +792,11 @@ export interface ModelOptions {
     reasoning_efforts?: Record<string, Array<AgentSettings['llm']['reasoning_effort']>>
     /** "account" when the list came from the signed-in ChatGPT account. */
     source?: string
+    /** Local services only: whether the address is this computer, and its host otherwise. */
+    on_this_computer?: boolean
+    host?: string
+    /** Local connection only, by model. */
+    capabilities?: Record<string, LocalModelCapabilities>
   }>
 }
 
@@ -767,6 +861,8 @@ export interface SettingsUpdatePayload {
   google_api_key?: string
   tavily_api_key?: string
   keenable_api_key?: string
+  /** By service ID; '' removes the saved key. */
+  local_api_keys?: Record<string, string>
   telegram_bot_token?: string
   telegram_allowed_user_ids?: string
   telegram_allowed_chat_ids?: string

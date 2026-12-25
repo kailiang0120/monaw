@@ -156,7 +156,7 @@ def test_run_now_creates_conversation_and_records_success(tmp_path, monkeypatch)
     async def fake_runner(**kwargs):
         calls.append(kwargs)
         yield {"event": "token", "data": {"content": "Done"}}
-        yield {"event": "done", "data": {"summary": "Done", "status": "complete"}}
+        yield {"event": "done", "data": {"summary": "Done", "status": "complete", "notice": "Chat only."}}
 
     async def run():
         service = ScheduledTaskService(
@@ -175,7 +175,7 @@ def test_run_now_creates_conversation_and_records_success(tmp_path, monkeypatch)
 
     assert result["conversation_id"].startswith("sched_")
     assert runs[0]["status"] == "succeeded"
-    assert runs[0]["final_text"] == "Done"
+    assert runs[0]["final_text"] == "Chat only.\n\nDone"
     assert updated is not None
     assert updated["last_run_status"] == "ok"
     assert calls[0]["execution_source"] == "scheduled"

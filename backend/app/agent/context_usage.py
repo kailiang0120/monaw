@@ -52,6 +52,10 @@ _GEMINI_CONTEXT_WINDOWS = {
     "gemini-3-flash-preview": 1_048_576,
 }
 
+# Providers whose turn history uses OpenAI items (function_call, function_call_output).
+_OPENAI_HISTORY_PROVIDERS = {"openai", "codex", "local"}
+
+
 def _provider_name(llm_client) -> str:
     return str(getattr(llm_client, "provider", "openai") or "openai").lower()
 
@@ -92,12 +96,16 @@ def model_context_token_limit(llm_client) -> int:
         return min(APP_CONTEXT_TOKEN_LIMIT, _lookup_context_window(model, _OPENAI_CONTEXT_WINDOWS))
     if provider == "gemini":
         return min(APP_CONTEXT_TOKEN_LIMIT, _lookup_context_window(model, _GEMINI_CONTEXT_WINDOWS))
+    if provider == "local":
+        # The size the server loaded the model with, not the model's published maximum.
+        return min(APP_CONTEXT_TOKEN_LIMIT, llm_client.context_token_limit)
     return DEFAULT_CONTEXT_TOKEN_LIMIT
 
 
 def model_compaction_threshold(llm_client) -> int:
     limit = model_context_token_limit(llm_client)
-    return int(limit * DEFAULT_COMPACTION_RATIO)
+    reserved = llm_client.reply_reserve_tokens if _provider_name(llm_client) == "local" else 0
+    return min(int(limit * DEFAULT_COMPACTION_RATIO), limit - reserved)
 
 
 def _encoding_name(provider: str, model_name: str) -> str:
@@ -182,7 +190,7 @@ def _count_content_tokens(content: Any, *, llm_client) -> int:
 
 def estimate_message_tokens(messages: list[dict], *, llm_client) -> int:
     provider = _provider_name(llm_client)
-    if provider in {"openai", "codex"}:
+    if provider in _OPENAI_HISTORY_PROVIDERS:
         return _estimate_openai_message_tokens(messages, llm_client=llm_client)
 
     total = 2
@@ -246,7 +254,7 @@ def _estimate_openai_message_tokens(messages: list[dict], *, llm_client) -> int:
 def estimate_tool_schema_tokens(tools: list[dict], *, llm_client) -> int:
     provider = _provider_name(llm_client)
     normalized_tools: list[dict]
-    if provider in {"openai", "codex"}:
+    if provider in _OPENAI_HISTORY_PROVIDERS:
         normalized_tools = _tools_to_openai_responses(tools)
     else:
         normalized_tools = [

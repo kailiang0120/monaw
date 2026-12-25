@@ -1,6 +1,6 @@
 """Shared model identifiers for LLM settings and runtime wiring."""
 
-from app.agent.model_registry import CONNECTIONS, GEMINI_MODELS, OPENAI_MODELS
+from app.agent.model_registry import CONNECTIONS, GEMINI_MODELS, OPENAI_MODELS, is_local_provider
 
 DEFAULT_OPENAI_CHAT_MODEL = OPENAI_MODELS[0]
 OPENAI_CHAT_MODELS = OPENAI_MODELS
@@ -12,9 +12,15 @@ CHAT_MODELS_BY_PROVIDER = {key: connection.models for key, connection in CONNECT
 
 
 MODEL_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$"
+# Local servers name models freely; llama.cpp uses a file path unless given an alias.
+LOCAL_MODEL_NAME_PATTERN = r"^[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]{0,198}[^\s\x00-\x1f\x7f])?$"
 
 # Model tokens one chat message may use before the task pauses for the user.
 DEFAULT_MAX_TOKENS_PER_TURN = 5_000_000
+
+
+def model_name_pattern(provider: str) -> str:
+    return LOCAL_MODEL_NAME_PATTERN if is_local_provider(provider) else MODEL_NAME_PATTERN
 
 
 def normalize_chat_model(provider: str, model_name: str, custom_models: tuple[str, ...] | list[str] = ()) -> str:
@@ -24,6 +30,8 @@ def normalize_chat_model(provider: str, model_name: str, custom_models: tuple[st
     model_name = str(model_name or "").strip()
     if model_name and model_name in custom_models:
         return model_name
+    if is_local_provider(provider):
+        return model_name  # Empty stays empty: a missing local model never becomes a cloud one.
     if provider == "codex":
         return model_name or DEFAULT_OPENAI_CHAT_MODEL
     if provider == "openai":

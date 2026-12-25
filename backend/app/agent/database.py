@@ -954,11 +954,12 @@ class Database:
                     cursor = conn.execute(
                         """INSERT INTO messages (
                             conversation_id, role, content, thinking, status,
-                            response_duration_ms, attachments_json, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                            response_duration_ms, attachments_json, notice, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (conv_id, message["role"], message["content"], message.get("thinking", ""),
                          message.get("status", "complete"), message.get("response_duration_ms"),
-                         json.dumps(message["attachments"], ensure_ascii=False) if message.get("attachments") else "", now),
+                         json.dumps(message["attachments"], ensure_ascii=False) if message.get("attachments") else "",
+                         message.get("notice", ""), now),
                     )
                     message_id = cursor.lastrowid
                     covered_message_ids.append(int(message_id))
@@ -1119,6 +1120,7 @@ class Database:
                    response_duration_ms,
                    COALESCE(attachments_json, '') AS attachments_json,
                    provider_history_json,
+                   notice,
                    created_at
             FROM messages
             WHERE conversation_id = ?
@@ -1145,9 +1147,9 @@ class Database:
                 """
                 INSERT OR IGNORE INTO messages_archive (
                     id, conversation_id, role, content, thinking, status,
-                    response_duration_ms, attachments_json, provider_history_json, created_at, archived_at
+                    response_duration_ms, attachments_json, provider_history_json, notice, created_at, archived_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1160,6 +1162,7 @@ class Database:
                         row["response_duration_ms"],
                         row["attachments_json"],
                         row["provider_history_json"],
+                        row["notice"],
                         row["created_at"],
                         now,
                     )
@@ -1185,9 +1188,9 @@ class Database:
                     """
                     INSERT INTO messages (
                         id, conversation_id, role, content, thinking, status,
-                        response_duration_ms, attachments_json, provider_history_json, created_at
+                        response_duration_ms, attachments_json, provider_history_json, notice, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         row["id"],
@@ -1199,6 +1202,7 @@ class Database:
                         row["response_duration_ms"],
                         row["attachments_json"] if "attachments_json" in row.keys() else "",
                         row["provider_history_json"],
+                        row["notice"],
                         row["created_at"],
                     ),
                 )

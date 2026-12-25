@@ -149,6 +149,8 @@ export function Dropdown<T extends string>({
     if (!open || !placed) return
     if (pendingFocus.current === 'search' && searchRef.current) {
       searchRef.current.focus()
+      // The current choice can be far down a long list.
+      optionButtons().find((button) => button.dataset.value === value)?.scrollIntoView?.({ block: 'center' })
       return
     }
     const buttons = optionButtons()

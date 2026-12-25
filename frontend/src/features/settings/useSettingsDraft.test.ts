@@ -142,21 +142,70 @@ describe('useSettingsDraft', () => {
     expect(result.current.isDirty).toBe(false)
   })
 
-  it('saves and clears Keenable through the settings API outside Electron', async () => {
+  it('saves and clears a key through the settings API outside Electron', async () => {
+    const [secret, field] = ['keenable', 'keenable_api_key'] as const
     const { result } = loaded()
     mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v2' }))
-    act(() => result.current.setSecret('keenable', 'kn-fixture'))
+    act(() => result.current.setSecret(secret, 'kn-fixture'))
     await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
-    expect(mocks.updateSettings.mock.calls[0][0]).toHaveProperty('keenable_api_key', 'kn-fixture')
-    expect(result.current.secrets.keenable).toBe('')
-    act(() => result.current.clearSecret('keenable'))
+    expect(mocks.updateSettings.mock.calls[0][0]).toHaveProperty(field, 'kn-fixture')
+    expect(result.current.secrets[secret]).toBe('')
+    act(() => result.current.clearSecret(secret))
     await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
-    expect(mocks.updateSettings.mock.calls[1][0]).toHaveProperty('keenable_api_key', '')
+    expect(mocks.updateSettings.mock.calls[1][0]).toHaveProperty(field, '')
+  })
+
+  describe('local service keys', () => {
+    const service = (id: string) => ({ id, name: id, base_url: 'http://127.0.0.1:1/v1', models: [], options: {} })
+    const withServices = (version: string, ...ids: string[]) => {
+      const base = buildSettings({ settings_version: version })
+      return { ...base, llm: { ...base.llm, local_services: ids.map(service) } }
+    }
+
+    it('sends each key for its own service and none for a service that was removed', async () => {
+      const { result } = loaded(withServices('v1', 'a1', 'b2'))
+      act(() => {
+        result.current.setSecret('local:a1', 'first')
+        result.current.clearSecret('local:b2')
+        result.current.setSecret('local:gone', 'typed before removal')
+      })
+      mocks.updateSettings.mockResolvedValue(withServices('v2', 'a1', 'b2'))
+      await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+      expect(mocks.updateSettings.mock.calls[0][0].local_api_keys).toEqual({ a1: 'first', b2: '' })
+      expect(result.current.secrets['local:a1']).toBeUndefined()
+      act(() => result.current.setSecret('local:gone', 'x'))
+      expect(result.current.isDirty).toBe(false)
+    })
+
+    it('stores keys in the vault and deletes the key of a removed service', async () => {
+      const setCredential = vi.fn().mockResolvedValue(undefined)
+      const deleteCredential = vi.fn().mockResolvedValue(undefined)
+      const status = { openai: false, google: false, tavily: false, keenable: false, telegramBot: false }
+      window.electronAPI = {
+        setCredential, deleteCredential,
+        applyStoredCredentials: vi.fn().mockResolvedValue({ ...status, localServices: ['a1', 'old'] }),
+      } as unknown as NonNullable<typeof window.electronAPI>
+      const { result } = loaded(withServices('v1', 'a1', 'old'))
+      act(() => {
+        result.current.setSecret('local:a1', 'first')
+        result.current.updateDraft((current) => ({
+          ...current, llm: { ...current.llm, local_services: [service('a1')] },
+        }))
+      })
+      expect(result.current.savedLocalServices.map((item) => item.id)).toEqual(['a1', 'old'])
+      mocks.updateSettings.mockResolvedValue(withServices('v2', 'a1'))
+      await act(async () => { expect(await result.current.save(FALLBACK_MODEL_OPTIONS)).toBe('saved') })
+      expect(mocks.updateSettings.mock.calls[0][0]).not.toHaveProperty('local_api_keys')
+      expect(setCredential.mock.calls).toEqual([['local:a1', 'first']])
+      expect(deleteCredential.mock.calls).toEqual([['local:old']])
+      expect(result.current.draft?.api_keys.local_services).toEqual(['a1'])
+      expect(result.current.isDirty).toBe(false)
+    })
   })
 
   it('preserves a key edited before background credential hydration finishes', async () => {
     const setCredential = vi.fn().mockResolvedValue(undefined)
-    const status = { openai: true, google: false, tavily: false, keenable: false, telegramBot: false }
+    const status = { openai: true, google: false, tavily: false, keenable: false, localServices: [], telegramBot: false }
     window.electronAPI = {
       setCredential, deleteCredential: vi.fn(),
       applyStoredCredentials: vi.fn().mockResolvedValue(status),
@@ -214,7 +263,7 @@ describe('useSettingsDraft', () => {
     // The retry carries the new version, so it is not rejected as stale.
     setCredential.mockResolvedValue({})
     vi.mocked(window.electronAPI!.applyStoredCredentials).mockResolvedValue({
-      openai: true, google: false, tavily: false, keenable: false, telegramBot: false,
+      openai: true, google: false, tavily: false, keenable: false, localServices: [], telegramBot: false,
     })
     mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v3', telegram_allowed_chat_ids: '-100' }))
     await act(async () => { outcome = await result.current.save(FALLBACK_MODEL_OPTIONS) })
@@ -254,10 +303,10 @@ describe('useSettingsDraft', () => {
     window.electronAPI = {
       setCredential,
       deleteCredential,
-      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: true, google: false, tavily: false, keenable: false, telegramBot: false }),
+      applyStoredCredentials: vi.fn().mockResolvedValue({ openai: true, google: false, tavily: false, keenable: false, localServices: [], telegramBot: false }),
     } as unknown as NonNullable<typeof window.electronAPI>
 
-    const { result } = loaded(buildSettings({ api_keys: { has_openai_key: true, has_google_key: false, has_tavily_key: false, has_keenable_key: false, has_telegram_bot_token: false, has_telegram_allowlist: false } }))
+    const { result } = loaded(buildSettings({ api_keys: { has_openai_key: true, has_google_key: false, has_tavily_key: false, has_keenable_key: false, local_services: [], has_telegram_bot_token: false, has_telegram_allowlist: false } }))
     mocks.updateSettings.mockResolvedValue(buildSettings({ settings_version: 'v2' }))
 
     act(() => result.current.setSecret('openai', 'sk-temp'))

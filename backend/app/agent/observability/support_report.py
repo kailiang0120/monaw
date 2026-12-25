@@ -22,7 +22,7 @@ def settings_shape(runtime_settings: Any) -> dict[str, Any]:
     mcp = runtime_settings.mcp
     skills = getattr(getattr(runtime_settings, "tools", None), "skills", {}) or {}
     return {
-        "model_provider": llm.provider,
+        "model_provider": llm.provider.partition(":")[0],
         "model": llm.model_name,
         "permission_mode": runtime_settings.permissions.mode,
         "sandbox": {

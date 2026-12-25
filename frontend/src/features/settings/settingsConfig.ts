@@ -1,7 +1,7 @@
 import type { AgentSettings } from '../../lib/api/types'
 import { DEFAULT_AGENT_NAME, resolveAgentName } from '../../lib/identity'
 
-import { FALLBACK_MODEL_OPTIONS, type ModelOptionsCatalog } from '../../lib/modelSelection'
+import { FALLBACK_MODEL_OPTIONS, isLocalProvider, type ModelOptionsCatalog } from '../../lib/modelSelection'
 export { FALLBACK_MODEL_OPTIONS, providerOptions, providerLabel, modelsForProvider, reasoningEffortsForProvider, parseModelNames, type ModelOptionsCatalog } from '../../lib/modelSelection'
 
 /** Model tokens one chat message may use before the task pauses (backend DEFAULT_MAX_TOKENS_PER_TURN). */
@@ -124,7 +124,8 @@ const emptyIdentity = (): AgentSettings['identity'] => ({
 /**
  * The provider a feature uses with the saved API keys, or '' without a key.
  * Mirrors the backend's resolve_key_provider: "auto" follows the chat provider
- * when its key is saved, then prefers OpenAI, then Google.
+ * when its key is saved, then prefers OpenAI, then Google. With a local chat
+ * model it never picks a cloud provider on its own.
  */
 export function activeKeyProvider(
   preference: 'auto' | 'openai' | 'gemini',
@@ -132,6 +133,7 @@ export function activeKeyProvider(
   chatProvider: string,
 ): '' | 'openai' | 'gemini' {
   if (preference !== 'auto') return keys[preference] ? preference : ''
+  if (isLocalProvider(chatProvider)) return ''
   if ((chatProvider === 'openai' || chatProvider === 'gemini') && keys[chatProvider]) return chatProvider
   if (keys.openai) return 'openai'
   return keys.gemini ? 'gemini' : ''
@@ -280,6 +282,7 @@ export function normalizeDraft(
         codex: settings.llm.custom_models?.codex ?? [],
         gemini: settings.llm.custom_models?.gemini ?? [],
       },
+      local_services: settings.llm.local_services ?? [],
     },
     permissions: settings.permissions.mode === 'custom'
       ? {

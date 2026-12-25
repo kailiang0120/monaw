@@ -1,3 +1,4 @@
+import { isLocalProvider } from '../../../lib/modelSelection'
 import { Icon } from '../../../components/ui/Icon'
 import { Dropdown } from '../../../components/Dropdown'
 import { ModelPicker } from '../../../components/ModelPicker'
@@ -31,7 +32,9 @@ export function ModelSettingsTab({
     ? 'Save an OpenAI API key in Connections.'
     : draft.speech_to_text.provider === 'gemini'
       ? 'Save a Google API key in Connections.'
-      : 'Save an OpenAI or Google API key in Connections.'
+      : isLocalProvider(draft.llm.provider)
+        ? 'Automatic keeps recordings off cloud services while your chat model is local. Choose OpenAI or Google to use voice input.'
+        : 'Save an OpenAI or Google API key in Connections.'
 
   return (
     <>
@@ -57,7 +60,8 @@ export function ModelSettingsTab({
           title="Voice input"
           action={
             <Badge tone={speechProvider ? 'ok' : 'warn'}>
-              {speechProvider ? `Using ${speechProviderName}` : 'Key needed'}
+              {speechProvider ? `Using ${speechProviderName}`
+                : draft.speech_to_text.provider === 'auto' && isLocalProvider(draft.llm.provider) ? 'Off' : 'Key needed'}
             </Badge>
           }
         >

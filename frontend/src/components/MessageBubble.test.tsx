@@ -32,6 +32,11 @@ describe('MessageBubble', () => {
     expect(prompt).toHaveTextContent('Keep passwords and verification codes out of chat.')
   })
 
+  it('keeps a limit on the reply visible after the answer finishes', () => {
+    render(<MessageBubble message={{ id: 'limited', role: 'assistant', content: 'Hello', notice: 'Chat only: no tools.' }} />)
+    expect(screen.getByRole('note')).toHaveTextContent('Chat only: no tools.')
+  })
+
   it('renders the live response before the final answer arrives', () => {
     render(<MessageBubble message={{
       id: 'live-preview', role: 'assistant', content: '',

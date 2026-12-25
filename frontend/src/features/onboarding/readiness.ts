@@ -1,6 +1,6 @@
 import type { OpenAIAccountStatus } from '../../lib/api/settings'
 import type { AgentSettings, BrowserUseDiagnostics, DiagnosticsSummary, ModelOptions } from '../../lib/api/types'
-import { FALLBACK_MODEL_OPTIONS, modelLabel, providerLabel } from '../../lib/modelSelection'
+import { FALLBACK_MODEL_OPTIONS, isLocalProvider, isRemovedService, modelLabel, providerLabel } from '../../lib/modelSelection'
 import { PERMISSION_MODE_COPY, type SettingsPageId } from '../settings/settingsCopy'
 
 /** `ready` needs nothing; `action` needs the user; `problem` failed a check; `checking` is waiting on one. */
@@ -59,6 +59,11 @@ function modelStep(settings: AgentSettings, account: OpenAIAccountStatus | null,
       ? { ...base, state: 'ready', detail }
       : { ...base, state: 'action', detail: 'Sign in with ChatGPT to use your OpenAI account.', actionLabel: 'Sign in' }
   }
+  if (isRemovedService(provider, catalog)) {
+    return { ...base, state: 'action', detail: 'The local service of your default model was removed. Choose another model.', actionLabel: 'Connect' }
+  }
+  // A local server needs no credential; a chat says so when it is not running.
+  if (isLocalProvider(provider)) return { ...base, state: 'ready', detail: settings.llm.model_name }
   const hasKey = provider === 'gemini' ? settings.api_keys?.has_google_key : settings.api_keys?.has_openai_key
   return hasKey
     ? { ...base, state: 'ready', detail }

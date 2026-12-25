@@ -610,6 +610,81 @@ textarea.st-input {
   background: var(--accent-soft);
 }
 
+/* ---------------------------------------------------------- local models --- */
+.st-row-stacked.local-service,
+.local-service-editor,
+.local-service-part,
+.local-model {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+/* Parts of one service are set apart by space, not by more boxes. */
+.local-service-editor {
+  padding-top: var(--space-2);
+}
+
+.local-service-part {
+  padding-top: var(--space-3);
+}
+
+.local-model {
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+}
+
+.local-model-name {
+  font-size: var(--text-control);
+}
+
+.local-model-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.local-model-mode {
+  flex: 0 1 11rem;
+  min-width: 9rem;
+}
+
+.local-service-editor .ui-danger-text {
+  color: var(--danger);
+}
+
+.local-service-remove {
+  align-self: flex-start;
+}
+
+.local-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.local-model-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.local-model-list .st-btn,
+.local-model-list .st-badge {
+  flex-shrink: 0;
+}
+
+.local-model-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: var(--space-3);
+}
+
 /* -------------------------------------------------------------- buttons --- */
 /* Living Ink rule: buttons with words have a fill and no border;
    buttons with only an icon have a border and no fill. */

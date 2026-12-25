@@ -69,9 +69,10 @@ class ToolPolicy:
     ) -> ToolPolicyDecision:
         tool = registry.get_tool(request.name)
         if tool is None:
+            explain = getattr(registry, "explain_missing", None)
             return ToolPolicyDecision(
                 allowed=False,
-                reason=f"Unknown tool '{request.name}'",
+                reason=explain(request.name) if explain else f"Unknown tool '{request.name}'",
                 risk="unknown",
                 metadata={"code": "unknown_tool"},
             )

@@ -28,6 +28,7 @@ from app.agent.context_usage import (
 )
 from app.agent.state import ConversationState, TaskState
 from app.agent.llm_client import LLMClient
+from app.agent.local_models import LocalModelError
 from app.agent.database import get_db
 from app.agent.runtime_paths import RUNTIME_DIR
 from app.agent.response_attachments import resolve_attachment_record, revalidate_attachment_path
@@ -424,6 +425,7 @@ class MemoryManager:
             llm_client=self.llm_client,
         )
 
+        error = ""
         try:
             summary = await self.llm_client.chat(
                 messages=[{"role": "user", "content": prompt}],
@@ -431,6 +433,8 @@ class MemoryManager:
             )
             summary = self._cap_summary(str(summary or ""))
         except Exception as exc:
+            # A local server's problem is the user's to fix, so its explanation is passed on.
+            error = str(exc) if isinstance(exc, LocalModelError) else ""
             logger.warning("/compact summarization failed; leaving history unchanged: %s", exc)
             summary = ""
         if not summary:
@@ -442,6 +446,7 @@ class MemoryManager:
                 "source_message_id": previous_source_id,
                 "tokens_before": tokens_before,
                 "tokens_after": tokens_after,
+                "error": error,
             }
 
         source_message_id = int(messages[-1].get("id") or previous_source_id)
@@ -527,6 +532,7 @@ class MemoryManager:
         provider_history: dict | None = None,
         turn_id: str | None = None,
         persist_user_message: bool = True,
+        notice: str = "",
         task_progress=None,
         before_commit=None,
     ) -> list[int]:
@@ -557,6 +563,7 @@ class MemoryManager:
             "role": "assistant", "content": assistant_message, "thinking": thinking, "status": status,
             "response_duration_ms": response_duration_ms, "attachments": response_attachments,
             "tool_calls": tool_calls[tool_calls_saved:],
+            "notice": notice,
             "provider_history": prepare_provider_history(provider_history, [
                 (user_message, user_attachments or []),
                 *[(text, steering_attachments[index] if steering_attachments and index < len(steering_attachments) else [])

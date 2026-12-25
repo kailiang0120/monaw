@@ -59,6 +59,7 @@ TEST_GROUPS = {
         "test_durable_journal.py",
         "test_durable_recovery.py",
         "test_live_context_budget.py",
+        "test_local_models.py",
         "test_tool_registry_enhanced.py",
         "test_builtin_mcp.py",
         "test_turn_loop.py",

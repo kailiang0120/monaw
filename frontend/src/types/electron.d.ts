@@ -1,7 +1,9 @@
 export {}
 
-type CredentialId = 'openai' | 'google' | 'tavily' | 'keenable' | 'telegramBot'
-type CredentialStatus = Record<CredentialId, boolean>
+type FixedCredentialId = 'openai' | 'google' | 'tavily' | 'keenable' | 'telegramBot'
+/** Each local model service has its own key, by service ID. */
+type CredentialId = FixedCredentialId | `local:${string}`
+type CredentialStatus = Record<FixedCredentialId, boolean> & { localServices: string[] }
 
 declare global {
   type UpdateState = {

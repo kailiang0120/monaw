@@ -323,6 +323,82 @@ def normalise_messages_for_openai_responses(
     return result
 
 
+def normalise_messages_for_chat_completions(
+    messages: list[dict],
+    system_prompt: str,
+    include_images: bool = False,
+) -> list[dict]:
+    """Convert history to Chat Completions, whose tool results are text only.
+
+    Neighbouring messages from one side are joined because many local chat
+    templates reject a conversation that does not alternate. Reasoning is never
+    sent back.
+    """
+    result: list[dict] = []
+    screenshots: list[dict] = []
+
+    def image_parts(payloads: list[dict]) -> list[dict]:
+        return [{
+            "type": "image_url",
+            "image_url": {"url": f"data:{item['mime_type']};base64,{base64.b64encode(item['data']).decode('ascii')}"},
+        } for item in payloads]
+
+    def add(role: str, text: str, images: list[dict]) -> None:
+        last = result[-1] if result else {}
+        if last.get("role") == role and not last.get("tool_calls"):
+            previous = last["content"]
+            if not images and isinstance(previous, str):
+                last["content"] = "\n\n".join(part for part in (previous, text) if part)
+                return
+            parts = previous if isinstance(previous, list) else [{"type": "text", "text": previous}] if previous else []
+            last["content"] = [*parts, *([{"type": "text", "text": text}] if text else []), *images]
+            return
+        result.append({"role": role, "content": [{"type": "text", "text": text}, *images] if images else text})
+
+    def flush_screenshots() -> None:
+        # Every tool result of a round must directly follow its calls.
+        if screenshots:
+            add("user", "Images returned by the tool results above:", image_parts(screenshots))
+            screenshots.clear()
+
+    for msg in messages:
+        item_type = msg.get("type")
+        if item_type == "reasoning" or msg.get("role") == "system":
+            continue
+        payloads = image_payloads_for_message(msg, include_images)
+        unread = "" if include_images or not msg.get("images") else (
+            "[An image is attached here, but this model cannot read images.]"
+        )
+        if item_type == "function_call_output":
+            text = str(msg.get("output") or "")
+            result.append({
+                "role": "tool", "tool_call_id": str(msg.get("call_id") or ""),
+                "content": f"{text}\n{unread}" if unread else text,
+            })
+            screenshots.extend(payloads)
+            continue
+        flush_screenshots()
+        if item_type == "function_call":
+            call = {
+                "id": str(msg.get("call_id") or ""), "type": "function",
+                "function": {"name": str(msg.get("name") or ""), "arguments": str(msg.get("arguments") or "{}")},
+            }
+            if result and result[-1]["role"] == "assistant":
+                result[-1].setdefault("tool_calls", []).append(call)
+            else:
+                result.append({"role": "assistant", "content": "", "tool_calls": [call]})
+            continue
+        role = "assistant" if msg.get("role") in {"assistant", "model"} else "user"
+        text = str(msg.get("content") or "")
+        add(role, "\n".join(part for part in (text, unread) if part), image_parts(payloads) if role == "user" else [])
+    flush_screenshots()
+    if not result or result[0]["role"] != "user":
+        result.insert(0, {"role": "user", "content": "Continue from the conversation context below."})
+    if system_prompt:
+        result.insert(0, {"role": "system", "content": system_prompt})
+    return result
+
+
 def gemini_request_payload(
     *,
     model_name: str,

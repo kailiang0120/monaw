@@ -91,6 +91,8 @@ export interface Message {
   steeringStatus?: 'queued' | 'applied'
   playbookRun?: PlaybookRunProgress
   inputRequest?: UserInputRequest
+  /** A limit that applied to this reply, such as a local model without tools. */
+  notice?: string
 }
 
 /** A message waiting to be sent as the next turn once the current one ends. */
@@ -121,6 +123,7 @@ function savedMessageToMessage(m: SavedMessage): Message {
     content: m.content,
     attachments: m.attachments?.length ? m.attachments : undefined,
     thinking: m.thinking || undefined,
+    notice: m.notice || undefined,
     runStatus: m.role === 'assistant' ? normalizeRunStatus(m.status) : undefined,
     responseDurationMs: m.response_duration_ms ?? undefined,
     toolCalls: m.tool_calls.length
@@ -596,10 +599,14 @@ export function useChat(conversationId: string | null) {
         updateMsg((m) => ({ ...m, thinking: (m.thinking ?? '') + content }))
       }
 
-      const handleProgress = (content: string) => {
+      const handleProgress = (content: string, notice = false) => {
         const trimmed = content.trim()
         if (!trimmed) return
         resetIdleTimer()
+        if (notice) {
+          updateMsg((m) => ({ ...m, notice: trimmed, contentRevision: (m.contentRevision ?? 0) + 1 }))
+          return
+        }
         updateMsg((m) => ({
           ...m,
           previewContent: '',

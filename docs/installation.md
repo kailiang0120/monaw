@@ -25,7 +25,7 @@ The batch scripts belong to the [Windows source workflow](source-setup.md). Do n
 - Windows 10 or 11, 64-bit (x64). Arm devices and 32-bit Windows are not supported.
 - Allow disk space for the app, profile, workspaces, exports, and backups.
 - The beta inventory comparison runs locally without a model connection.
-- AI chat requires a ChatGPT sign-in or an OpenAI or Google API key.
+- AI chat requires a ChatGPT sign-in, an OpenAI or Google API key, or a [local model server](local-models.md).
 - Google Chrome 125 or later enables browser control. Docker Desktop is optional for isolated shell commands.
 - Voice input sends recordings to OpenAI or Google and needs an API key for one of them, even when chat uses a ChatGPT sign-in.
 
@@ -76,6 +76,7 @@ Open **Settings > Connections** and configure one of the supported routes:
 | ChatGPT account | Complete the account sign-in flow offered in the app. This is separate from an OpenAI API-key connection. |
 | OpenAI API | Save the API key for the OpenAI API account you intend to use. |
 | Google Gemini API | Save the Google API key for the account/project you intend to use. |
+| Local models | Enter the address of your Ollama, LM Studio, llama.cpp, or other OpenAI-compatible server. See [local models](local-models.md). |
 
 Select an available model and reasoning effort in the chat composer. The presence of a saved connection does not guarantee remote service availability or access to every model. If a request fails, inspect its error and the selected connection before reinstalling the app.
 

@@ -113,7 +113,7 @@ If startup fails, the launcher attempts to terminate only process trees it start
 
 ### 4. Configure a first chat
 
-1. Open **Settings > Connections** and configure an OpenAI API key, a ChatGPT account connection, or a Google API key.
+1. Open **Settings > Connections** and configure an OpenAI API key, a ChatGPT account connection, a Google API key, or a [local model server](local-models.md).
 2. In a **new chat**, choose a workspace above the message box and select a permission mode. Once the chat starts, its workspace selector is hidden; create a new chat to choose another workspace.
 3. Select a model and reasoning effort in the composer.
 4. Send a simple read-only request, for example: `Summarize what this project contains without changing files.`

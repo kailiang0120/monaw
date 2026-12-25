@@ -2,11 +2,14 @@ import { useId } from 'react'
 import { Icon, Spinner } from './ui/Icon'
 import type { ModelOptions } from '../lib/api/types'
 import {
+  connectionGroupLabel,
+  isRemovedService,
   modelLabel,
   modelSelectionKey,
   modelUnavailableReason,
   reasoningEffortsForProvider,
   selectModel,
+  toolLimitLabel,
   type ModelSelection,
 } from '../lib/modelSelection'
 import { Dropdown, type DropdownOption } from './Dropdown'
@@ -45,24 +48,26 @@ export function ModelPicker({
       selection,
       value: modelSelectionKey(selection),
       label: modelLabel(selection, catalog),
-      group: connection.label,
+      group: connectionGroupLabel(connection),
       disabled: connection.available === false,
+      limit: toolLimitLabel(selection, catalog),
     }
   }))
   const selectedListed = choices.some((choice) => choice.value === selectedKey)
   const selectedConnection = catalog.providers.find((connection) => connection.id === value.provider)
+  const removed = isRemovedService(value.provider, catalog)
   const missingLabel = !selectedConnection
     ? 'catalog unavailable'
     : selectedConnection.available === false ? 'unavailable' : 'not listed'
-  const options: DropdownOption<string>[] = choices.map((choice) => ({
+  const options: DropdownOption<string>[] = choices.map(({ limit, ...choice }) => ({
     ...choice,
-    label: `${choice.label}${choice.disabled ? ' · unavailable' : ''}`,
-    shortLabel: choice.label,
+    label: `${choice.label}${limit ? ` · ${limit}` : ''}${choice.disabled ? ' · unavailable' : ''}`,
+    shortLabel: `${choice.label}${limit ? ` · ${limit}` : ''}`,
   }))
   if (!selectedListed) {
     options.unshift({
       value: selectedKey,
-      label: `${selectedConnection ? modelLabel(value, catalog) : value.model_name} · ${missingLabel}`,
+      label: removed ? modelLabel(value, catalog) : `${selectedConnection ? modelLabel(value, catalog) : value.model_name} · ${missingLabel}`,
       shortLabel: modelLabel(value, catalog),
       disabled: true,
     })
@@ -140,7 +145,7 @@ export function ModelPicker({
       {reason && (
         <div className="model-picker-status">
           <span id={`${id}-status`} role="status">{reason}</span>
-          {!selectedConnection && onRetry && (
+          {!selectedConnection && !removed && onRetry && (
             <button type="button" className="model-picker-retry" onClick={onRetry}>Retry</button>
           )}
         </div>

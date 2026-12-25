@@ -3,6 +3,10 @@ import type {
   AgentSettings,
   AppEntry,
   ControllerPolicy,
+  LocalModelDiscovery,
+  LocalModelOptions,
+  LocalModelTarget,
+  LocalModelTest,
   ModelOptions,
   SandboxStatus,
   SettingsUpdatePayload,
@@ -33,6 +37,30 @@ export async function fetchModelOptions(signal?: AbortSignal): Promise<ModelOpti
   const res = await apiFetch(`${BASE}/api/settings/model-options`, { signal })
   if (!res.ok) await throwApiError(res, 'Failed to fetch model options')
   return res.json()
+}
+
+async function checkLocalServer<T>(path: string, body: LocalModelTarget, signal?: AbortSignal): Promise<T> {
+  const res = await apiFetch(`${BASE}/api/settings/local-models/${path}`, {
+    method: 'POST',
+    headers: JSON_HEADERS,
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!res.ok) await throwApiError(res, 'Failed to check the local model server')
+  // The check may have learned what saved models can do.
+  window.dispatchEvent(new Event('monaw:model-catalog-changed'))
+  return res.json()
+}
+
+export function discoverLocalModels(target: LocalModelTarget, signal?: AbortSignal): Promise<LocalModelDiscovery> {
+  return checkLocalServer('discover', target, signal)
+}
+
+export function testLocalModel(
+  body: LocalModelTarget & { model: string; options: LocalModelOptions },
+  signal?: AbortSignal,
+): Promise<LocalModelTest> {
+  return checkLocalServer('test', body, signal)
 }
 
 export interface OpenAIAccountStatus {

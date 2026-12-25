@@ -18,11 +18,15 @@ from app.agent.llm_constants import (
     CHAT_MODELS_BY_PROVIDER,
     DEFAULT_MAX_TOKENS_PER_TURN,
     DEFAULT_OPENAI_CHAT_MODEL,
-    MODEL_NAME_PATTERN,
+    model_name_pattern,
     normalize_chat_model,
 )
 from app.agent.identity import DEFAULT_AGENT_NAME, LEGACY_AGENT_NAME
-from app.agent.model_registry import ProviderId, normalize_reasoning_effort
+from app.agent.local_models import DEFAULT_LOCAL_BASE_URL, normalize_base_url
+from app.agent.model_registry import (
+    CONNECTIONS, FIRST_LOCAL_SERVICE_ID, LOCAL_SERVICE_ID_PATTERN, ProviderId, canonical_provider, is_local_provider,
+    local_provider, local_service_id, normalize_reasoning_effort,
+)
 from app.agent.output_workspace import default_screenshots_dir
 from app.agent.runtime_paths import RUNTIME_DIR, WORKSPACE_DIR
 
@@ -109,6 +113,79 @@ class PermissionProfileSettings(BaseModel):
     allow_screen_fallback: bool = False
 
 
+MAX_LOCAL_SERVICES = 20
+MAX_LOCAL_SERVICE_MODELS = 50
+
+
+class LocalModelOptions(BaseModel):
+    """The user's choices for one model of one server."""
+
+    # The tools Monaw offers this model; chat offers none.
+    tool_mode: Literal["full", "essential", "chat"] = "full"
+    # "auto" uses what the server reports; "on" is for a server that does not say.
+    tools: Literal["auto", "on"] = "auto"
+    vision: Literal["auto", "on", "off"] = "auto"
+    # 0 uses the size the server reports.
+    context_tokens: int = Field(0, ge=0, le=4_000_000)
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_tools_off(cls, value: Any) -> Any:
+        if isinstance(value, dict) and value.get("tools") == "off":
+            return {**value, "tools": "auto", "tool_mode": "chat"}
+        return value
+
+
+class LocalServiceSettings(BaseModel):
+    """One model server the user runs, with the models offered from it. Its key is never stored here."""
+
+    id: str = Field(..., pattern=rf"^{LOCAL_SERVICE_ID_PATTERN}$")
+    name: str = "Local server"
+    base_url: str = DEFAULT_LOCAL_BASE_URL
+    models: list[str] = Field(default_factory=list)
+    options: dict[str, LocalModelOptions] = Field(default_factory=dict)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value: str) -> str:
+        return " ".join(value.split())[:60] or "Local server"
+
+    @field_validator("base_url")
+    @classmethod
+    def clean_base_url(cls, value: str) -> str:
+        return normalize_base_url(value)
+
+    @field_validator("models")
+    @classmethod
+    def clean_models(cls, value: list[str]) -> list[str]:
+        names = [name.strip() for name in value if re.match(model_name_pattern("local"), name.strip())]
+        return list(dict.fromkeys(names))[:MAX_LOCAL_SERVICE_MODELS]
+
+
+def check_local_services(services: list[dict[str, Any]]) -> None:
+    """Explain a problem in edited servers. Loading a file repairs the same problems instead."""
+    seen_ids, seen_names = set(), set()
+    if len(services) > MAX_LOCAL_SERVICES:
+        raise ValueError(f"Keep at most {MAX_LOCAL_SERVICES} local services.")
+    for service in services:
+        name = " ".join(str(service.get("name") or "").split())
+        if not name:
+            raise ValueError("Give each local service a name.")
+        if name.casefold() in seen_names:
+            raise ValueError(f"Two local services are named {name!r}. Give each a different name.")
+        if service.get("id") in seen_ids:
+            raise ValueError("Two local services have the same ID.")
+        seen_names.add(name.casefold())
+        seen_ids.add(service.get("id"))
+        # Left out means the default. Sent empty, it is an unfinished edit that must not become Ollama's address.
+        if "base_url" in service and not str(service["base_url"] or "").strip():
+            raise ValueError(f"{name}: Enter the server address.")
+        try:
+            normalize_base_url(str(service.get("base_url") or ""))
+        except ValueError as exc:
+            raise ValueError(f"{name}: {exc}") from None
+
+
 class LLMSettings(BaseModel):
     provider: ProviderId = "openai"
     model_name: str = DEFAULT_OPENAI_CHAT_MODEL
@@ -121,15 +198,31 @@ class LLMSettings(BaseModel):
     max_tokens_per_turn: int = Field(DEFAULT_MAX_TOKENS_PER_TURN, ge=0, le=100_000_000)
     # Model names the user added per provider, offered beside the built-in ones.
     custom_models: dict[str, list[str]] = Field(default_factory=dict)
+    local_services: list[LocalServiceSettings] = Field(default_factory=list)
+
+    @field_validator("local_services")
+    @classmethod
+    def clean_local_services(cls, value: list[LocalServiceSettings]) -> list[LocalServiceSettings]:
+        by_id: dict[str, LocalServiceSettings] = {}
+        for service in value:
+            by_id.setdefault(service.id, service)
+        services = list(by_id.values())[:MAX_LOCAL_SERVICES]
+        names: set[str] = set()
+        for service in services:
+            name, number = service.name, 2
+            while service.name.casefold() in names:
+                service.name, number = f"{name} {number}", number + 1
+            names.add(service.name.casefold())
+        return services
 
     @field_validator("custom_models")
     @classmethod
     def clean_custom_models(cls, value: dict[str, list[str]]) -> dict[str, list[str]]:
         cleaned: dict[str, list[str]] = {}
         for provider, names in (value or {}).items():
-            if provider not in CHAT_MODELS_BY_PROVIDER:
+            if provider not in CHAT_MODELS_BY_PROVIDER or provider == "local":
                 continue
-            kept = [name.strip() for name in names if re.match(MODEL_NAME_PATTERN, name.strip())]
+            kept = [name.strip() for name in names if re.match(model_name_pattern(provider), name.strip())]
             if kept:
                 cleaned[provider] = list(dict.fromkeys(kept))[:20]
         return cleaned
@@ -137,10 +230,24 @@ class LLMSettings(BaseModel):
     @model_validator(mode="after")
     def normalize_provider_models(self) -> "LLMSettings":
         self.model_name = normalize_chat_model(self.provider, self.model_name, self.custom_models.get(self.provider, []))
-        if not re.match(MODEL_NAME_PATTERN, self.model_name):
+        if not re.match(model_name_pattern(self.provider), self.model_name):
             self.model_name = normalize_chat_model(self.provider, "")
         self.reasoning_effort = normalize_reasoning_effort(self.provider, self.model_name, self.reasoning_effort)
+        # A selection whose server was removed stays as it is: it is reported as removed
+        # and never replaced by another model.
+        chosen = self.local_service(self.provider)
+        if chosen is not None and self.model_name and self.model_name not in chosen.models:
+            chosen.models = [*chosen.models[:MAX_LOCAL_SERVICE_MODELS - 1], self.model_name]
+        for service in self.local_services:
+            service.options = {
+                name: options for name, options in service.options.items()
+                if name in service.models and options != LocalModelOptions()
+            }
         return self
+
+    def local_service(self, provider: str) -> LocalServiceSettings | None:
+        service_id = local_service_id(provider)
+        return next((service for service in self.local_services if service.id == service_id), None)
 
 
 class SpeechToTextSettings(BaseModel):
@@ -471,17 +578,23 @@ def _normalize_browser_payload(browser: Any) -> dict[str, Any]:
 
 def build_default_agent_settings(base_settings) -> AgentSettings:
     mode = "default"
-    provider = base_settings.model_provider if base_settings.model_provider in {"openai", "gemini", "codex"} else "openai"
+    provider = base_settings.model_provider
+    provider = canonical_provider(provider) if is_local_provider(provider) or provider in CONNECTIONS else "openai"
     model_name = str(getattr(base_settings, "model_name", "") or "").strip()
     model_name = normalize_chat_model(provider, model_name)
     return AgentSettings(
         llm=LLMSettings(
             provider=provider,
-            model_name=model_name or base_settings.model_name,
+            model_name=model_name if is_local_provider(provider) else model_name or base_settings.model_name,
             reasoning_effort=(
                 base_settings.reasoning_effort
                 if base_settings.reasoning_effort in {"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
                 else "medium"
+            ),
+            # MODEL_PROVIDER=local without a settings file means the usual address.
+            local_services=(
+                [LocalServiceSettings(id=FIRST_LOCAL_SERVICE_ID)]
+                if provider == local_provider(FIRST_LOCAL_SERVICE_ID) else []
             ),
         ),
         tools=ToolSettings(),
@@ -528,6 +641,25 @@ def _legacy_policy_to_permissions(legacy: dict[str, Any]) -> PermissionSettings:
     return permissions
 
 
+def _migrate_single_local_server(llm: dict[str, Any]) -> None:
+    """Settings once held one unnamed server in llm.local and its models in custom_models."""
+    server = llm.pop("local", None)
+    custom_models = llm.get("custom_models")
+    models = custom_models.get("local") if isinstance(custom_models, dict) else None
+    chosen = str(llm.get("provider") or "").strip().lower() == "local"
+    if not isinstance(server, dict) or llm.get("local_services"):
+        return
+    base_url = str(server.get("base_url") or DEFAULT_LOCAL_BASE_URL)
+    if not (models or chosen or server.get("options") or base_url != DEFAULT_LOCAL_BASE_URL):
+        return  # Every settings file held the default address, used or not.
+    usual_ports = {":11434/": "Ollama", ":1234/": "LM Studio"}
+    llm["local_services"] = [{
+        "id": FIRST_LOCAL_SERVICE_ID,
+        "name": next((name for port, name in usual_ports.items() if port in base_url), "Local server"),
+        "base_url": base_url, "models": list(models or []), "options": server.get("options") or {},
+    }]
+
+
 def _normalize_llm_payload(raw_llm: Any) -> Any:
     """Migrate settings written before the provider list narrowed to OpenAI and Google.
 
@@ -542,6 +674,7 @@ def _normalize_llm_payload(raw_llm: Any) -> Any:
         for key, value in raw_llm.items()
         if not key.startswith("vision_fallback_")
     }
+    _migrate_single_local_server(llm)
     # Raise the former default limits while preserving explicitly tuned budgets.
     old_limits = {"max_iterations_per_turn": 40, "max_turn_seconds": 1800, "max_llm_call_seconds": 300}
     if all(llm.get(key, value) == value for key, value in old_limits.items()):
@@ -551,7 +684,7 @@ def _normalize_llm_payload(raw_llm: Any) -> Any:
     if llm.get("max_iterations_per_turn") in (40, 200):
         llm["max_iterations_per_turn"] = 0
     provider = str(llm.get("provider") or "").strip().lower()
-    if provider not in CHAT_MODELS_BY_PROVIDER:
+    if not is_local_provider(provider) and provider not in CHAT_MODELS_BY_PROVIDER:
         llm["provider"] = "openai"
         llm["model_name"] = DEFAULT_OPENAI_CHAT_MODEL
     return llm
@@ -795,12 +928,20 @@ def merge_agent_settings(current: AgentSettings, patch: dict[str, Any]) -> Agent
     return AgentSettings.model_validate(normalized)
 
 
+def local_api_keys(base_settings) -> dict[str, str]:
+    """Saved keys by service ID."""
+    first = str(getattr(base_settings, "local_api_key", "") or "")
+    keys = {FIRST_LOCAL_SERVICE_ID: first, **(getattr(base_settings, "local_api_keys", None) or {})}
+    return {service_id: key for service_id, key in keys.items() if key}
+
+
 def build_runtime_namespace(base_settings, agent_settings: AgentSettings):
     return SimpleNamespace(
         model_provider=agent_settings.llm.provider,
         model_name=agent_settings.llm.model_name,
         openai_api_key=base_settings.openai_api_key,
         google_api_key=base_settings.google_api_key,
+        local_api_keys=local_api_keys(base_settings),
         tavily_api_key=base_settings.tavily_api_key,
         keenable_api_key=getattr(base_settings, "keenable_api_key", ""),
         telegram_bot_token=getattr(base_settings, "telegram_bot_token", ""),
@@ -813,6 +954,7 @@ def build_runtime_namespace(base_settings, agent_settings: AgentSettings):
             max_turn_seconds=agent_settings.llm.max_turn_seconds,
             max_llm_call_seconds=agent_settings.llm.max_llm_call_seconds,
             max_tokens_per_turn=agent_settings.llm.max_tokens_per_turn,
+            local_services=agent_settings.llm.local_services,
         ),
         speech_to_text=SimpleNamespace(**agent_settings.speech_to_text.model_dump()),
         tools=SimpleNamespace(skills=dict(agent_settings.tools.skills)),
@@ -847,6 +989,9 @@ def api_settings_payload(base_settings, agent_settings: AgentSettings) -> dict[s
         "api_keys": {
             "has_openai_key": bool(base_settings.openai_api_key),
             "has_google_key": bool(base_settings.google_api_key),
+            "local_services": sorted(
+                local_api_keys(base_settings).keys() & {service.id for service in agent_settings.llm.local_services}
+            ),
             "has_tavily_key": bool(base_settings.tavily_api_key),
             "has_keenable_key": bool(getattr(base_settings, "keenable_api_key", "")),
             "has_telegram_bot_token": bool(getattr(base_settings, "telegram_bot_token", "")),

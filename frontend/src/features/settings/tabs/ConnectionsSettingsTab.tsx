@@ -1,8 +1,9 @@
+import { isLocalProvider } from '../../../lib/modelSelection'
 import { useState } from 'react'
 import { Icon, Spinner } from '../../../components/ui/Icon'
 import { Badge, Note, PageHeader, SettingsCard, StackedRow } from '../../../components/ui/Panel'
 import type { OpenAIAccountStatus } from '../../../lib/api/settings'
-import type { AgentSettings, ModelOptions } from '../../../lib/api/types'
+import type { AgentSettings, LocalService, ModelOptions } from '../../../lib/api/types'
 import { ConnectionPortalPanel } from '../connectionPortals/ConnectionPortalPanel'
 import type {
   ConnectionPortalId,
@@ -10,6 +11,7 @@ import type {
   ConnectionSecretStatuses,
   ConnectionSecretValues,
 } from '../connectionPortals/connectionPortalConfig'
+import { LocalModelsCard } from '../LocalModelsCard'
 import { parseModelNames, providerLabel } from '../settingsConfig'
 import { MODEL_COPY, PAGE_COPY } from '../settingsCopy'
 
@@ -52,6 +54,7 @@ function CustomModelsRow({ label, hint, names, onChange }: {
 
 export function ConnectionsSettingsTab({
   draft,
+  savedLocalServices,
   modelOptions,
   openaiAccount,
   openaiAccountBusy,
@@ -74,6 +77,7 @@ export function ConnectionsSettingsTab({
   onUpdateDraft,
 }: {
   draft: AgentSettings
+  savedLocalServices: LocalService[]
   modelOptions: ModelOptions
   openaiAccount: OpenAIAccountStatus | null
   openaiAccountBusy: boolean
@@ -193,6 +197,23 @@ export function ConnectionsSettingsTab({
           )}
         </SettingsCard>
 
+        <LocalModelsCard
+          llm={draft.llm}
+          modelOptions={modelOptions}
+          savedServices={savedLocalServices}
+          secrets={{
+            value: (id) => connectionSecretValues[id] ?? '',
+            saved: (serviceId) => (draft.api_keys.local_services ?? []).includes(serviceId),
+            pendingClear: (id) => connectionClearedSecrets.has(id),
+            show: showKey,
+            onChange: onSecretChange,
+            onClear: onClearSecret,
+            onUndoClear: onUndoClearSecret,
+            onToggle: onToggleSecrets,
+          }}
+          onChange={(updater) => onUpdateDraft((current) => ({ ...current, llm: updater(current.llm) }))}
+        />
+
         <SettingsCard>
           <div className="ui-p-4">
             <ConnectionPortalPanel
@@ -248,7 +269,7 @@ export function ConnectionsSettingsTab({
         )}
 
         <SettingsCard title="Extra models" description={MODEL_COPY.customModels}>
-          {modelOptions.providers.map((catalog) => {
+          {modelOptions.providers.filter((catalog) => !isLocalProvider(catalog.id)).map((catalog) => {
             const provider = catalog.id
             const fromAccount = provider === 'codex' && catalog?.source === 'account'
             return (

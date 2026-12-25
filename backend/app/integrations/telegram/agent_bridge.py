@@ -8,11 +8,13 @@ import re
 import time
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from app.agent.llm_constants import CHAT_MODELS_BY_PROVIDER, DEFAULT_OPENAI_CHAT_MODEL
+from app.agent.model_registry import canonical_provider, is_local_provider, local_provider, local_service_id
 from app.agent.database import get_db
+from app.agent.harness.run_outcome import with_notice
 from app.agent.response_attachments import collect_response_attachments
 from app.agent.settings_store import build_runtime_namespace, load_agent_settings
 from app.config import settings as app_settings
@@ -29,6 +31,8 @@ REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max",
 
 
 def _efforts_for_model(provider: str, model_name: str) -> tuple[str, ...]:
+    if is_local_provider(provider):
+        return ("medium",)  # Local servers share no effort control.
     if provider in {"openai", "codex"} and model_name.startswith("gpt-6"):
         efforts = ("none", "low", "medium", "high", "xhigh", "max")
         return efforts[1:] if model_name in {"gpt-6-astra", "gpt-6.1-sol"} else efforts
@@ -84,6 +88,8 @@ class TelegramModelSummary:
     index: int = 0
     is_current: bool = False
     is_override: bool = False
+    # The name the user gave a local service; empty for other providers.
+    service_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -204,18 +210,28 @@ def _display_title(conversation: dict[str, Any] | None, fallback: str = "Telegra
     return fallback.strip() or "Telegram chat"
 
 
-def _flatten_model_options() -> list[TelegramModelSummary]:
-    options: list[TelegramModelSummary] = []
-    for provider, model_names in CHAT_MODELS_BY_PROVIDER.items():
-        for model_name in model_names:
-            options.append(
-                TelegramModelSummary(
-                    provider=provider,
-                    model_name=model_name,
-                    index=len(options) + 1,
-                )
-            )
-    return options
+def _local_services(runtime_settings: Any) -> list[Any]:
+    """The local services added in Settings, which no built-in list contains."""
+    return list(getattr(getattr(runtime_settings, "llm", None), "local_services", None) or [])
+
+
+def _service_name(provider: str, services: list[Any]) -> str:
+    if not is_local_provider(provider):
+        return ""
+    service_id = local_service_id(provider)
+    return next((service.name for service in services if service.id == service_id), "Removed local service")
+
+
+def _flatten_model_options(local_services: list[Any]) -> list[TelegramModelSummary]:
+    pairs = [
+        (provider, model_name) for provider, names in CHAT_MODELS_BY_PROVIDER.items() for model_name in names
+    ] + [
+        (local_provider(service.id), model_name) for service in local_services for model_name in service.models
+    ]
+    return [
+        TelegramModelSummary(provider, model_name, index, service_name=_service_name(provider, local_services))
+        for index, (provider, model_name) in enumerate(pairs, start=1)
+    ]
 
 
 class TelegramAgentBridge:
@@ -277,13 +293,16 @@ class TelegramAgentBridge:
     def _base_model_selection(self) -> TelegramModelSummary:
         runtime_settings = self.settings_factory()
         provider = str(getattr(runtime_settings, "model_provider", "") or "openai").strip().lower()
-        if provider not in CHAT_MODELS_BY_PROVIDER:
+        if not is_local_provider(provider) and provider not in CHAT_MODELS_BY_PROVIDER:
             provider = "openai"
         model_name = str(getattr(runtime_settings, "model_name", "") or "").strip()
         provider_models = CHAT_MODELS_BY_PROVIDER.get(provider, ())
-        if not model_name:
+        if not model_name and not is_local_provider(provider):
             model_name = provider_models[0] if provider_models else DEFAULT_OPENAI_CHAT_MODEL
-        return TelegramModelSummary(provider=provider, model_name=model_name)
+        return TelegramModelSummary(
+            provider=provider, model_name=model_name,
+            service_name=_service_name(provider, _local_services(runtime_settings)),
+        )
 
     def current_model_summary(
         self,
@@ -293,19 +312,15 @@ class TelegramAgentBridge:
         conversation_id = self.current_session(chat_id, thread_id)
         stored = self.session_store.get_model_selection(conversation_id)
         if stored:
+            provider = canonical_provider(stored["provider"])
             return TelegramModelSummary(
-                provider=stored["provider"],
+                provider=provider,
                 model_name=stored["model_name"],
                 is_current=True,
                 is_override=True,
+                service_name=_service_name(provider, _local_services(self.settings_factory())),
             )
-        base = self._base_model_selection()
-        return TelegramModelSummary(
-            provider=base.provider,
-            model_name=base.model_name,
-            is_current=True,
-            is_override=False,
-        )
+        return replace(self._base_model_selection(), is_current=True)
 
     def list_model_options(
         self,
@@ -314,17 +329,9 @@ class TelegramAgentBridge:
     ) -> list[TelegramModelSummary]:
         current = self.current_model_summary(chat_id, thread_id)
         summaries: list[TelegramModelSummary] = []
-        for option in _flatten_model_options():
+        for option in _flatten_model_options(_local_services(self.settings_factory())):
             is_current = option.provider == current.provider and option.model_name == current.model_name
-            summaries.append(
-                TelegramModelSummary(
-                    provider=option.provider,
-                    model_name=option.model_name,
-                    index=option.index,
-                    is_current=is_current,
-                    is_override=is_current and current.is_override,
-                )
-            )
+            summaries.append(replace(option, is_current=is_current, is_override=is_current and current.is_override))
         return summaries
 
     def set_model_selection(
@@ -337,7 +344,7 @@ class TelegramAgentBridge:
         if not value:
             return None, "Send /models to list models, then /models 2 or /models <model name>."
 
-        options = _flatten_model_options()
+        options = _flatten_model_options(_local_services(self.settings_factory()))
         selected: TelegramModelSummary | None = None
         if value.isdigit():
             number = int(value)
@@ -350,7 +357,7 @@ class TelegramAgentBridge:
                 item
                 for item in options
                 if item.model_name.casefold() == normalized
-                or f"{item.provider}:{item.model_name}".casefold() == normalized
+                or f"{item.service_name or item.provider}:{item.model_name}".casefold() == normalized
             ]
             if len(exact_matches) == 1:
                 selected = exact_matches[0]
@@ -361,7 +368,7 @@ class TelegramAgentBridge:
                     item
                     for item in options
                     if normalized in item.model_name.casefold()
-                    or normalized in f"{item.provider}:{item.model_name}".casefold()
+                    or normalized in f"{item.service_name or item.provider}:{item.model_name}".casefold()
                 ]
                 if len(partial_matches) == 1:
                     selected = partial_matches[0]
@@ -376,16 +383,7 @@ class TelegramAgentBridge:
             provider=selected.provider,
             model_name=selected.model_name,
         )
-        return (
-            TelegramModelSummary(
-                provider=selected.provider,
-                model_name=selected.model_name,
-                index=selected.index,
-                is_current=True,
-                is_override=True,
-            ),
-            "",
-        )
+        return replace(selected, is_current=True, is_override=True), ""
 
     def clear_model_selection(
         self,
@@ -394,13 +392,7 @@ class TelegramAgentBridge:
     ) -> TelegramModelSummary:
         conversation_id = self.current_session(chat_id, thread_id)
         self.session_store.clear_model_selection(conversation_id)
-        base = self._base_model_selection()
-        return TelegramModelSummary(
-            provider=base.provider,
-            model_name=base.model_name,
-            is_current=True,
-            is_override=False,
-        )
+        return replace(self._base_model_selection(), is_current=True)
 
     def _base_reasoning_effort(self) -> str:
         runtime_settings = self.settings_factory()
@@ -716,6 +708,7 @@ class TelegramAgentBridge:
 
         chunks: list[str] = []
         done_summary = ""
+        done_data: dict[str, Any] = {}
         status = "complete"
         incomplete = False
         reason_code = ""
@@ -747,6 +740,7 @@ class TelegramAgentBridge:
                 if event_name == "token":
                     chunks.append(str(data.get("content") or ""))
                 elif event_name == "done":
+                    done_data = data
                     done_summary = str(data.get("summary") or "").strip()
                     status = str(data.get("status") or status or "complete")
                     incomplete = bool(data.get("incomplete"))
@@ -773,7 +767,7 @@ class TelegramAgentBridge:
                 content=raw_reply,
                 tool_outputs=tool_outputs,
             )
-        reply = simplify_telegram_text(raw_reply)
+        reply = simplify_telegram_text(with_notice(raw_reply, done_data))
         return TelegramTurnResult(
             conversation_id=conversation_id,
             reply=reply,

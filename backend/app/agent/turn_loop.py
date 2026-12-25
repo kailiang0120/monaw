@@ -53,7 +53,11 @@ from app.agent.harness.turn_observer import TurnObserver
 from app.agent.harness.response_policy import TurnResponsePolicy
 from app.agent.harness.user_input import REQUEST_USER_INPUT, USER_INPUT_TOOL, user_input_prompt
 from app.agent.harness.task_tools import TASK_PROTOCOL, TaskToolRegistry
+from app.agent.harness.essential_tools import EssentialToolRegistry
+from app.agent.harness.tool_modes import CHAT_ONLY_PROMPT, context_hint, turn_tool_mode, unread_images_notice
 from app.agent.harness.context_budget import ContextBudgetExceeded
+from app.agent.local_models import LocalModelError
+from app.agent.ui_events import publish_ui_event
 from app.agent.durable.turn_run import register_active_lifecycle, unregister_active_lifecycle
 from app.agent.durable.models import is_safe_identifier, sanitize_public_evidence
 from app.agent.turn_text import (
@@ -154,6 +158,32 @@ class TurnLoop:
             limit = self.UNATTENDED_MAX_ITERATIONS
         return IterationBudget(max_iterations=limit)
 
+    async def prepare_local_model(self, emit: Callable[[dict], None]) -> bool:
+        """Check the user's model server first, so an offline server fails at once."""
+        if not self.llm_client.context_known:
+            emit_progress_message(emit, f"Checking {self.llm_client.model_name or 'the local model'} on its server…")
+        waiting = False
+        try:
+            async with asyncio.timeout(self.max_llm_call_seconds):
+                while True:
+                    try:
+                        await self.llm_client.prepare()
+                        return True
+                    except LocalModelError as exc:
+                        if exc.reason_code != "local_model_loading":
+                            raise
+                    # The server has started and will be ready soon; only a Stop or the limit ends the wait.
+                    if not waiting:
+                        waiting = True
+                        emit_progress_message(emit, "The local model server is still loading its model. Waiting for it…")
+                    await asyncio.sleep(1)
+        except TimeoutError as exc:
+            raise LocalModelError(
+                f"The local model {self.llm_client.model_name} did not load within {self.max_llm_call_seconds:g} "
+                "seconds. Try again, or choose a smaller model. Nothing was sent to a cloud model.",
+                "local_model_timeout",
+            ) from exc
+
     _describe_tool_step = staticmethod(ToolBatchRunner._describe_tool_step)
 
     async def _react_worker(
@@ -175,6 +205,11 @@ class TurnLoop:
         obs_run_id = ""
         obs_context_token = None
         run_state = lifecycle.state
+
+        def _base_prompt(*, mode: str = "full") -> str:
+            if not callable(system_prompt):
+                return system_prompt
+            return system_prompt() if mode == "full" else system_prompt(mode=mode)
 
         def _put(event: dict) -> None:
             publisher.publish_nowait(event)
@@ -339,6 +374,7 @@ class TurnLoop:
                     **message_kwargs,
                     **continuation_kwargs,
                     **provider_history_kwargs,
+                    **({"notice": lifecycle.notice} if lifecycle.notice else {}),
                     **({"task_progress": task_progress} if task_progress is not None and outcome.status == "complete" else {}),
                     **({"before_commit": before_commit} if before_commit is not None else {}),
                 )
@@ -377,8 +413,35 @@ class TurnLoop:
             self.memory.get_or_create(
                 conversation_id, title=conversation_title_from_prompt(message)
             )
+            tool_mode, chat_only_notice = "full", ""
+            if transcript.provider == "local":
+                shown_status = self.llm_client.local_status()
+                try:
+                    prepared = await _await_or_pause(self.prepare_local_model(_put), lifecycle)
+                except LocalModelError as exc:
+                    final_text = str(exc)
+                    _obs_error(final_text, error_type=exc.reason_code, metadata={"phase": "local_model_check"})
+                    _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", exc.reason_code),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                if prepared is None:
+                    final_text = "Paused at a safe point. Continue to resume from the saved conversation."
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", "user_pause"),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                tool_mode, chat_only_notice = turn_tool_mode(self.llm_client, _base_prompt, self.registry)
+                if self.llm_client.local_status() != shown_status:
+                    publish_ui_event("model_catalog.changed")
             open_task_progress = getattr(self.memory, "open_task_progress", None)
-            if callable(open_task_progress):
+            # The saved task plan needs its own tool. Without it, a turn neither starts nor completes a task.
+            if tool_mode == "essential":
+                tool_runner.registry = EssentialToolRegistry(self.registry, self.llm_client.context_token_limit)
+            elif callable(open_task_progress) and not chat_only_notice:
                 task_progress = open_task_progress(
                     conversation_id, message, selected_workspace_dir(), continuation=lifecycle.is_continuation,
                 )
@@ -404,10 +467,12 @@ class TurnLoop:
             tool_runner.initialize_review_history()
 
             def _can_request_input() -> bool:
-                return (steering is not None and steering.can_receive
+                return (tool_mode == "full" and steering is not None and steering.can_receive
                         and current_interactive() and current_execution_source() == "desktop")
 
             def _visible_tools() -> list[dict]:
+                if chat_only_notice:
+                    return []
                 # The shared registry must never dispatch this turn-local control.
                 tools = [tool for tool in tool_runner.registry.get_all_tools(visible_only=True)
                          if tool["name"] != REQUEST_USER_INPUT]
@@ -416,7 +481,7 @@ class TurnLoop:
                 return tools
 
             def _current_system_prompt(*, wrap_up: bool = False) -> str:
-                base_prompt = system_prompt() if callable(system_prompt) else system_prompt
+                base_prompt = _base_prompt(mode=tool_mode)
                 if long_term_context:
                     base_prompt = f"{base_prompt}\n\n{long_term_context}" if base_prompt else long_term_context
                 if recovery_context:
@@ -425,6 +490,10 @@ class TurnLoop:
                     base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
                     base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
+                if chat_only_notice:
+                    return f"{base_prompt}\n\n{CHAT_ONLY_PROMPT}" if base_prompt else CHAT_ONLY_PROMPT
+                if tool_mode == "essential":
+                    return base_prompt  # Its instructions include how to finish.
                 return completion_protocol_prompt(base_prompt, can_request_input=not wrap_up and _can_request_input())
 
             initial_visible_tools = _visible_tools()
@@ -520,7 +589,8 @@ class TurnLoop:
                 try:
                     store = PlaybookStore(get_db())
                     book, ambiguous = match_playbook_with_ambiguity(message, store)
-                    if book is None and not ambiguous:
+                    # A small tool set must not let the model start a recipe that uses the others.
+                    if book is None and not ambiguous and tool_mode == "full":
                         if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
                             book = await match_playbook_semantically(message, store, self.llm_client)
                             if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested
@@ -545,7 +615,14 @@ class TurnLoop:
                                                            "match": "selected" if playbook_id else "semantic" if book.get("_semantic_match") else "exact"}})
                 try:
                     effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
-                    replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                    # The user recorded these steps, so they may use tools this model is not offered.
+                    model_registry = tool_runner.registry
+                    if tool_mode == "essential":
+                        tool_runner.registry = self.registry
+                    try:
+                        replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                    finally:
+                        tool_runner.registry = model_registry
                 except asyncio.CancelledError:
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbook_runs SET status='cancelled', finished_at=?, error=? WHERE id=?",
@@ -608,6 +685,12 @@ class TurnLoop:
                     _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": replay["status"],
                                                                      "failed_step": replay.get("failed_step"),
                                                                      "healed_steps": replay.get("healed_steps", [])}})
+            if not completed_normally and not terminal_error:
+                lifecycle.notice = "\n\n".join(note for note in (
+                    chat_only_notice, unread_images_notice(self.llm_client, initial_images),
+                ) if note)
+                if lifecycle.notice:
+                    _put({"event": "progress", "data": {"content": lifecycle.notice, "notice": True}})
             for iteration_index in rounds:
                 if completed_normally or terminal_error:
                     break
@@ -761,7 +844,7 @@ class TurnLoop:
                     transcript.begin_tool_round(llm_response)
                 decision = response_policy.decide(
                     llm_response, tools_available=bool(visible_tools), history=tool_runner.history,
-                    budget_exhausted=budget.exhausted,
+                    budget_exhausted=budget.exhausted, chat_only=bool(chat_only_notice),
                 )
                 if decision.action == "final" and task_progress is not None:
                     blocker = task_progress.completion_blocker()
@@ -1136,11 +1219,11 @@ class TurnLoop:
             _obs_error(str(exc), error_type=type(exc).__name__, metadata={"phase": "turn_loop"})
             context_limit = isinstance(exc, ContextBudgetExceeded)
             reason_code = exc.reason_code if context_limit else "internal_error"
-            failure_text = str(exc) if context_limit else "Paused after an internal error. The saved tool results can be used to continue."
+            failure_text = f"{exc}{context_hint(self.llm_client)}" if context_limit else "Paused after an internal error. The saved tool results can be used to continue."
             partial_text = final_text.strip() or streamed_answer_text.strip() or latest_progress_text.strip()
             if partial_text:
                 failure_text += f"\n\nLast response: {partial_text}"
-            _put({"event": "error", "data": {"code": reason_code, "message": str(exc)}})
+            _put({"event": "error", "data": {"code": reason_code, "message": failure_text if context_limit else str(exc)}})
             await lifecycle.finalize(
                 TurnOutcome(failure_text, "paused" if context_limit else "error", reason_code),
                 persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),

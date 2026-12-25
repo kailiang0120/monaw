@@ -141,6 +141,8 @@ unauthenticated runtime endpoint.
 | `GET` | `/api/settings/controller-policy` | `settings:read` | `ControllerPolicyOut` |
 | `PUT` | `/api/settings/controller-policy` | `settings:write` | `OkResponse` |
 | `GET` | `/api/settings/controller-policy-markdown` | `settings:read` | `ControllerPolicyMarkdownPayload` |
+| `POST` | `/api/settings/local-models/discover` | `settings:write` | `LocalModelDiscoveryPayload` |
+| `POST` | `/api/settings/local-models/test` | `settings:write` | `LocalModelTestPayload` |
 | `POST` | `/api/settings/mcp-credentials/commit` | `mcp:credentials` | `stream/file/none` |
 | `POST` | `/api/settings/mcp-credentials/hydrate` | `mcp:credentials` | `stream/file/none` |
 | `GET` | `/api/settings/mcp-credentials/inventory` | `mcp:credentials` | `stream/file/none` |

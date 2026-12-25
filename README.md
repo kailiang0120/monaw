@@ -94,6 +94,7 @@ Open **Settings > Connections** and choose how you want to connect. Then select 
 | **ChatGPT account** | Choose **Continue with ChatGPT** and complete sign-in. Uses your ChatGPT plan, separately from API-key billing. |
 | **OpenAI API** | Save your OpenAI API key. Uses your OpenAI API account. |
 | **Google Gemini API** | Save your Google API key. Uses your Google API account. |
+| **Local models** | Connect Ollama, LM Studio, llama.cpp, or another OpenAI-compatible server on your computer. See [local models](docs/local-models.md). |
 
 Configure connections in the app; no `.env` editing is required. Voice input needs an OpenAI or Google API key, even when chat uses a ChatGPT account.
 
@@ -285,7 +286,7 @@ flowchart TB
 
   subgraph SERVICES["CONFIGURED EXTERNAL CONNECTIONS"]
     direction LR
-    MODELS("<b>Model providers</b><br/>OpenAI API / ChatGPT plan<br/>Google Gemini API")
+    MODELS("<b>Model providers</b><br/>OpenAI API / ChatGPT plan<br/>Google Gemini API<br/>Local OpenAI-compatible server")
     REMOTE("<b>Connected services</b><br/>Websites / search / remote MCP")
     BOT("<b>Telegram Bot API</b><br/>Messages + run results")
   end
@@ -342,6 +343,7 @@ See [docs/development.md](docs/development.md) for the module map and implementa
 | Source checkout: setup, startup, updates, and troubleshooting | [Windows source setup](docs/source-setup.md) |
 | Browser and Windows automation | [Browser automation](docs/browser-automation.md) / [Computer use](docs/computer-use.md) |
 | Memory and workspaces | [Memory](docs/memory.md) |
+| Models on your own computer | [Local models](docs/local-models.md) |
 | Connected apps and accounts | [GitHub connector](docs/github-connector.md) / [Composio setup](docs/composio.md) / [Connector architecture](docs/connectors.md) |
 | Skills, tool integrations, and remote tasks | [Skills and plugins](docs/skills.md) / [MCP](docs/mcp.md) / [Telegram](docs/telegram.md) / [Scheduling](docs/scheduling.md) |
 | Action approval and execution isolation | [Permissions](docs/permissions.md) / [Sandboxing](docs/sandboxing.md) |

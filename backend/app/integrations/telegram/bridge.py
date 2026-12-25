@@ -690,7 +690,7 @@ def _model_provider_label(provider: str) -> str:
 
 
 def _format_model_label(model: TelegramModelSummary) -> str:
-    return f"{_model_provider_label(model.provider)} - {model.model_name}"
+    return f"{model.service_name or _model_provider_label(model.provider)} - {model.model_name}"
 
 
 def _format_effort_label(effort: str) -> str:

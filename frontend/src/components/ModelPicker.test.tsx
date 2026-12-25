@@ -31,6 +31,53 @@ it('keeps an unavailable selection unchanged and uses catalog reasoning capabili
   expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Second model · Account')
 })
 
+const capability = {
+  tools: true, vision: false, context_tokens: 32_768, context_known: true, checked: true,
+  chosen_mode: 'full', tool_mode: 'full', full_context_tokens: 25_000, essential_context_tokens: 5_300,
+} as const
+
+it('separates local services from each other and from cloud models, and names their limits', () => {
+  const onChange = vi.fn()
+  const catalog: ModelOptions = { providers: [
+    { id: 'openai', label: 'OpenAI API', available: true, models: Array.from({ length: 9 }, (_, index) => `gpt-${index}`) },
+    { id: 'local:a1', label: 'Ollama', available: true, on_this_computer: true, models: ['agent', 'chat', 'files', 'new', 'planned'], capabilities: {
+      agent: capability,
+      chat: { ...capability, tool_mode: 'chat' },
+      files: { ...capability, chosen_mode: 'essential', tool_mode: 'essential' },
+      // Nothing has been asked yet, so only the user's own choice is certain.
+      new: { ...capability, checked: false, tool_mode: 'chat' },
+      planned: { ...capability, checked: false, chosen_mode: 'essential', tool_mode: 'chat' },
+    } },
+    { id: 'local:b2', label: 'Workshop PC', available: true, on_this_computer: false, host: '192.168.1.5', models: ['agent'] },
+  ] }
+  render(<ModelPicker value={{ provider: 'local:a1', model_name: 'agent', reasoning_effort: 'medium' }} catalog={catalog} onChange={onChange} />)
+  expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('agent · Ollama')
+  expect(screen.queryByRole('button', { name: 'Reasoning effort' })).not.toBeInTheDocument()
+  const scrolled = vi.fn()
+  Element.prototype.scrollIntoView = function scrollIntoView() { scrolled(this.textContent) }
+  fireEvent.click(screen.getByRole('button', { name: 'Model' }))
+  // The current model is in view even below a long list of cloud models.
+  expect(scrolled).toHaveBeenCalledWith('agent · Ollama')
+  for (const group of ['OpenAI API · cloud', 'Ollama · on this computer', 'Workshop PC · on 192.168.1.5']) {
+    expect(screen.getByText(group)).toBeInTheDocument()
+  }
+  for (const name of ['chat · Ollama · chat only', 'files · Ollama · essential tools', 'new · Ollama', 'planned · Ollama · essential tools']) {
+    expect(screen.getByRole('option', { name })).toBeInTheDocument()
+  }
+  fireEvent.click(screen.getByRole('option', { name: 'agent · Workshop PC' }))
+  expect(onChange).toHaveBeenCalledWith({ provider: 'local:b2', model_name: 'agent', reasoning_effort: 'medium' })
+})
+
+it('keeps a choice whose local service was removed, and says so', () => {
+  const onChange = vi.fn()
+  const catalog: ModelOptions = { providers: [{ id: 'openai', label: 'OpenAI API', available: true, models: ['gpt'] }] }
+  render(<ModelPicker value={{ provider: 'local:gone', model_name: 'm', reasoning_effort: 'medium' }} catalog={catalog} onChange={onChange} onRetry={vi.fn()} />)
+  expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('m · removed service')
+  expect(screen.getByRole('status')).toHaveTextContent('This local service was removed. Choose another model.')
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  expect(onChange).not.toHaveBeenCalled()
+})
+
 it('filters a dynamic catalog while keeping the selected model and default action reachable', () => {
   const onDefault = vi.fn()
   const catalog: ModelOptions = { providers: [{ id: 'openai', label: 'Cloud', models: Array.from({ length: 12 }, (_, i) => `model-${i}`) }] }

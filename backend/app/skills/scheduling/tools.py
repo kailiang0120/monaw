@@ -8,6 +8,7 @@ from typing import Any
 from app.agent.approval_broker import create_ticket
 from app.agent.database import get_db
 from app.agent.execution_resume import register_executor
+from app.agent.model_registry import CONNECTIONS, canonical_provider, is_local_provider
 from app.agent.run_context import current_execution_principal, current_interactive
 from app.agent.conversation_workspace import current_workspace_dir, validate_workspace_dir
 from app.agent.settings_store import load_agent_settings
@@ -99,7 +100,8 @@ def _raw_scheduled_task_create(
 
     try:
         workspace_dir = validate_workspace_dir(workspace_dir)
-        if model_provider not in {"", "openai", "gemini", "codex"} or bool(model_provider) != bool(model_name):
+        model_provider = canonical_provider(model_provider)
+        if not (is_local_provider(model_provider) or model_provider in {"", *CONNECTIONS}) or bool(model_provider) != bool(model_name):
             raise ValueError("A pinned model requires both a supported provider and a model name")
         if schedule_kind == "cron":
             _validate_cron(cron_expr)

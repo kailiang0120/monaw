@@ -13,6 +13,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.agent.database import get_db
+from app.agent.harness.run_outcome import with_notice
 from app.agent.harness.workers import unfinished_conversation_ids
 from app.agent.ui_events import publish_ui_event
 from app.agent.notification_outbox import claim_notification, finish_notification, record_delivered_chunk
@@ -529,7 +530,8 @@ class ScheduledTaskService:
                     elif token:
                         final_text_truncated = True
                 elif event_name == "done":
-                    done_summary = str(data.get("summary") or "").strip()
+                    # Run history and Telegram show only this text, so it carries the reply's limit.
+                    done_summary = with_notice(str(data.get("summary") or "").strip(), data)
                     if replay and data.get("notify") is False:
                         row = {**row, "notify_telegram": 0}
                     if data.get("status") == "error" or data.get("incomplete"):

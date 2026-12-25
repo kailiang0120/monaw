@@ -79,7 +79,8 @@ export function ConnectionPortalPanel({
   )
 }
 
-function SecretField({
+/** Edit one stored credential without ever showing its saved value. */
+export function SecretField({
   label,
   statusLabel,
   placeholder,

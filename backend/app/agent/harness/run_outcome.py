@@ -36,6 +36,7 @@ def done_payload(
     duration_ms: int | None = None,
     incomplete: bool = False,
     reason_code: str = "",
+    notice: str = "",
 ) -> dict[str, Any]:
     data: dict[str, Any] = {"conversation_id": conversation_id, "summary": summary, "status": status}
     if attachments is not None:
@@ -46,7 +47,15 @@ def done_payload(
         data["incomplete"] = True
         if reason_code:
             data["reason_code"] = reason_code
+    if notice:
+        data["notice"] = notice
     return data
+
+
+def with_notice(reply: str, data: dict[str, Any]) -> str:
+    """State a reply's limit in its text, for places that show nothing but the text."""
+    notice = str(data.get("notice") or "").strip()
+    return f"{notice}\n\n{reply}".strip() if notice else reply
 
 
 def finish_observed_run(

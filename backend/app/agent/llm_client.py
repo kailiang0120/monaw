@@ -170,7 +170,7 @@ def build_tool_result_message(result: ToolCallResult, *, provider: str = "") -> 
     # Tool output is model-visible, so sanitize it before it enters provider
     # history (including the complete browser page list returned by new_page).
     safe_output = str(redact_tool_output(result.output))
-    if str(provider or "").lower() in {"openai", "codex"}:
+    if str(provider or "").lower() in {"openai", "codex", "local"}:
         return {
             "type": "function_call_output",
             "call_id": result.call_id,
@@ -347,7 +347,10 @@ class LLMClient:
         api_key: str,
         *,
         base_url: str = "",
+        local_service: Any = None,
         reasoning_effort: str = "medium",
+        local_options: Any = None,
+        local_silence_seconds: float = 600.0,
     ) -> None:
         self.provider = provider.lower()
         self.model_name = model_name
@@ -357,6 +360,16 @@ class LLMClient:
         self._openai_client = None
         self._genai_client = None
         self._supports_vision = _model_supports_vision(self.provider, self.model_name)
+        self._supports_tools = True
+        if self.provider == "local":
+            from app.agent.local_models import known_profile, normalize_base_url
+
+            self.base_url = normalize_base_url(self.base_url or getattr(local_service, "base_url", ""))
+            self.local_service_id = str(getattr(local_service, "id", "") or "")
+            self._local_options = local_options or getattr(local_service, "options", {}).get(self.model_name)
+            self.local_silence_seconds = local_silence_seconds
+            self._local_service_error = getattr(local_service, "error", None)
+            self._apply_local_profile(known_profile(self.base_url, self.model_name, self.local_service_id))
 
         from app.agent.model_registry import initialize_provider_client
 
@@ -373,6 +386,48 @@ class LLMClient:
     @property
     def supports_vision(self) -> bool:
         return self._supports_vision
+
+    @property
+    def supports_tools(self) -> bool:
+        return self._supports_tools
+
+    def _apply_local_profile(self, profile: Any) -> None:
+        """Use only what the server reports or the user chose for this model."""
+        from app.agent.local_models import resolve_capabilities
+
+        capabilities = resolve_capabilities(profile, self._local_options)
+        self._supports_tools = capabilities.tools
+        self._supports_vision = capabilities.vision
+        self.context_token_limit = capabilities.context_tokens
+        self.context_known = capabilities.context_known
+        self.chosen_tool_mode = capabilities.chosen_mode
+        # A short context must still have room to write a file change after reading.
+        self.reply_reserve_tokens = (
+            min(4_096, capabilities.context_tokens // 4) if capabilities.chosen_mode == "essential" else 0
+        )
+
+    def require_local_service(self) -> None:
+        """Send nothing for a selection whose server was removed from Settings."""
+        if self._local_service_error is not None:
+            raise type(self._local_service_error)(str(self._local_service_error), self._local_service_error.reason_code)
+
+    def local_status(self) -> tuple[Any, str]:
+        """What screens show about a local model: its last report, and the tools chats use."""
+        from app.agent.local_models import known_profile, resolve_capabilities
+
+        profile = known_profile(self.base_url, self.model_name, self.local_service_id)
+        return profile, resolve_capabilities(profile, self._local_options).tool_mode
+
+    async def prepare(self, *, load: bool = True) -> None:
+        """Check a local server and its model before a turn; other providers need nothing."""
+        if self.provider != "local":
+            return
+        from app.agent.local_models import inspect_model
+
+        self.require_local_service()
+        self._apply_local_profile(await inspect_model(
+            self.base_url, self.model_name, self.api_key, service_id=self.local_service_id, load=load,
+        ))
 
     # ------------------------------------------------------------------
     # Public interface
@@ -431,10 +486,12 @@ class LLMClient:
                 return response
             except Exception as exc:
                 if emitted:
-                    raise ResponseInterruptedError(
+                    message = (
                         "The model response was interrupted after streaming began. "
                         "Partial output was preserved; continue to request a new response."
-                    ) from exc
+                    )
+                    # A local server's problem is the user's to fix, so keep its explanation.
+                    raise ResponseInterruptedError(f"{message} {exc}" if self.provider == "local" else message) from exc
                 raise
             finally:
                 current_output_limit.reset(output_token)

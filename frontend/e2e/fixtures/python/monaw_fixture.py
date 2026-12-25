@@ -225,7 +225,10 @@ def install() -> None:
         def exec_module(self, module):
             self.loader.exec_module(module)
             if module.__name__ == "app.agent.llm_provider_adapters":
-                module.create_llm_provider_adapter = lambda provider, _client: FixtureProvider(provider)
+                create = module.create_llm_provider_adapter
+                # Local models use the production adapter against the test's own loopback server.
+                module.create_llm_provider_adapter = lambda provider, client: (
+                    create(provider, client) if provider == "local" else FixtureProvider(provider))
             elif module.__name__ == "app.agent.runtime":
                 configure_runtime(module)
             elif module.__name__ == "app.api.routes.diagnostics":

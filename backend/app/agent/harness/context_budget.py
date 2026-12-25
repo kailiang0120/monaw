@@ -34,10 +34,14 @@ def _is_user_instruction(message: dict) -> bool:
     )
 
 
-def _shorten_observation(text: str) -> str:
-    if len(text) <= MAX_OBSERVATION_CHARS:
+def _shorten_observation(text: str, limit: int) -> str:
+    if len(text) <= limit:
         return text
-    return text[:12_000] + "\n[Observation shortened for context; full result is saved in tool history.]\n" + text[-4_000:]
+    head = limit * 3 // 4
+    return (
+        text[:head] + "\n[Observation shortened for context; full result is saved in tool history.]\n"
+        + text[head - limit:]
+    )
 
 
 async def fit_live_context(
@@ -62,19 +66,21 @@ async def fit_live_context(
         return messages, latest_round_start, {}
 
     bounded = deepcopy(messages)
+    # In a short context, a full-size observation could take the whole budget by itself.
+    limit = min(MAX_OBSERVATION_CHARS, budget)
     for item in bounded:
         if item.get(PROTECTED_CONTEXT):
             continue
         if item.get("type") == "function_call_output":
-            item["output"] = _shorten_observation(str(item.get("output") or ""))
+            item["output"] = _shorten_observation(str(item.get("output") or ""), limit)
         elif item.get("gemini_function_response"):
             response = item["gemini_function_response"]
             original = json.dumps(response.get("response"), ensure_ascii=False, default=str)
-            if len(original) > MAX_OBSERVATION_CHARS:
-                response["response"] = {"output": _shorten_observation(original)}
+            if len(original) > limit:
+                response["response"] = {"output": _shorten_observation(original, limit)}
                 item["content"] = f"Tool result for {response.get('name')}: {response['response']['output']}"
         elif item.get("tool_result"):
-            item["content"] = _shorten_observation(str(item["content"]))
+            item["content"] = _shorten_observation(str(item["content"]), limit)
 
     after = measure(bounded)
     info = {"tokens_before": before, "tokens_after": after, "budget": budget}

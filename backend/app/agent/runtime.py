@@ -9,7 +9,9 @@ import asyncio
 import threading
 from typing import AsyncIterator
 
+from app.agent.harness.essential_tools import ESSENTIAL_TOOLS_PROMPT
 from app.agent.llm_client import LLMClient
+from app.agent.local_models import LocalModelError
 from app.agent.model_usage import ModelUsageBudget, current_model_budget
 from app.agent.observability.recorder import get_observability_recorder
 from app.agent.llm_constants import DEFAULT_MAX_TOKENS_PER_TURN
@@ -59,7 +61,7 @@ def _format_compact_reply(result: dict) -> str:
     if status == "failed":
         return (
             "Couldn't compact this chat right now, so the existing conversation history is unchanged. "
-            "Try /compact again in a moment."
+            + (str(result.get("error") or "") or "Try /compact again in a moment.")
         )
 
     message_count = int(result.get("message_count") or 0)
@@ -143,6 +145,7 @@ class AgentRuntime:
         self._active_runs = 0
         self._retired = False
         api_key = _provider_api_key(settings)
+        local_service = _local_service(settings)
         logger.info(
             "AgentRuntime init provider=%s model=%s reasoning=%s",
             settings.model_provider,
@@ -151,10 +154,13 @@ class AgentRuntime:
         )
 
         self.llm_client = LLMClient(
-            provider=settings.model_provider,
+            provider="local" if local_service is not None else settings.model_provider,
             model_name=settings.model_name,
             api_key=api_key,
             reasoning_effort=getattr(settings, "reasoning_effort", "medium"),
+            **({"local_service": local_service,
+                "local_silence_seconds": float(getattr(settings.llm, "max_llm_call_seconds", 600))}
+               if local_service is not None else {}),
         )
         self.skills, self.tool_registry = load_tools(settings)
         self.memory = MemoryManager(self.llm_client)
@@ -194,7 +200,13 @@ class AgentRuntime:
         ]
         return "\n\n".join(prompt for prompt in prompts if prompt)
 
-    def current_system_prompt(self) -> str:
+    def current_system_prompt(self, *, mode: str = "full") -> str:
+        if mode != "full":
+            # Instructions for tools the model does not have would only invite pretence.
+            return "\n\n".join(prompt for prompt in (
+                build_identity_prompt(self.settings), ESSENTIAL_TOOLS_PROMPT if mode == "essential" else "",
+                build_workspace_instruction_prompt(),
+            ) if prompt)
         revision = self.tool_registry.revision
         workspace_revision = workspace_instruction_fingerprint()
         if revision != self._system_prompt_revision or workspace_revision != self._workspace_instruction_revision:
@@ -265,7 +277,12 @@ class AgentRuntime:
                     try:
                         if durable_run is not None:
                             await durable_run.checkpoint_files("before")
-                        result = await self.memory.compact_conversation(conversation_id)
+                        try:
+                            if getattr(self.llm_client, "provider", "") == "local":
+                                await self.turn_loop.prepare_local_model(lambda _event: None)
+                            result = await self.memory.compact_conversation(conversation_id)
+                        except LocalModelError as exc:
+                            result = {"status": "failed", "error": str(exc)}
                         reply = _format_compact_reply(result)
                         await self.memory.persist_turn(
                             conversation_id,
@@ -418,6 +435,7 @@ def _settings_cache_key(settings) -> str:
         str(getattr(llm_settings, "max_turn_seconds", "")),
         str(getattr(llm_settings, "max_llm_call_seconds", "")),
         str(getattr(llm_settings, "max_tokens_per_turn", "")),
+        local_service.model_dump_json() if (local_service := _local_service(settings)) is not None else "",
         _key_fingerprint(getattr(settings, "google_api_key", "") or ""),
         _key_fingerprint(provider_key or ""),
     ]
@@ -426,10 +444,24 @@ def _settings_cache_key(settings) -> str:
 
 def _provider_api_key(settings) -> str:
     """Resolve credentials through the same connection registry used by the picker."""
-    from app.agent.model_registry import get_connection
+    from app.agent.model_registry import get_connection, is_local_provider, local_service_id
 
     provider = str(getattr(settings, "model_provider", "openai") or "openai").lower()
+    if is_local_provider(provider):
+        return (getattr(settings, "local_api_keys", None) or {}).get(local_service_id(provider), "")
     return get_connection(provider).api_key(settings)
+
+
+def _local_service(settings):
+    """The local server a selection names; None for other providers. A removed one says so when used."""
+    from app.agent.local_models import RemovedLocalService
+    from app.agent.model_registry import is_local_provider, local_service_id
+
+    if not is_local_provider(settings.model_provider):
+        return None
+    service_id = local_service_id(settings.model_provider)
+    services = getattr(getattr(settings, "llm", None), "local_services", None) or []
+    return next((item for item in services if item.id == service_id), None) or RemovedLocalService(service_id)
 
 
 def reset_runtime_cache(*, reset_mcp: bool = True) -> None:

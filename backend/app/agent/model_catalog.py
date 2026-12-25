@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
-from app.agent.model_registry import CONNECTIONS, MODEL_LABELS, reasoning_efforts
+from app.agent.model_registry import CONNECTIONS, MODEL_LABELS, local_provider, reasoning_efforts
 
 logger = logging.getLogger(__name__)
 
@@ -114,7 +114,29 @@ def account_models(*, refresh: bool = False) -> list[AccountModel]:
         return _account_cache[1] if _account_cache is not None else []
 
 
-def model_options_payload(custom_models: dict[str, list[str]] | None = None, *, settings=None) -> dict:
+def _local_provider_option(service) -> dict:
+    """Describe one local server from saved settings; reading the catalog never contacts it."""
+    from app.agent.local_model_check import capabilities_payload
+    from app.agent.local_models import is_loopback_url, known_profile, remote_host, resolve_capabilities
+
+    capabilities = {}
+    for model in service.models:
+        profile = known_profile(service.base_url, model, service.id)
+        capabilities[model] = capabilities_payload(
+            resolve_capabilities(profile, service.options.get(model)), checked=profile is not None,
+        )
+    return {
+        "id": local_provider(service.id), "connection_id": "local", "label": service.name,
+        "protocol": CONNECTIONS["local"].protocol, "available": bool(service.models),
+        "unavailable_reason": "" if service.models else "Add a model to this service in Settings > Connections.",
+        "models": list(service.models), "labels": {model: model for model in service.models},
+        "reasoning_efforts": {model: [] for model in service.models}, "source": "settings",
+        "on_this_computer": is_loopback_url(service.base_url), "host": remote_host(service.base_url),
+        "capabilities": capabilities,
+    }
+
+
+def model_options_payload(custom_models: dict[str, list[str]] | None = None, *, settings=None, llm=None) -> dict:
     """Publish one secret-free registry for every model selection surface."""
     from app.agent.chatgpt_account import chatgpt_account
 
@@ -123,6 +145,9 @@ def model_options_payload(custom_models: dict[str, list[str]] | None = None, *, 
     account = chatgpt_account.status()
     providers = []
     for provider, connection in CONNECTIONS.items():
+        if provider == "local":
+            providers.extend(_local_provider_option(service) for service in getattr(llm, "local_services", ()))
+            continue
         models = list(connection.models)
         labels = {model: MODEL_LABELS.get(model, model) for model in models}
         efforts = {model: reasoning_efforts(provider, model) for model in models}

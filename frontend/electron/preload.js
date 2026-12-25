@@ -9,6 +9,7 @@ const backendBaseUrl = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(
   ? backendBaseUrlCandidate
   : ''
 const credentialIds = new Set(['openai', 'google', 'tavily', 'keenable', 'telegramBot'])
+const localCredentialId = /^local:[a-z0-9]{1,32}$/
 const windowActions = new Set(['minimize', 'toggle-maximize', 'close'])
 
 function windowAction(value) {
@@ -26,7 +27,7 @@ function onWindowMaximized(listener) {
 }
 
 function credentialId(value) {
-  if (typeof value !== 'string' || !credentialIds.has(value)) {
+  if (typeof value !== 'string' || !(credentialIds.has(value) || localCredentialId.test(value))) {
     throw new TypeError('Unsupported credential id')
   }
   return value

@@ -180,6 +180,8 @@ export const MessageBubble = memo(function MessageBubble({
         <p className="ui-text-m ui-ink-2">{latestProgress}</p>
       ) : null}
 
+      {message.notice && <p className="ui-text-s ui-warn-text" role="note">{message.notice}</p>}
+
       {(runStatus === 'paused' || runStatus === 'error') && (
         <p className={runStatus === 'error' ? 'ui-text-s ui-danger-text' : 'ui-text-s ui-warn-text'}>
           {runStatus === 'error' ? 'Stopped with an error' : 'Paused'}

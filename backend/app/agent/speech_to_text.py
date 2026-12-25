@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agent.api_key_providers import resolve_key_provider, saved_api_keys
+from app.agent.model_registry import is_local_provider
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,11 @@ async def transcribe_audio_file(path: str | Path) -> str:
             raise SpeechToTextNotConfigured("Voice input is set to OpenAI. Add an OpenAI API key in Settings > Connections.")
         if preference == "gemini":
             raise SpeechToTextNotConfigured("Voice input is set to Google. Add a Google API key in Settings > Connections.")
+        if is_local_provider(chat_provider):
+            raise SpeechToTextNotConfigured(
+                "Your chat model is local, so recordings are not sent to a cloud service automatically. "
+                "To use voice input, choose OpenAI or Google for it in Settings."
+            )
         raise SpeechToTextNotConfigured(VOICE_INPUT_NOT_CONFIGURED_MESSAGE)
 
     data = audio_path.read_bytes()

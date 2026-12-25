@@ -52,6 +52,35 @@ describe('companion', () => {
     expect(document.body).toHaveClass('companion-body')
   })
 
+  it('shows a limit on the reply once and keeps passing steps out of the chat', async () => {
+    await open()
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Monaw' }), { target: { value: 'Hi' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(startChatStream).toHaveBeenCalled())
+    act(() => {
+      handlers().onProgress?.('Checking the model')
+      handlers().onProgress?.('Chat only: no tools.', true)
+      handlers().onProgress?.('Chat only: no tools.', true)
+      handlers().onDone({ summary: 'Hello', status: 'complete' } as never)
+    })
+    const log = screen.getByRole('log')
+    expect(log).toHaveTextContent('HiChat only: no tools.Hello')
+    expect(log).not.toHaveTextContent('Checking the model')
+
+    // The next reply states its own limit, and a failure is explained once.
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Monaw' }), { target: { value: 'More' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(startChatStream).toHaveBeenCalledTimes(2))
+    act(() => {
+      handlers().onProgress?.('Chat only: no tools.', true)
+      handlers().onError("Can't reach the server.")
+    })
+    expect(await screen.findByText("Can't reach the server.")).toBeInTheDocument()
+    act(() => { handlers().onDone({ summary: "Can't reach the server.", status: 'paused' } as never) })
+    expect(log).toHaveTextContent("MoreChat only: no tools.Can't reach the server.")
+    expect(screen.getAllByText("Can't reach the server.")).toHaveLength(1)
+  })
+
   it('closes only the companion and keeps its chat for the next time', async () => {
     await open()
     fireEvent.change(screen.getByRole('textbox', { name: 'Message Monaw' }), { target: { value: 'Unsent draft' } })

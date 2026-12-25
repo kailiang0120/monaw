@@ -63,7 +63,7 @@ interface Props {
   task?: ScheduledTask | null
   defaultWorkflow?: Version
   defaultWorkspace?: string
-  defaultModel?: { provider: 'openai' | 'gemini' | 'codex'; model_name: string; reasoning_effort: string }
+  defaultModel?: { provider: ModelSelection['provider']; model_name: string; reasoning_effort: string }
   onClose: () => void
   onSaved: () => void
   onRunConversation: (conversationId: string) => void

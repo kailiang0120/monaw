@@ -16,7 +16,7 @@ These versions describe the proposed order of work. Feedback from the v1.3 pilot
 
 ## In development · v1.4
 
-The [mascot companion](companion.md) adds compact chat and explicit, reviewed screen snapshots. Later observation modes will be evaluated after the on-demand experience. Local-model integration is deferred.
+The [mascot companion](companion.md) adds compact chat and explicit, reviewed screen snapshots. Later observation modes will be evaluated after the on-demand experience. [Local models](local-models.md) are available through servers you run.
 
 ## In beta · v1.3
 

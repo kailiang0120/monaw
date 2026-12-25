@@ -3,6 +3,8 @@ export type StoredCredentialStatus = {
   google: boolean
   tavily: boolean
   keenable: boolean
+  /** IDs of the local model services that have a saved key. */
+  localServices: string[]
   telegramBot: boolean
 }
 
@@ -11,6 +13,7 @@ const EMPTY_STATUS: StoredCredentialStatus = {
   google: false,
   tavily: false,
   keenable: false,
+  localServices: [],
   telegramBot: false,
 }
 

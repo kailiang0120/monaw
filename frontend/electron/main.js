@@ -23,10 +23,9 @@ const {
   mintControlSession,
   normalizeBackendHost,
 } = require('./control-auth')
-const { SECRET_FIELDS, createCredentialVault } = require('./credential-vault')
+const { backendUpdate, createCredentialVault, isCredentialId } = require('./credential-vault')
 const { createMcpCredentialVault, createMcpCredentialService } = require('./mcp-credential-vault.cjs')
 const { isExternalOpenableUrl, windowOpenTarget } = require('./navigation-policy')
-const CREDENTIAL_IDS = new Set(Object.keys(SECRET_FIELDS))
 const MAX_IPC_STRING_LENGTH = 20_000
 
 const BACKEND_HOST = normalizeBackendHost(
@@ -423,7 +422,7 @@ function assertOptionalIpcString(value, name, maxLength = MAX_IPC_STRING_LENGTH)
 
 function assertCredentialId(id) {
   const value = assertIpcString(id, 'credential id', 80)
-  if (!CREDENTIAL_IDS.has(value)) {
+  if (!isCredentialId(value)) {
     throw new Error('IPC request rejected: unsupported credential id')
   }
   return value
@@ -817,7 +816,7 @@ ipcMain.handle('credentials:set', async (event, id, value) => {
   const credentialValue = assertIpcString(value, 'credential value')
   const vault = await getCredentialVault()
   vault.setCredential(credentialId, credentialValue)
-  await updateBackendSettings({ [SECRET_FIELDS[credentialId].backendField]: credentialValue })
+  await updateBackendSettings(backendUpdate(credentialId, credentialValue))
   return vault.status()
 })
 
@@ -826,7 +825,7 @@ ipcMain.handle('credentials:delete', async (event, id) => {
   const credentialId = assertCredentialId(id)
   const vault = await getCredentialVault()
   vault.deleteCredential(credentialId)
-  await updateBackendSettings({ [SECRET_FIELDS[credentialId].backendField]: '' })
+  await updateBackendSettings(backendUpdate(credentialId, ''))
   return vault.status()
 })
 

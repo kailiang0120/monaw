@@ -3,21 +3,51 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Annotated, Any
 
-ProviderId = Literal["openai", "gemini", "codex"]
-OptionalProviderId = ProviderId | Literal[""]
+from pydantic import AfterValidator, StringConstraints
+
+# Each server the user adds is its own connection, "local:<service id>". The ID never
+# changes or repeats, so a selection, a schedule and a saved key follow the server
+# through a rename and never reach another one.
+LOCAL_SERVICE_ID_PATTERN = r"[a-z0-9]{1,32}"
+# The only server older settings could hold; they called its connection just "local".
+FIRST_LOCAL_SERVICE_ID = "default"
+_PROVIDER_PATTERN = rf"openai|gemini|codex|local(?::{LOCAL_SERVICE_ID_PATTERN})?"
+
+
+def is_local_provider(provider: str) -> bool:
+    return provider == "local" or provider.startswith("local:")
+
+
+def local_provider(service_id: str) -> str:
+    return f"local:{service_id}"
+
+
+def canonical_provider(provider: str) -> str:
+    return local_provider(FIRST_LOCAL_SERVICE_ID) if provider == "local" else provider
+
+
+def local_service_id(provider: str) -> str:
+    return canonical_provider(provider).partition(":")[2] if is_local_provider(provider) else ""
+
+
+ProviderId = Annotated[str, StringConstraints(pattern=rf"^(?:{_PROVIDER_PATTERN})$"), AfterValidator(canonical_provider)]
+OptionalProviderId = Annotated[
+    str, StringConstraints(pattern=rf"^(?:{_PROVIDER_PATTERN})?$"), AfterValidator(canonical_provider),
+]
 
 
 @dataclass(frozen=True)
 class ModelConnection:
     """A stable connection identity, independent of its API protocol."""
 
-    id: ProviderId
+    id: str
     label: str
     protocol: str
     models: tuple[str, ...]
     api_key_attribute: str = ""
+    api_key_required: bool = True
 
     def api_key(self, settings: Any) -> str:
         """Resolve credentials internally without including them in the catalog."""
@@ -25,6 +55,8 @@ class ModelConnection:
 
     def readiness(self, settings: Any, *, account_connected: bool = False) -> tuple[bool, str]:
         """Report configured credentials, not network or entitlement availability."""
+        if not self.api_key_required:
+            return True, ""
         ready = bool(self.api_key(settings).strip()) if self.api_key_attribute else account_connected
         reason = "Add an API key in Settings." if self.api_key_attribute else "Sign in to your ChatGPT account in Settings."
         return ready, "" if ready else reason
@@ -58,13 +90,17 @@ CONNECTIONS = {
     "openai": ModelConnection("openai", "OpenAI API", "openai_responses", OPENAI_MODELS, "openai_api_key"),
     "codex": ModelConnection("codex", "OpenAI account", "chatgpt_account", OPENAI_MODELS),
     "gemini": ModelConnection("gemini", "Google", "gemini_generate_content", GEMINI_MODELS, "google_api_key"),
+    # The protocol of the user's own servers. Which servers exist, their models and
+    # their keys come from settings, never from a built-in list.
+    "local": ModelConnection("local", "Local", "openai_chat_completions", (), api_key_required=False),
 }
 
 
 def get_connection(connection_id: str) -> ModelConnection:
     """Resolve a registered connection; never route an unknown ID to a default."""
+    connection_id = str(connection_id).strip().lower()
     try:
-        return CONNECTIONS[str(connection_id).strip().lower()]
+        return CONNECTIONS["local" if is_local_provider(connection_id) else connection_id]
     except KeyError as exc:
         raise ValueError(f"Unsupported model connection: {connection_id!r}.") from exc
 
@@ -72,6 +108,8 @@ def get_connection(connection_id: str) -> ModelConnection:
 def reasoning_efforts(connection_id: str, model_name: str) -> list[str]:
     """Return supported controls for known models; unknown models expose none."""
     connection = get_connection(connection_id)
+    if connection.protocol == "openai_chat_completions":
+        return []  # Local servers share no reasoning control Monaw could rely on.
     model = model_name.lower()
     if connection.protocol == "gemini_generate_content":
         if model in {"gemini-4-neon", "gemini-4-hydrogen"}:
@@ -121,5 +159,11 @@ def initialize_provider_client(client: Any) -> None:
         client._openai_client = AsyncOpenAI(api_key=client.api_key, max_retries=0)
     elif protocol == "chatgpt_account":
         client._chatgpt_token = ""
+    elif protocol == "openai_chat_completions":
+        from app.agent.chat_completions import create_openai_client
+
+        client._openai_client = create_openai_client(
+            client.base_url, client.api_key, silence_seconds=client.local_silence_seconds,
+        )
     else:
         raise ValueError(f"Unsupported model protocol: {protocol!r}.")

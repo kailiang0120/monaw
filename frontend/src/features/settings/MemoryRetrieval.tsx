@@ -1,3 +1,4 @@
+import { isLocalProvider } from '../../lib/modelSelection'
 import { useEffect, useId, useRef, useState } from 'react'
 import { apiFetch, BASE } from '../../lib/api/client'
 import type { AgentSettings } from '../../lib/api/types'
@@ -18,13 +19,14 @@ export function activeMemoryProvider(choice: SemanticSearch, keys: { openai: boo
   return activeKeyProvider(choice, keys, chatProvider)
 }
 
-function searchSummary(choice: SemanticSearch, provider: ReturnType<typeof activeMemoryProvider>): string {
+function searchSummary(choice: SemanticSearch, provider: ReturnType<typeof activeMemoryProvider>, chatProvider: string): string {
   if (provider === 'openai' || provider === 'gemini') {
     const name = PROVIDER_NAMES[provider]
     return `Matches memories by meaning with your saved ${name} API key. Memory text is sent to ${name}; usage is billed to that key.`
   }
   if (provider === 'local') return 'Matches memories by meaning with an embeddings service running on this PC.'
   if (choice === 'off') return 'Matches memories by shared words only.'
+  if (choice === 'auto' && isLocalProvider(chatProvider)) return 'Matching by shared words, so memory text stays off cloud services while your chat model is local. Choose Local service to match by meaning.'
   if (choice === 'auto') return 'Matching by shared words. Add an OpenAI or Google API key in Connections to also match by meaning.'
   return `Add ${choice === 'openai' ? 'an OpenAI' : 'a Google'} API key in Connections to use it.`
 }
@@ -82,7 +84,7 @@ export function MemoryRetrieval({ memory, onChange, keys, chatProvider }: {
   }
   return (
     <>
-      <SettingRow label="Memory search" description={searchSummary(choice, provider)} statusDescription>
+      <SettingRow label="Memory search" description={searchSummary(choice, provider, chatProvider)} statusDescription>
         <Dropdown<SemanticSearch>
           ariaLabel="Memory search"
           value={choice}

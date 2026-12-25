@@ -250,6 +250,11 @@ body.companion-body {
   color: var(--ink);
 }
 
+.companion-line--notice {
+  color: var(--ink-2);
+  font-size: var(--text-s);
+}
+
 .companion-line--user {
   align-self: flex-end;
   padding: var(--space-2) var(--space-3);

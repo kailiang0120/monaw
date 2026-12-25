@@ -121,7 +121,7 @@ Memory search matches by keywords and, when it can, by meaning. `memory.semantic
 
 | Setting | Behavior |
 | --- | --- |
-| `auto` (default) | Uses the saved OpenAI or Google API key: the chat model's provider when its key is saved, then OpenAI, then Google. With neither key, keyword search only. |
+| `auto` (default) | Uses the saved OpenAI or Google API key: the chat model's provider when its key is saved, then OpenAI, then Google. With neither key, or with a [local chat model](local-models.md), keyword search only. |
 | `openai` | OpenAI `text-embedding-3-small`, or `embedding_model` if set. Needs an OpenAI API key. |
 | `gemini` | Google `gemini-embedding-001` at 768 dimensions, or `embedding_model` if set. Memories and queries are embedded as retrieval documents and queries. Needs a Google API key. |
 | `local` | An OpenAI-compatible embeddings service on loopback: set `embedding_model` and `embedding_endpoint`. Monaw does not install or download the service or its model. |

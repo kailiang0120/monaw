@@ -11,7 +11,7 @@ import { subscribeThemeSync } from '../../lib/theme'
 import './companion.css'
 
 type Snapshot = { dataUrl: string; displayId: string; capturedAt: string }
-type Line = { role: 'user' | 'assistant'; text: string }
+type Line = { role: 'user' | 'assistant' | 'notice'; text: string }
 const api = () => window.electronAPI
 
 export default function Companion() {
@@ -108,6 +108,8 @@ export default function Companion() {
           if (data.summary) setLines(current => current[current.length - 1]?.role === 'assistant'
             ? [...current.slice(0, -1), { role: 'assistant', text: data.summary! }]
             : [...current, { role: 'assistant', text: data.summary! }])
+          // The saved reply already explains the problem, so do not say it twice.
+          setError(current => current && data.summary?.includes(current) ? '' : current)
           setBusy(false); sending.current = false; currentRun.current = ''
           setStatus(data.status === 'paused' ? 'Paused · continue in Monaw' : data.status === 'error' ? 'Needs attention in Monaw' : 'Here when you need me')
           if (data.status === 'paused' || data.status === 'error') setNeedsAttention(true)
@@ -126,7 +128,12 @@ export default function Companion() {
         onAccessGrantRequired: () => attention('Access needed · open Monaw'),
         onUserInputRequired: () => attention('Your input is needed · open Monaw'),
         onThinking: () => setStatus('Thinking…'),
-        onProgress: () => setStatus('Working…'),
+        onProgress: (content, notice) => {
+          // Each reply states its own limit, as in the main window.
+          if (notice) setLines(current => current.slice(current.map(line => line.role).lastIndexOf('user') + 1).some(line => line.text === content)
+            ? current : [...current, { role: 'notice', text: content }])
+          else setStatus('Working…')
+        },
       })
       setStatus('Thinking…')
     } catch (e) {

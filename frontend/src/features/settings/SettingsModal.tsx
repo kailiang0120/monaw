@@ -56,6 +56,7 @@ import { ModelSettingsTab } from './tabs/ModelSettingsTab'
 import { PermissionsSettingsTab } from './tabs/PermissionsSettingsTab'
 import { ToolsSkillsTab, type ToolsTab } from './tabs/ToolsSkillsTab'
 import { useSettingsDraft } from './useSettingsDraft'
+import { localServicesProblem } from './localServices'
 
 interface Props {
   onClose: () => void
@@ -108,6 +109,7 @@ export function SettingsModal({
   const {
     draft,
     isDirty,
+    savedLocalServices,
     secrets: connectionSecretValues,
     clearedSecrets: connectionClearedSecrets,
     saving,
@@ -458,7 +460,7 @@ export function SettingsModal({
 
   const handleSave = async () => {
     if (!draft || !isDirty || saving) return
-    if (duplicateMcpServerNames(draft.mcp.servers).length > 0) return
+    if (duplicateMcpServerNames(draft.mcp.servers).length > 0 || localServicesProblem(draft.llm.local_services)) return
     keepEditing()
     const outcome = await saveDraft(modelOptions)
     if (!mountedRef.current || outcome === 'failed') return
@@ -587,6 +589,7 @@ export function SettingsModal({
   const browserSkill = draft.available_skills.find((skill) => skill.name === 'browser-use')
   const browserSkillEnabled = !!draft.tools.skills['browser-use'] && (browserSkill?.available ?? true)
   const duplicateMcpNames = duplicateMcpServerNames(draft.mcp.servers)
+  const servicesProblem = localServicesProblem(draft.llm.local_services)
   const connectionSecretStatuses: ConnectionSecretStatuses = {
     openai: draft.api_keys.has_openai_key,
     google: draft.api_keys.has_google_key,
@@ -597,6 +600,8 @@ export function SettingsModal({
 
   const footerMessage: { icon: IconName; tone: 'danger' | 'ok' | 'warn' | 'neutral'; text: string } = duplicateMcpNames.length > 0
     ? { icon: 'error', tone: 'danger', text: FOOTER_COPY.duplicateMcp }
+    : servicesProblem
+    ? { icon: 'error', tone: 'danger', text: servicesProblem }
     : saveError
       ? { icon: 'error', tone: 'danger', text: saveError }
       : saved
@@ -703,6 +708,7 @@ export function SettingsModal({
             {activeTab === 'apiKeys' && (
               <ConnectionsSettingsTab
                 draft={draft}
+                savedLocalServices={savedLocalServices}
                 modelOptions={modelOptions}
                 openaiAccount={openaiAccount}
                 openaiAccountBusy={openaiAccountBusy}
@@ -848,7 +854,7 @@ export function SettingsModal({
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={!isDirty || saving || duplicateMcpNames.length > 0}
+                  disabled={!isDirty || saving || duplicateMcpNames.length > 0 || Boolean(servicesProblem)}
                   className="st-btn st-btn-primary"
                 >
                   <Icon name="save" size={14} />

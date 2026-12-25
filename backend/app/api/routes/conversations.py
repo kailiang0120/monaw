@@ -283,6 +283,8 @@ async def create_conversation(body: ConversationCreate):
 
 @router.get("/conversations/{conv_id}/context-usage", response_model=ContextUsagePayload)
 async def get_context_usage(conv_id: str):
+    from app.agent.harness.essential_tools import ESSENTIAL_TOOLS_PROMPT, EssentialToolRegistry
+    from app.agent.harness.tool_modes import CHAT_ONLY_PROMPT, turn_tool_mode
     from app.agent.turn_text import completion_protocol_prompt
     from app.agent.workspace_instructions import build_workspace_instruction_prompt
 
@@ -299,6 +301,14 @@ async def get_context_usage(conv_id: str):
     from app.agent.runtime import current_autonomy_prompt
     # Estimate the next interactive desktop request, including its turn-local control.
     model_tools = [*visible_tools, USER_INPUT_TOOL]
+    # Uses what the last turn or check learned; showing usage never contacts a local server.
+    tool_mode = "full"
+    if getattr(runtime.llm_client, "provider", "") == "local":
+        tool_mode, _ = turn_tool_mode(runtime.llm_client, runtime.current_system_prompt, runtime.tool_registry)
+    if tool_mode != "full":
+        model_tools = visible_tools = EssentialToolRegistry(
+            runtime.tool_registry, runtime.llm_client.context_token_limit,
+        ).get_all_tools() if tool_mode == "essential" else []
     all_tools = runtime.tool_registry.get_all_tools(visible_only=False)
     visible_names = {str(tool.get("name", "")) for tool in visible_tools}
     hidden_tools = [tool for tool in all_tools if str(tool.get("name", "")) not in visible_names]
@@ -334,6 +344,12 @@ async def get_context_usage(conv_id: str):
         ]
         if part
     )
+    if tool_mode != "full":
+        skill_prompt_text = ""
+        mode_prompt = ESSENTIAL_TOOLS_PROMPT if tool_mode == "essential" else CHAT_ONLY_PROMPT
+        runtime_prompt_text = "\n\n".join(
+            part for part in (build_identity_prompt(runtime_settings), workspace_prompt, mode_prompt) if part
+        )
     long_term_query = infer_context_query(runtime.memory, conv_id)
     long_term_context = runtime.memory.build_long_term_memory_context(
         long_term_query,
@@ -498,6 +514,7 @@ async def get_conversation_messages(
                 thinking=msg.get("thinking", ""),
                 status=msg.get("status", "complete"),
                 response_duration_ms=msg.get("response_duration_ms"),
+                notice=msg.get("notice") or "",
                 tool_calls=tool_calls,
                 attachments=attachments,
                 created_at=msg["created_at"],

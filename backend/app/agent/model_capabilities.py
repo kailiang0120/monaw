@@ -26,6 +26,9 @@ def model_capabilities(client) -> ModelCapabilities:
         minimum = 129 if model.startswith("gemini-2.5-pro") else 16
         reasoning = not (effort == "none" and model.startswith("gemini-2.5-flash"))
         return ModelCapabilities("max_output_tokens", 8_192, reasoning, minimum_output=minimum)
+    if provider == "local":
+        # Local reasoning is streamed as text and counted in the reported usage.
+        return ModelCapabilities("max_tokens", min(16_384, client.context_token_limit), False)
     from app.agent.llm_provider_requests import openai_reasoning_effort
 
     reasoning = (

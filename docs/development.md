@@ -240,8 +240,8 @@ and supported reasoning efforts. Readiness means credentials are configured; it
 does not promise that a remote service is reachable or that a subscription can
 use every model.
 
-The current connections are `openai` (OpenAI API), `codex` (ChatGPT account) and
-`gemini` (Google). These IDs retain the existing persisted `provider` and
+The current connections are `openai` (OpenAI API), `codex` (ChatGPT account),
+`gemini` (Google) and `local` (the user's own OpenAI-compatible server). These IDs retain the existing persisted `provider` and
 scheduled `model_provider` values, so existing settings and pinned occurrences
 do not need a database rewrite. Valid saved model IDs remain intact when absent
 from the current catalog. Explicit legacy aliases still migrate within their
@@ -274,8 +274,28 @@ instead of persisting raw provider data.
 To add a future provider, register its connection metadata and execution adapter,
 then verify discovery, streaming, cancellation, tool calls and usage accounting.
 The picker consumes the catalog without its own provider-specific model lists.
-This change supports the three existing cloud/account connections only; local
-servers and configurable custom endpoints are not enabled.
+
+Each local service is a connection named `local:<id>`; the ID is chosen once and
+never reused, and also identifies its key in the credential vault. All of them
+cover Ollama, LM Studio, llama.cpp and other compatible
+servers through one Chat Completions adapter:
+
+- `local_models.py` normalizes the address, identifies the server, lists models
+  and reads what it reports about tools, images and loaded context. Unreported
+  abilities stay unknown and are off until the user turns them on.
+- `chat_completions.py` streams a request with the existing OpenAI SDK, separates
+  marked reasoning from the answer, and rejects incomplete or malformed tool calls.
+- `harness/tool_modes.py` measures what full and essential tools need, decides which
+  of full tools, essential tools or chat only a turn uses, and explains a downgrade.
+- `harness/essential_tools.py` is a view of the ordinary tool registry with five file
+  tools and short schemas. Calls are still validated, authorized and executed by the
+  ordinary tools; any other name is unavailable in the turn.
+- `local_model_check.py` backs the Settings checks,
+  `POST /api/settings/local-models/discover` and `/test`.
+
+A failed local request never retries on another connection. Tests use
+`tests/local_model_server.py`, a loopback HTTP server following each server's
+published API. See [local models](local-models.md) for the user guide.
 
 Default backend settings:
 
