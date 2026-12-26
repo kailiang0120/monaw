@@ -5,13 +5,13 @@ const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeSt
 const { createCompanion } = require('./companion.cjs')
 const path = require('path')
 const os = require('os')
-const { spawn, spawnSync } = require('child_process')
+const { spawn } = require('child_process')
 const http = require('http')
 const fs = require('fs')
 const { fileURLToPath } = require('url')
 const runtimeConfig = require('../config/runtime.json')
 const { backendLaunch } = require('./backend-launch.cjs')
-const { stopBackendGroup } = require('./backend-process.cjs')
+const { stopBackendGroup, stopBackendTree } = require('./backend-process.cjs')
 const { createUpdateController } = require('./updates.cjs')
 const { portInUse, startupFailureMessage } = require('./backend-startup.cjs')
 const { showStartupMessage } = require('./message-window.cjs')
@@ -255,19 +255,14 @@ function killBackend() {
   const proc = backendProcess
   backendProcess = null
   if (process.platform === 'win32') {
-    const result = spawnSync(
-      'taskkill',
-      ['/pid', String(proc.pid), '/t', '/f'],
-      {
-        windowsHide: true,
-        stdio: 'ignore',
-      },
-    )
-    if (result.error || result.status !== 0) {
+    const { timedOut, ms } = stopBackendTree(proc)
+    if (timedOut || ms > 2000) {
+      // Quitting was slow. Leave the reason where support looks first.
       try {
-        proc.kill()
-      } catch {
-        // The backend may have exited between the check and taskkill.
+        fs.appendFileSync(path.join(getBackendRuntimeDir(), 'backend.log'),
+          `[${new Date().toISOString()}] [shutdown] stopping the backend took ${ms} ms${timedOut ? '; left to finish in the background' : ''}\n`)
+      } catch (err) {
+        console.warn('[main] Failed to record a slow shutdown', err.message)
       }
     }
   } else {

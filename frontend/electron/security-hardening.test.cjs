@@ -57,8 +57,7 @@ test('backend startup defaults to authenticated loopback control plane', () => {
 })
 
 test('backend shutdown waits for the complete Windows process tree', () => {
-  assert.match(mainSource, /const \{ spawn, spawnSync \} = require\('child_process'\)/)
-  assert.match(mainSource, /spawnSync\(\s*'taskkill'/)
-  assert.match(mainSource, /\['\/pid', String\(proc\.pid\), '\/t', '\/f'\]/)
+  // backend-process.test.cjs ends a real process tree with this function.
+  assert.match(mainSource, /process\.platform === 'win32'\) \{\s+const \{ timedOut, ms \} = stopBackendTree\(proc\)/)
   assert.match(mainSource, /appQuitting = true\s+killBackend\(\)/)
 })
