@@ -228,8 +228,11 @@ export function ExecutionTimeline({
     </div>
   ) : null
 
+  // A busy Run reports news all the time. Pause and Stop mean the same whatever it is; only Continue depends on it.
+  const waitsForStatus = (action: RunAction) => busy && action === 'resume'
+
   const performAction = async (action: RunAction) => {
-    if (!onAction || pendingAction || busy) return
+    if (!onAction || pendingAction || waitsForStatus(action)) return
     setPendingAction(action)
     setActionError('')
     try {
@@ -274,7 +277,7 @@ export function ExecutionTimeline({
                 key={action}
                 type="button"
                 aria-label={`${pendingAction === action ? actionProgressLabel(action) : actionLabel(action)} execution`}
-                disabled={Boolean(pendingAction) || busy || !onAction}
+                disabled={Boolean(pendingAction) || waitsForStatus(action) || !onAction}
                 onClick={() => void performAction(action)}
                 className={action === 'stop' ? 'st-btn st-btn-danger st-btn-sm' : 'st-btn st-btn-secondary st-btn-sm'}
               >

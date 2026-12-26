@@ -115,6 +115,22 @@ describe('ExecutionTimeline', () => {
     expect(document.activeElement).toBe(pause)
   })
 
+  it('keeps Pause and Stop usable while newer status loads, but not Continue', () => {
+    const onAction = vi.fn().mockResolvedValue(undefined)
+    const { rerender } = render(<ExecutionTimeline snapshot={runningSnapshot} onAction={onAction} />)
+    const stop = screen.getByRole('button', { name: 'Stop execution' })
+    stop.focus()
+    rerender(<ExecutionTimeline snapshot={runningSnapshot} onAction={onAction} busy loading />)
+    expect(screen.getByRole('button', { name: 'Pause execution' })).toBeEnabled()
+    expect(document.activeElement).toBe(stop)
+    expect(stop).toBeEnabled()
+    fireEvent.click(stop)
+    expect(onAction).toHaveBeenCalledExactlyOnceWith('stop')
+
+    rerender(<ExecutionTimeline snapshot={{ ...runningSnapshot, status: 'paused', available_actions: ['resume'] }} onAction={onAction} busy />)
+    expect(screen.getByRole('button', { name: 'Continue execution' })).toBeDisabled()
+  })
+
   it('sends at most one action when the user double-clicks while the request is pending', async () => {
     let settleAction!: () => void
     const onAction = vi.fn(() => new Promise<void>((resolve) => { settleAction = resolve }))

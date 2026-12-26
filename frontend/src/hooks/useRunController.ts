@@ -449,12 +449,22 @@ export function useRunController(conversationId: string | null): UseRunControlle
   }, [events, loadRunDetails, selectedRunId, startSeq])
 
   const runCommand = useCallback(async (action: 'pause' | 'resume' | 'stop'): Promise<RunCommandResponse> => {
-    const current = snapshotRef.current
     const currentRunId = selectedRunIdRef.current
-    if (!currentRunId || !current) throw new RunActionUnavailableError(action)
-    if ((revisionFenceByRunRef.current.get(currentRunId) ?? current.revision) > current.revision) {
-      throw new RunActionUnavailableError('refresh')
+    if (!currentRunId) throw new RunActionUnavailableError(action)
+    const outdated = (snapshot: RunSnapshot) => (
+      (revisionFenceByRunRef.current.get(currentRunId) ?? snapshot.revision) > snapshot.revision
+    )
+    let current = snapshotRef.current
+    if (action !== 'resume' && (!current || outdated(current))) {
+      // An event just announced a newer revision whose status is still loading.
+      // Pause and Stop must not be lost to that, so read the Run and go on.
+      const latest = mergeRunIndex([await fetchRun(currentRunId)])[0]
+      if (selectedRunIdRef.current !== currentRunId) throw new RunActionUnavailableError(action)
+      setCurrentSnapshot(latest)
+      current = latest
     }
+    if (!current) throw new RunActionUnavailableError(action)
+    if (action === 'resume' && outdated(current)) throw new RunActionUnavailableError('refresh')
     if (!current.available_actions.includes(action)) throw new RunActionUnavailableError(action)
     const send = (snapshot: RunSnapshot) => action === 'pause'
       ? pauseRun(currentRunId, snapshot)
@@ -485,7 +495,7 @@ export function useRunController(conversationId: string | null): UseRunControlle
       setError(asError(caught))
       throw caught
     }
-  }, [refresh, setCurrentSnapshot])
+  }, [mergeRunIndex, refresh, setCurrentSnapshot])
 
   const resolveOperation = useCallback(async (
     operationId: string,

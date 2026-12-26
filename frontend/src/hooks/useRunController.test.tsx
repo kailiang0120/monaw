@@ -465,6 +465,68 @@ describe('useRunController chat scoping', () => {
       stream.close()
     }
   })
+  for (const action of ['stop', 'resume'] as const) {
+    it(`${action === 'stop' ? 'sends Stop once' : 'does not send Continue'} while a new event is still being loaded`, async () => {
+      installDesktopSession()
+      const runId = `run-loading-${action}`
+      const conversationId = `chat-loading-${action}`
+      const status = action === 'stop' ? 'running' : 'paused'
+      let serverSnapshot = runAtRevision(runId, conversationId, 4, 4, status)
+      let holdDetails = false
+      const commandBodies: number[] = []
+      const stream = controlledEventStream()
+      vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(String(input))
+        if (url.pathname === '/api/runs') {
+          return Promise.resolve(jsonResponse({ runs: [serverSnapshot], next_run_id: null, has_more: false }))
+        }
+        if (url.pathname === `/api/runs/${runId}/${action}`) {
+          commandBodies.push(JSON.parse(String(init?.body)).expected_revision)
+          holdDetails = false
+          return Promise.resolve(jsonResponse({ accepted: true, run: runAtRevision(runId, conversationId, 8, 8) }))
+        }
+        if (url.pathname === `/api/runs/${runId}/events`) return Promise.resolve(jsonResponse(eventPage(runId, 4)))
+        if (url.pathname === `/api/runs/${runId}/events/stream`) return Promise.resolve(stream.response)
+        if (url.pathname === `/api/runs/${runId}`) return Promise.resolve(jsonResponse(serverSnapshot))
+        // A busy server: the event arrived, the details that belong to it did not.
+        if (holdDetails) return new Promise<Response>(() => {})
+        if (url.pathname === `/api/runs/${runId}/operations`) {
+          return Promise.resolve(jsonResponse(operationPage(serverSnapshot, operation(runId, 'op-1', 1))))
+        }
+        return Promise.resolve(jsonResponse(recoveryReport(serverSnapshot, operation(runId, 'op-1', 1))))
+      }))
+
+      const { result } = renderHook(() => useRunController(conversationId))
+      try {
+        await waitFor(() => {
+          expect(result.current.snapshot?.revision).toBe(4)
+          expect(result.current.eventsConnected).toBe(true)
+        })
+        holdDetails = true
+        serverSnapshot = runAtRevision(runId, conversationId, 7, 5, status)
+        await act(async () => {
+          stream.publish({ run_id: runId, seq: 5, type: 'run.updated', at: serverSnapshot.updated_at, payload: { revision: 7, status } })
+        })
+        await waitFor(() => expect(result.current.snapshot).toBeNull())
+        let outcome: unknown
+        await act(async () => {
+          const command = result.current[action]().catch((error: unknown) => error)
+          outcome = await Promise.race([command, new Promise((resolve) => setTimeout(() => resolve('still waiting'), 1_000))])
+        })
+        if (action === 'stop') {
+          expect(commandBodies).toEqual([7]) // The current revision, not the outdated one.
+          expect(outcome).toMatchObject({ accepted: true })
+        } else {
+          expect(commandBodies).toEqual([])
+          expect(outcome).toBeInstanceOf(Error)
+        }
+      } finally {
+        cleanup()
+        stream.close()
+      }
+    })
+  }
+
   for (const action of ['pause', 'resume'] as const) {
     it(`${action === 'pause' ? 'retries Pause once' : 'does not retry Continue'} after a revision conflict from a Run that moved on`, async () => {
       installDesktopSession()
