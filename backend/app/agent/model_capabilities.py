@@ -42,6 +42,16 @@ def model_capabilities(client) -> ModelCapabilities:
     return ModelCapabilities("max_output_tokens", allowance, reasoning)
 
 
+def output_allowance(client, capabilities: ModelCapabilities, input_tokens: int) -> int:
+    """The most one reply may use. Some local servers refuse a prompt and reply that exceed the context together."""
+    if client.provider != "local":
+        return capabilities.output_allowance
+    room = client.context_token_limit - input_tokens
+    # The model's own tokenizer may count more than the estimate, so keep a fifth of the prompt spare.
+    room = max(capabilities.minimum_output, room // 2, room - input_tokens // 5)
+    return min(capabilities.output_allowance, room)
+
+
 async def resolve_model_capabilities(client) -> ModelCapabilities:
     """Read Gemini's model limit with a bounded, per-client metadata cache."""
     fallback = model_capabilities(client)

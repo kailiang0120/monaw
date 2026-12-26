@@ -20,7 +20,7 @@ from app.agent import llm_provider_responses as provider_responses
 from app.agent.llm_provider_adapters import create_llm_provider_adapter
 from app.agent.observability.recorder import UsageStats
 from app.agent.model_usage import current_model_budget, current_output_limit, estimate_request_tokens, estimated_usage, settle_estimated_usage
-from app.agent.model_capabilities import resolve_model_capabilities
+from app.agent.model_capabilities import output_allowance, resolve_model_capabilities
 from app.agent.action_security.sensitive_data import redact_tool_output
 
 logger = logging.getLogger(__name__)
@@ -446,7 +446,8 @@ class LLMClient:
             if reasoning_callback is not None:
                 kwargs["reasoning_callback"] = emit_reasoning
             reservation, output_limit = budget.reserve(
-                input_estimate, output_cap=capabilities.output_allowance if capabilities is not None else 16_384,
+                input_estimate,
+                output_cap=output_allowance(self, capabilities, input_estimate) if capabilities is not None else 16_384,
                 minimum_output=capabilities.minimum_output if capabilities is not None else 16,
             ) if budget is not None else (0, None)
             output_token = current_output_limit.set(

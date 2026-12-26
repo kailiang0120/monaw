@@ -223,8 +223,8 @@ def status_error(status: int, body: Any, *, base_url: str, model: str = "", api_
         )
     if "does not support tools" in lowered or "tools param requires" in lowered:
         return LocalModelError(
-            f"{model} can't call tools on this server. In Settings > Connections, set its Tools option to "
-            f"Off to use it for chat only, or choose another model.{said}", "local_tools_unsupported",
+            f"{model} can't call tools on this server. In Settings > Connections, choose Chat only "
+            f"for it, or choose another model.{said}", "local_tools_unsupported",
         )
     if ("context" in lowered and any(word in lowered for word in ("exceed", "overflow", "length", "size", "larger"))):
         return LocalModelError(

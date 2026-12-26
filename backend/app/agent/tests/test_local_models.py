@@ -16,7 +16,7 @@ from app.agent import local_models, memory_manager, settings_store
 from app.agent.api_key_providers import resolve_key_provider
 from app.agent.chat_completions import ReasoningSplitter, split_orphan_reasoning
 from app.agent.database import Database
-from app.agent.context_usage import estimate_tool_schema_tokens
+from app.agent.context_usage import count_text_tokens, estimate_tool_schema_tokens
 from app.agent.harness.context_budget import input_budget
 from app.agent.harness.essential_tools import EssentialToolRegistry
 from app.agent.harness.run_outcome import with_notice
@@ -28,6 +28,7 @@ from app.agent.llm_provider_requests import normalise_messages_for_chat_completi
 from app.agent.local_models import LocalModelError, discover, inspect_model, normalize_base_url
 from app.agent.memory_manager import MemoryManager
 from app.agent.model_catalog import model_options_payload
+from app.agent.model_usage import ModelUsageBudget, current_model_budget, estimate_request_tokens
 from app.agent.runtime import AgentRuntime
 from app.agent.settings_store import AgentSettings, LLMSettings, LocalModelOptions, LocalServiceSettings
 from app.agent.tests.local_model_server import (
@@ -679,6 +680,64 @@ def test_compact_explains_a_local_failure_and_never_waits_forever(make_server, d
     assert run_compact(server).startswith("Compacted this chat")
 
 
+def test_compacting_a_chat_larger_than_the_context_reads_all_of_it(make_server, database):
+    server = make_server()
+    server.context = 4_096
+    database.create_conversation("long", "Chat")
+    marks = [f"fact-{number:03}" for number in range(300)]
+    database.add_message("long", "user", " ".join(f"{mark} {'word ' * 30}" for mark in marks))
+    database.add_message("long", "assistant", "Noted")
+    server.replies = [answer(f"Summary {number}") for number in range(30)]
+    client = local_client(server)
+    manager = MemoryManager(client)
+
+    async def compact():
+        await client.prepare()
+        return await manager.compact_conversation("long")
+    result = asyncio.run(compact())
+
+    assert result["status"] == "compacted" and result["message_count"] == 2
+    prompts = [request["messages"][-1]["content"] for request in server.requests]
+    assert len(prompts) > 3 and result["summary"] == f"Summary {len(prompts) - 1}"
+    assert all(count_text_tokens(prompt, llm_client=client) <= input_budget(client) for prompt in prompts)
+    assert all(f"Summary {number}" in prompt for number, prompt in enumerate(prompts[1:]))  # Each builds on the last.
+    sent = "".join(prompt.split("Conversation segment to compact:\n", 1)[1] for prompt in prompts)
+    assert all(mark in sent for mark in marks)
+
+
+def test_a_failed_part_leaves_the_whole_history_unchanged(make_server, database):
+    server = make_server()
+    server.context = 4_096
+    database.create_conversation("long", "Chat")
+    database.add_message("long", "user", "word " * 12_000)
+    server.replies = [answer("Summary"), (500, {"error": {"message": "stopped"}})]
+    client = local_client(server)
+
+    async def compact():
+        await client.prepare()
+        return await MemoryManager(client).compact_conversation("long")
+    assert asyncio.run(compact())["status"] == "failed"
+    assert database.get_conversation_compaction("long") is None
+
+
+@pytest.mark.parametrize("context", [8_192, 16_384, 65_536])
+def test_a_prompt_and_its_longest_reply_fit_the_context_together(make_server, context):
+    server = make_server()
+    server.context = context
+    server.replies = [answer("Done.")]
+    client = local_client(server)
+    asyncio.run(client.prepare())
+    messages = [{"role": "user", "content": "word " * 3_000}]
+    token = current_model_budget.set(ModelUsageBudget(5_000_000))  # The limit a new installation has.
+    try:
+        run_chat(client, messages)
+    finally:
+        current_model_budget.reset(token)
+    prompt = estimate_request_tokens(client, messages, [], "sys")
+    reply = server.requests[-1]["max_tokens"]
+    assert 1_000 < reply <= 16_384 and prompt * 1.1 + reply <= context
+
+
 def test_offline_turn_is_saved_with_a_clear_reason_and_no_model_call():
     client = LLMClient("local", MODEL, "", base_url=closed_port_url())
     events, calls, memory = run_turn(client)
@@ -1061,6 +1120,39 @@ def test_essential_turn_offers_five_tools_and_no_name_reaches_another(make_serve
     # One read leaves room for the rest of the conversation, whatever size the model asked for.
     assert 0 < results[4].count("alpha") * 6 <= 16_384 * 3 // 4 and "next_start" in results[4]
     assert "alpha" not in results[5] and "path" in results[5]
+
+
+@pytest.mark.parametrize(("mode", "chosen", "runs"), [
+    ("essential", False, False), ("chat", False, False), ("essential", True, True), ("full", False, True),
+])
+def test_with_fewer_tools_only_a_chosen_playbook_runs(make_server, agent, database, monkeypatch, mode, chosen, runs):
+    from app.agent import database as database_module, playbooks
+    from app.agent.run_context import reset_current_execution_source, set_current_execution_source
+
+    monkeypatch.setattr(database_module, "get_db", lambda: database)
+    replayed = []
+
+    async def replay(book, _parameters, _runner):
+        replayed.append(book["id"])
+        return {"status": "complete", "results": []}
+    monkeypatch.setattr(playbooks, "replay_in_turn", replay)
+    book = playbooks.PlaybookStore(database).save({
+        "name": "Clean up", "trigger_intent": "Clean up my notes", "steps": [{"tool": "fs_list", "args_template": {}}]})
+    server = make_server()
+    server.replies = [answer("Hello.")]
+    runtime = agent(server, 65_536, mode)
+
+    async def scenario():
+        token = set_current_execution_source("desktop")
+        try:
+            return [event async for event in runtime.turn_loop.run(
+                "Clean up my notes", "local-turn", system_prompt=runtime.current_system_prompt,
+                playbook_id=book["id"] if chosen else None,
+            )]
+        finally:
+            reset_current_execution_source(token)
+    asyncio.run(scenario())
+    assert bool(replayed) is runs
 
 
 @pytest.mark.parametrize("approved", [True, False])

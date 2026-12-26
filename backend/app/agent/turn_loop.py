@@ -614,13 +614,13 @@ class TurnLoop:
                     final_text = "The selected playbook is unavailable. No actions were run."
                 else:
                     selected_playbook = book
-            elif not attachments and not lifecycle.is_continuation and not recovery_context:
+            # With fewer tools, a message must not start a recipe that uses the others; the user can still choose one.
+            elif tool_mode == "full" and not attachments and not lifecycle.is_continuation and not recovery_context:
                 book = None
                 try:
                     store = PlaybookStore(get_db())
                     book, ambiguous = match_playbook_with_ambiguity(message, store)
-                    # A small tool set must not let the model start a recipe that uses the others.
-                    if book is None and not ambiguous and tool_mode == "full":
+                    if book is None and not ambiguous:
                         if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
                             book = await match_playbook_semantically(message, store, self.llm_client)
                             if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested

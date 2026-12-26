@@ -370,6 +370,45 @@ class MemoryManager:
                 )
         return "\n\n".join(parts).strip()
 
+    @staticmethod
+    def _compaction_prompt(summary: str, transcript: str) -> str:
+        parts = [MANUAL_COMPACT_PROMPT]
+        if summary:
+            parts.extend(["", "Existing compacted context to merge and update:", summary])
+        parts.extend(["", "Conversation segment to compact:", transcript])
+        return "\n".join(parts).strip()
+
+    def _part_that_fits(self, summary: str, transcript: str) -> tuple[str, str]:
+        """Split off what one request can hold. A local server may silently drop the start of a longer one."""
+        if getattr(self.llm_client, "provider", "") != "local":
+            return transcript, ""
+        fixed = f"{MANUAL_COMPACT_SYSTEM_PROMPT}\n{self._compaction_prompt(summary, '')}"
+        room = input_budget(self.llm_client) - count_text_tokens(fixed, llm_client=self.llm_client)
+        if room < 256:
+            raise LocalModelError(
+                "This model's context is too small to summarize this chat. Choose a model with more context, "
+                "or start a new conversation.", "local_context_exceeded",
+            )
+        part = transcript[:room * CHARS_PER_TOKEN]
+        while (used := count_text_tokens(part, llm_client=self.llm_client)) > room:
+            part = part[:len(part) * room * 9 // (used * 10)]
+        if len(part) < len(transcript):
+            # Prefer to end between messages or lines.
+            cut = max(part.rfind("\n\n"), part.rfind("\n"), 0)
+            part = part[:cut] if cut > len(part) // 2 else part
+        return part, transcript[len(part):]
+
+    async def _summarize_transcript(self, summary: str, transcript: str) -> str:
+        """Merge the whole transcript into the summary, or return "" and change nothing."""
+        while True:
+            part, transcript = self._part_that_fits(summary, transcript)
+            summary = self._cap_summary(await self.llm_client.chat(
+                messages=[{"role": "user", "content": self._compaction_prompt(summary, part)}],
+                system_prompt=MANUAL_COMPACT_SYSTEM_PROMPT,
+            ))
+            if not summary or not transcript.strip():
+                return summary
+
     async def compact_conversation(self, conversation_id: str) -> dict:
         """Create a durable /compact checkpoint for future turns."""
         self.get_or_create(conversation_id)
@@ -410,15 +449,6 @@ class MemoryManager:
             }
 
         transcript = self._format_messages_for_compaction(messages)
-        prompt_parts = [MANUAL_COMPACT_PROMPT]
-        if existing_summary:
-            prompt_parts.extend([
-                "",
-                "Existing compacted context to merge and update:",
-                existing_summary,
-            ])
-        prompt_parts.extend(["", "Conversation segment to compact:", transcript])
-        prompt = "\n".join(prompt_parts).strip()
         tokens_before = count_text_tokens(
             "\n\n".join(
                 part
@@ -430,11 +460,7 @@ class MemoryManager:
 
         error = ""
         try:
-            summary = await self.llm_client.chat(
-                messages=[{"role": "user", "content": prompt}],
-                system_prompt=MANUAL_COMPACT_SYSTEM_PROMPT,
-            )
-            summary = self._cap_summary(str(summary or ""))
+            summary = await self._summarize_transcript(existing_summary, transcript)
         except Exception as exc:
             # A local server's problem is the user's to fix, so its explanation is passed on.
             error = str(exc) if isinstance(exc, LocalModelError) else ""

@@ -259,8 +259,8 @@ async def chat_completions_request(
     if tools and not accepted and finish == "stop" and _UNPARSED_TOOL_CALL.search(content):
         raise LocalModelError(
             f"{client.model_name} wrote its tool call as plain text, so nothing was run. This model or its chat "
-            "template does not support tool calls on this server. In Settings > Connections, set its Tools option "
-            "to Off to use it for chat only, or choose another model.", "local_tools_unsupported",
+            "template does not support tool calls on this server. In Settings > Connections, choose Chat only "
+            "for it, or choose another model.", "local_tools_unsupported",
         )
     status = {"stop": "stop", "tool_calls": "stop", "function_call": "stop",
               "length": "length", "content_filter": "blocked"}.get(finish, "incomplete")
