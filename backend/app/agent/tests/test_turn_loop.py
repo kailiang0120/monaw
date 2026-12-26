@@ -2399,6 +2399,65 @@ def test_turn_loop_keeps_completed_tool_work_when_steered_during_execution():
     assert any("echo:hello" in str(item) for item in seen[1])
 
 
+def test_turn_loop_adds_mid_turn_interruption_context_without_altering_user_message():
+    inbox = SteeringInbox("conv-steer-context", "session-a")
+    seen_prompts = []
+    seen_messages = []
+
+    async def echo_tool(text):
+        inbox.enqueue(SteeringMessage("steer-1", "Can you write an email?"))
+        return f"echo:{text}"
+
+    class InspectingLLM(FakeLLM):
+        async def chat_with_tools(self, messages, tools, system_prompt="", **kwargs):
+            seen_prompts.append(system_prompt)
+            seen_messages.append([dict(item) for item in messages])
+            return await super().chat_with_tools(messages, tools, system_prompt=system_prompt, **kwargs)
+
+    registry = ToolRegistry([{
+        "name": "echo_tool", "description": "Echo", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+        "callable": echo_tool, "domain": "general", "execution_mode": "async", "affinity_group": None,
+    }])
+    memory = FakeMemory()
+    loop = TurnLoop(llm_client=InspectingLLM(), registry=registry, memory=memory, observability=FakeObservability())
+
+    async def collect():
+        return [event async for event in loop.run(
+            "Check my Outlook inbox", inbox.conversation_id, system_prompt="system", steering=inbox,
+        )]
+
+    asyncio.run(collect())
+    assert "## Mid-Turn Interruption State" not in seen_prompts[0]
+    assert "## Mid-Turn Interruption State" in seen_prompts[1]
+    assert "Earlier unanswered request in this turn: Check my Outlook inbox" in seen_prompts[1]
+    assert "1 tool call has already run" in seen_prompts[1]
+    assert seen_messages[1][-1] == {"role": "user", "content": "Can you write an email?"}
+    assert ("user", "Can you write an email?") in memory.added_messages
+
+
+def test_solicited_user_input_reply_does_not_add_mid_turn_interruption_context():
+    from app.agent.memory_manager import MemoryManager
+
+    inbox = SteeringInbox("conv-solicited-reply", "session-a")
+    llm = _QuestionLLM({"kind": "answer", "question": "Which folder?"})
+    memory = MemoryManager(llm)
+    registry = ToolRegistry([{"name": "echo_tool", "callable": lambda text: text}])
+    loop = TurnLoop(llm, registry, memory, observability=FakeObservability())
+
+    async def collect():
+        async for event in loop.run("Check mail", inbox.conversation_id, system_prompt="system", steering=inbox):
+            if event["event"] == "user_input_required":
+                inbox.enqueue(SteeringMessage("reply-0", "Inbox", input_request_id=inbox.input_request_id))
+
+    try:
+        asyncio.run(asyncio.wait_for(collect(), timeout=5))
+    finally:
+        loop.shutdown()
+    assert len(llm.requests) == 2
+    assert "## Mid-Turn Interruption State" not in llm.requests[0][2]
+    assert "## Mid-Turn Interruption State" not in llm.requests[1][2]
+
+
 def test_turn_loop_overlaps_safe_tools_and_preserves_model_result_order():
     first_entered = threading.Event()
     second_entered = threading.Event()

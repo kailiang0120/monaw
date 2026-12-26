@@ -74,6 +74,7 @@ from app.agent.turn_text import (
     emit_progress_message,
     emit_typewriter_tokens,
     guard_wrap_up_prompt,
+    mid_turn_steering_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -508,6 +509,14 @@ class TurnLoop:
                     tools.append(USER_INPUT_TOOL)
                 return tools
 
+            def _has_unsolicited_steering() -> bool:
+                if steering is None:
+                    return False
+                return any(
+                    item.applied and item.input_request_id is None and not item.question
+                    for item in steering.messages
+                )
+
             def _current_system_prompt(*, wrap_up: bool = False) -> str:
                 base_prompt = _base_prompt(mode=tool_mode)
                 if long_term_context:
@@ -518,6 +527,13 @@ class TurnLoop:
                     base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
                     base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
+                if _has_unsolicited_steering():
+                    steering_context = mid_turn_steering_context(
+                        message,
+                        tool_calls_completed=len(tool_runner.history),
+                        is_continuation=lifecycle.is_continuation,
+                    )
+                    base_prompt = f"{base_prompt}\n\n{steering_context}" if base_prompt else steering_context
                 if shared_screen:
                     base_prompt = f"{base_prompt}\n\n{SCREENSHOT_PROMPT}" if base_prompt else SCREENSHOT_PROMPT
                 if chat_only_notice:
