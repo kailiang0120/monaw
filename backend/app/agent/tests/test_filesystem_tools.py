@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -536,6 +537,14 @@ def test_move_refuses_a_destination_that_contains_the_source(policy_env):
         assert result["reason_code"] == "source_destination_overlap"
     assert (project / "other.txt").exists()
     assert [path.name for path in (project / "inner").iterdir()] == ["data.txt"]
+
+
+def test_creating_folders_on_a_missing_drive_fails_at_once(tmp_path, monkeypatch):
+    # No path exists, as on an unplugged drive: its root is its own parent.
+    monkeypatch.setattr(Path, "exists", lambda _self: False)
+    with pytest.raises(FileNotFoundError, match="not available"):
+        file_ops._create_parents(tmp_path / "out" / "deeper")
+    assert not os.path.exists(tmp_path / "out")
 
 
 @pytest.mark.parametrize("kind", ["file", "folder"])

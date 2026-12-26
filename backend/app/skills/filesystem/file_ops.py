@@ -1570,6 +1570,8 @@ def _create_parents(parent: Path) -> list[Path]:
     missing = []
     current = parent
     while not current.exists():
+        if current == current.parent:  # A drive or network share that is not connected.
+            raise FileNotFoundError(f"The drive or network share is not available: {current}")
         missing.append(current)
         current = current.parent
     created: list[Path] = []
