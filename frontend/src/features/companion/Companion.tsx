@@ -50,6 +50,8 @@ export default function Companion() {
   const cancelStream = useRef<(() => void) | null>(null)
   const currentRun = useRef('')
   const sending = useRef(false)
+  // Counts how often the screen was forgotten, so a message still on its way cannot bring its picture back.
+  const forgotten = useRef(0)
   const transcript = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const reviewDialog = useRef<HTMLDialogElement>(null)
@@ -83,7 +85,7 @@ export default function Companion() {
   function showSnapshot(next: Snapshot | null, nextArea: Area | null = null) {
     setSnapshot(next); setArea(nextArea); setSharp(false); setAllowTools(false)
   }
-  function forgetScreen() { showSnapshot(null); setSentSnapshot(null); setDisplays([]) }
+  function forgetScreen() { forgotten.current++; showSnapshot(null); setSentSnapshot(null); setDisplays([]) }
   async function loadDestination() {
     try { setDestination(await fetchScreenDestination()); setDestinationError('') }
     catch (e) { setDestination(null); setDestinationError(errorText(e)) }
@@ -131,6 +133,7 @@ export default function Companion() {
     const message = draft.trim()
     const shared = snapshot && picture ? { snapshot, area, picture } : null
     const createdNow = conversationId === null
+    const screenAtSend = forgotten.current
     const attachments: UploadedAttachment[] = []
     let id = conversationId
     // Nothing was sent: keep the question and the picture, and leave no copy of either behind.
@@ -159,7 +162,7 @@ export default function Companion() {
         if (accepted) return
         accepted = true
         setDraft(''); showSnapshot(null)
-        if (shared) setSentSnapshot({ snapshot: shared.snapshot, area: shared.area })
+        if (shared && forgotten.current === screenAtSend) setSentSnapshot({ snapshot: shared.snapshot, area: shared.area })
         setLines(current => [...current, { role: 'user', text: message + (shared ? ' · Snapshot shared' : '') }])
       }
       const attention = (message: string) => { setNeedsAttention(true); setStatus(message) }

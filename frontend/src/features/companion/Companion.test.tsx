@@ -249,6 +249,18 @@ describe('companion', () => {
     expect(screen.queryByRole('button', { name: 'Share the last snapshot again' })).not.toBeInTheDocument()
   })
 
+  it('keeps no picture when the companion closes before Monaw has accepted the message', async () => {
+    let hidden = () => {}
+    window.electronAPI!.onCompanionHidden = listener => { hidden = listener; return () => {} }
+    await open(); await snapshot()
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(startChatStream).toHaveBeenCalledTimes(1))
+    act(() => hidden())
+    act(() => { handlers().onTurnStarted?.({} as never); handlers().onDone({ conversation_id: 'chat-one', status: 'complete', summary: 'Seen' }) })
+    expect(screen.getByRole('log')).toHaveTextContent('Snapshot shared')
+    expect(screen.queryByRole('button', { name: 'Share the last snapshot again' })).not.toBeInTheDocument()
+  })
+
   it('reports capture denial and discards a preview when collapsing', async () => {
     await open()
     vi.mocked(window.electronAPI!.captureCompanionScreen!).mockRejectedValueOnce(new Error('Permission denied'))
