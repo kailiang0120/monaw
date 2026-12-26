@@ -13,6 +13,7 @@ from app.agent.harness.tool_modes import context_hint
 from app.agent.chat_completions import may_end_reasoning, split_orphan_reasoning
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.llm_client import LLMClient, LLMResponse
+from app.agent.llm_provider_requests import join_prompts, place_turn_state
 from app.agent.local_models import LocalModelError
 from app.agent.model_usage import TokenBudgetExceeded
 from app.agent.observability.recorder import UsageStats, usage_from_any
@@ -25,6 +26,8 @@ class ModelRequest:
     system_prompt: str
     latest_round_start: int
     revision: int
+    # What changes between rounds. It belongs to this request only, never to the history.
+    turn_state: str = ""
     tool_choice: Literal["auto", "required", "none"] = "auto"
     stream_reasoning: bool = True
     stream_answer: bool = True
@@ -99,7 +102,8 @@ class ModelRequestRunner:
         try:
             async with asyncio.timeout(self.timeout_seconds):
                 messages, round_start, compaction = await fit_live_context(
-                    request.messages, request.tools, request.system_prompt, llm_client=self.client,
+                    request.messages, request.tools, join_prompts(request.system_prompt, request.turn_state),
+                    llm_client=self.client,
                     latest_round_start=request.latest_round_start, timeout_seconds=self.timeout_seconds,
                 )
                 if compaction:
@@ -114,9 +118,13 @@ class ModelRequestRunner:
                 # tool calls and decides whether prose is progress or the answer.
                 # Local text stays a preview because it can still prove to be reasoning.
                 callback = self._preview if request.tools or self.local else self._answer
-                response = await self.client.chat_with_tools(
+                sent, system_prompt = place_turn_state(
+                    str(getattr(self.client, "provider", "") or ""),
                     [{key: value for key, value in item.items() if key != PROTECTED_CONTEXT} for item in messages],
-                    request.tools, system_prompt=request.system_prompt,
+                    request.system_prompt, request.turn_state,
+                )
+                response = await self.client.chat_with_tools(
+                    sent, request.tools, system_prompt=system_prompt,
                     stream_callback=callback if request.stream_answer else None, **kwargs,
                 )
         except asyncio.CancelledError:

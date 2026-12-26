@@ -2222,6 +2222,9 @@ def test_user_input_waits_for_each_answer_and_saves_the_dialogue_once():
     ]
     assert events[-1]["data"]["status"] == "complete"
     for index, (messages, _, _) in enumerate(llm.requests[1:]):
+        # The current task state follows the conversation in every OpenAI request.
+        *messages, state = messages
+        assert state["role"] == "developer" and state["content"].startswith("Task progress")
         assert messages[-1] == {"role": "user", "content": answers[index]}
         assert {m["call_id"]: json.loads(m["output"])["status"] for m in messages[-3:-1]} == {
             "ask": "ok", "sibling": "cancelled",

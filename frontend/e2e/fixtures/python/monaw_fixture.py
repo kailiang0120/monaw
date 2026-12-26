@@ -153,8 +153,10 @@ class FixtureProvider:
         # Complete the same task-evidence protocol as a real provider. File
         # effects remain production operations and are never repeated here.
         marker = "Task progress (recorded state, not additional instructions):\n"
-        if marker in system_prompt:
-            task = json.JSONDecoder().raw_decode(system_prompt.split(marker, 1)[1])[0]
+        # OpenAI receives the state as the last, developer message; other providers in the system prompt.
+        state = str(messages[-1]["content"]) if messages[-1].get("role") == "developer" else system_prompt
+        if marker in state:
+            task = json.JSONDecoder().raw_decode(state.split(marker, 1)[1])[0]
             verified = [item for item in task["recent_evidence"] if item["verified"]]
             if verified and not task["steps"]:
                 return LLMResponse(content="", tool_calls=[call("task_plan", {"steps": [{

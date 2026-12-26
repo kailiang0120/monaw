@@ -151,7 +151,8 @@ class FixtureClient:
 
         if self.case == "no_progress":
             return call("lookup", {"query": "missing record"})
-        task = task_from_prompt(system_prompt)
+        # OpenAI receives the current task state as the last, developer message.
+        task = task_from_prompt(messages[-1]["content"] if messages[-1].get("role") == "developer" else "")
         steps = task["steps"]
         evidence = task["recent_evidence"]
         if not steps:

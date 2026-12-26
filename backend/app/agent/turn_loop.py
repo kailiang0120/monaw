@@ -14,6 +14,7 @@ from typing import AsyncIterator, Callable
 from app.agent.execution_gate import ExecutionGateService
 from app.agent.iteration_budget import IterationBudget
 from app.agent.llm_client import LLMClient
+from app.agent.llm_provider_requests import join_prompts
 from app.agent.model_usage import ModelUsageBudget, current_model_budget
 from app.agent.conversation_workspace import selected_workspace_dir
 from app.agent.memory_manager import MemoryManager
@@ -518,22 +519,14 @@ class TurnLoop:
                 )
 
             def _current_system_prompt(*, wrap_up: bool = False) -> str:
+                """Instructions that stay identical between rounds; what changes goes in _turn_state."""
                 base_prompt = _base_prompt(mode=tool_mode)
                 if long_term_context:
                     base_prompt = f"{base_prompt}\n\n{long_term_context}" if base_prompt else long_term_context
                 if recovery_context:
                     base_prompt = f"{base_prompt}\n\n{recovery_context}" if base_prompt else recovery_context
-                if tool_runner.review_state.denials:
-                    base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
-                    base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
-                if _has_unsolicited_steering():
-                    steering_context = mid_turn_steering_context(
-                        message,
-                        tool_calls_completed=len(tool_runner.history),
-                        is_continuation=lifecycle.is_continuation,
-                    )
-                    base_prompt = f"{base_prompt}\n\n{steering_context}" if base_prompt else steering_context
+                    base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}"
                 if shared_screen:
                     base_prompt = f"{base_prompt}\n\n{SCREENSHOT_PROMPT}" if base_prompt else SCREENSHOT_PROMPT
                 if chat_only_notice:
@@ -542,10 +535,22 @@ class TurnLoop:
                     return base_prompt  # Its instructions include how to finish.
                 return completion_protocol_prompt(base_prompt, can_request_input=not wrap_up and _can_request_input())
 
+            def _turn_state() -> str:
+                """What the model must know now but that the next tool call or message can change."""
+                return join_prompts(
+                    tool_runner.review_state.instructions(),
+                    task_progress.context() if task_progress is not None else "",
+                    mid_turn_steering_context(
+                        message,
+                        tool_calls_completed=len(tool_runner.history),
+                        is_continuation=lifecycle.is_continuation,
+                    ) if _has_unsolicited_steering() else "",
+                )
+
             initial_visible_tools = _visible_tools()
             await self.memory.ensure_context_fits(
                 conversation_id,
-                _current_system_prompt(),
+                join_prompts(_current_system_prompt(), _turn_state()),
                 tools=initial_visible_tools,
                 current_user_message=message,
             )
@@ -828,7 +833,7 @@ class TurnLoop:
                 try:
                     visible_tools = _visible_tools()
                     model_result = await _await_or_pause(model_runner.request(transcript.snapshot(
-                        tools=visible_tools, system_prompt=_current_system_prompt(),
+                        tools=visible_tools, system_prompt=_current_system_prompt(), turn_state=_turn_state(),
                         metadata={"iteration": iteration_index + 1, "consumed": budget.consumed},
                     )), lifecycle)
                     if model_result is None:
@@ -1119,7 +1124,7 @@ class TurnLoop:
 
                 try:
                     wrap_up_result = await _await_or_pause(model_runner.request(transcript.snapshot(
-                        tools=[], system_prompt=_current_system_prompt(wrap_up=True), tool_choice="none",
+                        tools=[], system_prompt=_current_system_prompt(wrap_up=True), turn_state=_turn_state(), tool_choice="none",
                         stream_reasoning=False, stream_answer=False,
                         metadata={"wrap_up": True, "reason_code": incomplete_reason_code},
                     )), lifecycle)

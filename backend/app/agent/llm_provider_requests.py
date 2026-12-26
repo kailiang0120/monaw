@@ -269,6 +269,26 @@ def normalise_messages_for_gemini(
     return result
 
 
+def join_prompts(*prompts: str) -> str:
+    return "\n\n".join(prompt for prompt in prompts if prompt)
+
+
+def place_turn_state(
+    provider: str, messages: list[dict], system_prompt: str, turn_state: str,
+) -> tuple[list[dict], str]:
+    """Send state that changes every round where it does not undo OpenAI's prompt cache.
+
+    OpenAI reuses a prompt only up to its first change, and instructions come
+    before the whole conversation, so the state goes last. It must be a developer
+    message: OpenAI saves the prompt up to the latest user message or tool result,
+    so as a user message the state would be saved too and the next round would miss.
+    The other providers have no such role and read it at the end of the system prompt.
+    """
+    if turn_state and provider in {"openai", "codex"}:
+        return [*messages, {"role": "developer", "content": turn_state}], system_prompt
+    return messages, join_prompts(system_prompt, turn_state)
+
+
 def normalise_messages_for_openai_responses(
     messages: list[dict],
     include_images: bool = False,
