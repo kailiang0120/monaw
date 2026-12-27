@@ -126,8 +126,39 @@ def test_a_real_page_reports_what_is_wrong_and_cannot_use_the_network(tmp_path, 
         '<div style="height:3000px"></div><script>notDefined()</script>', encoding="utf-8")
     result = _preview(page)
     assert result["status"] == "ok", result
-    assert [picture["shows"].split(",")[0] for picture in result["images"]] == ["Desktop", "Desktop", "Phone"]
+    shows = [picture["shows"] for picture in result["images"]]
+    assert [text.split(",")[0].split(" (")[0] for text in shows] == ["Desktop", "Desktop", "Desktop", "Phone"], shows
+    # Every part of the page stays readable: 12 px text is still about 10 px high.
+    assert all(picture["image_width"] / picture["original_width"] >= 0.79 for picture in result["images"])
     problems = "\n".join(result["problems"])
     assert "scrolls sideways" in problems and "div.card" in problems
     assert "notDefined" in problems and "/missing.png" in problems
     assert result["blocked_sites"] == ["https://example.com"]
+
+
+def test_typography_that_a_reader_would_trip_over_is_measured(tmp_path, shots, monkeypatch):
+    monkeypatch.setattr(file_preview, "_may_read", lambda path: True)
+    page = tmp_path / "index.html"
+    page.write_text(
+        '<meta name="viewport" content="width=device-width"><body style="font:16px sans-serif;background:#fff;color:#111">'
+        '<p>Good ordinary text.</p><p style="font-size:8px">Tiny label</p><p style="color:#bbb">Faint words</p>'
+        '<div style="width:60px;overflow:hidden;white-space:nowrap">Much too long for this box</div>'
+        '<div style="position:relative;height:40px"><b style="position:absolute;left:0;top:0">Under this</b>'
+        '<i style="position:absolute;left:0;top:2px">Over that</i></div>'
+        '<p style="display:none;font-size:6px">Hidden tiny</p><svg width="50" height="20"><text y="10" font-size="5">Drawn</text></svg>'
+        '<p style="background:linear-gradient(#000,#333);color:#fff">On a gradient</p>', encoding="utf-8")
+    result = _preview(page)
+    assert result["status"] == "ok", result
+    notes = "\n".join(note for note in result["typography"] if note.startswith("Desktop"))
+    for words in ('"Tiny label" (8px)', '"Faint words"', '"Much too long for this box"', 'overlaps other text: "Under this"'):
+        assert words in notes, notes
+    for words in ("Good ordinary", "Hidden tiny", "Drawn", "On a gradient"):
+        assert words not in notes, notes
+
+
+def test_a_long_phone_page_becomes_columns_in_reading_order():
+    page = Image.new("RGB", (390, 4000), "#ffffff")
+    page.paste("#ff0000", (0, 3900, 390, 4000))
+    sheets = file_preview._side_by_side(page)
+    assert [sheet.size for sheet in sheets] == [(390 * 3 + 32, 1150), (390, 550)]
+    assert sheets[-1].getpixel((10, 540)) == (255, 0, 0)

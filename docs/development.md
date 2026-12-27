@@ -361,7 +361,8 @@ still finish and must be verified before retrying.
 When a turn is about to finish, `harness/visual_check.py` checks whether an HTML page or
 PPTX deck that the turn made or changed was looked at since its last change, with
 `preview_file`, a browser screenshot, or a desktop screenshot. If not, the model is asked
-to look first, at most twice per turn. A failed preview counts as looked at, because its
+to look first, at most twice per turn. If the last preview still lists `problems` or
+`typography`, the model is asked once more to fix them or explain them. A failed preview counts as looked at, because its
 result tells the model to say so. Pages next to a `package.json` are left out: they need
 their dev server. The check does not run without the full tools.
 

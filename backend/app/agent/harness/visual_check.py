@@ -16,8 +16,9 @@ _PAGE_PARTS = {".css", ".js", ".mjs"}
 _LOOKING_TOOLS = {
     "mcp__chrome-devtools__take_screenshot", "computer_functions_get_window_state", "computer_functions_act",
 }
-# Once for a result nobody looked at, once more if it was changed after that.
-_MAX_REMINDERS = 2
+# For a result nobody looked at, or changed since, and once for measured problems that are still there.
+_MAX_REMINDERS = 3
+_MAX_UNSEEN_REMINDERS = 2
 
 
 def _paths(value: object) -> list[str]:
@@ -41,6 +42,10 @@ class VisualCheck:
         self._seen: dict[str, float] = {}
         self._seen_anything = 0.0
         self._reminders = 0
+        self._unseen_reminders = 0
+        # What the last preview measured, such as tiny text. Asked about once: it may be meant.
+        self._measured: dict[str, list[str]] = {}
+        self._asked_measured = False
 
     @staticmethod
     def _key(path: Path) -> str:
@@ -65,7 +70,10 @@ class VisualCheck:
             path = str(payload.get("path") or "")
             # A failed preview counts too: its result already says to tell the user.
             if payload.get("status") in {"ok", "error"} and path:
-                self._seen[self._key(Path(path))] = time.time()
+                key = self._key(Path(path))
+                self._seen[key] = time.time()
+                self._measured[key] = [
+                    str(item) for name in ("problems", "typography") for item in payload.get(name) or [] if item]
             return
         if tool in _LOOKING_TOOLS:
             if images:
@@ -98,7 +106,7 @@ class VisualCheck:
 
         for path in [*attachments, *local_paths_in_text(answer)]:
             self._add(path)
-        waiting = []
+        waiting, measured = [], []
         for key, path in self._results.items():
             if path.suffix.lower() in _SLIDES and not can_see:
                 continue
@@ -108,8 +116,22 @@ class VisualCheck:
             changed = self._changed_at(key, path)
             if changed and changed > max(self._seen.get(key, 0.0), self._seen_anything):
                 waiting.append(path)
+            elif changed:
+                measured += self._measured.get(key, [])
         if not waiting:
+            if not measured or self._asked_measured:
+                return ""
+            self._asked_measured = True
+            self._reminders += 1
+            return (
+                f"Before you finish: the last {PREVIEW_TOOL} still measured this: {json.dumps(measured[:8], ensure_ascii=False)}. "
+                "Fix it, look again, and improve the weakest part of the layout you see while you are there. Leave an item only "
+                "when it is meant to be that way, and tell the user which and why. Then give your complete final answer again; "
+                "the user has not received the last one."
+            )
+        if self._unseen_reminders >= _MAX_UNSEEN_REMINDERS:
             return ""
+        self._unseen_reminders += 1
         self._reminders += 1
         files = json.dumps([str(path) for path in waiting[:4]], ensure_ascii=False)
         if not can_see:

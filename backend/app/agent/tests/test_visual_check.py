@@ -18,8 +18,8 @@ def _written(path):
     return json.dumps({"status": "ok", "operation": "write", "path": str(path)})
 
 
-def _previewed(path, status="ok"):
-    return json.dumps({"status": status, "path": str(path)})
+def _previewed(path, status="ok", **measured):
+    return json.dumps({"status": status, "path": str(path), **measured})
 
 
 def _later(path, seconds):
@@ -30,6 +30,7 @@ def _later(path, seconds):
 def page(tmp_path):
     check, path = VisualCheck(), tmp_path / "index.html"
     path.write_text("<h1>Hi</h1>", encoding="utf-8")
+    _later(path, -1)  # File times and the clock can differ by a moment.
     check.observe("fs_write", _written(path), mutates=True, images=False)
     return check, path
 
@@ -43,6 +44,24 @@ def test_a_new_page_must_be_looked_at_and_looked_at_again_after_a_change(page):
     assert str(path.name) in check.reminder("Done", [], can_see=True)
     # Never more than twice, so a model that will not look still finishes.
     assert check.reminder("Done", [], can_see=True) == ""
+
+
+def test_measured_problems_that_were_left_are_asked_about_once(page):
+    check, path = page
+    tiny = "Desktop: text smaller than 12 px"
+    check.observe("preview_file", _previewed(path, typography=[tiny]), mutates=False, images=True)
+    assert tiny in check.reminder("Done", [], can_see=True)
+    # It may be meant, so a model that keeps it can finish.
+    assert check.reminder("Done", [], can_see=True) == ""
+
+    # A fixed page is not asked about, and neither is one this turn did not change.
+    fixed, untouched = VisualCheck(), VisualCheck()
+    fixed.observe("fs_write", _written(path), mutates=True, images=False)
+    fixed.observe("preview_file", _previewed(path, typography=[tiny]), mutates=False, images=True)
+    fixed.observe("preview_file", _previewed(path, typography=[]), mutates=False, images=True)
+    assert fixed.reminder("Done", [], can_see=True) == ""
+    untouched.observe("preview_file", _previewed(path, typography=[tiny]), mutates=False, images=True)
+    assert untouched.reminder("Done", [], can_see=True) == ""
 
 
 def test_a_failed_preview_or_another_screenshot_is_enough(page):

@@ -31,7 +31,7 @@ When Monaw makes a web page or a PowerPoint deck, it looks at the result before 
 
 It uses the `preview_file` tool, which shows:
 
-- **Web pages** in a separate, hidden Chrome or Edge with an empty profile, at desktop and phone size. It also reports script errors, missing files, and sideways scrolling. The page can load only files from its own folder that Monaw may read, and it has no internet access, so fonts or images from other sites are missing in the preview.
+- **Web pages** in a separate, hidden Chrome or Edge with an empty profile, at desktop and phone size. A long page is shown in several parts, up to 6,000 px, so its text stays readable. It also reports script errors, missing files, and sideways scrolling, and measures the typography: text under 12 px, weak contrast, text that is cut off or overlaps, and lines that are too long. If something measured is still there when Monaw is about to finish, it is asked once more to fix it or tell you why it is meant to be that way. The page can load only files from its own folder that Monaw may read, and it has no internet access, so fonts or images from other sites are missing in the preview.
 - **PowerPoint decks** through a copy opened in the installed PowerPoint, up to 18 slides.
 - **Pictures**, made smaller to save tokens.
 

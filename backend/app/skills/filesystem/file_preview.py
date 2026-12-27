@@ -46,6 +46,12 @@ _PHONE = (390, 844)
 _PAGE_SECONDS = 45.0
 _SLIDES_SECONDS = 100.0
 _MAX_PAGE_HEIGHT = 6_000
+# A long page is sent in parts of this height, so ordinary text stays readable in each.
+_PART_HEIGHT = 1_250
+# The phone page is cut into columns that stand side by side, at most this many in one picture.
+_PHONE_COLUMN = 1_150
+_PHONE_COLUMNS = 3
+_MAX_PHONE_SHEETS = 2
 _SLIDES_PER_SHEET = 6
 _MAX_SHEETS = 3
 _MAX_MESSAGES = 10
@@ -260,6 +266,85 @@ _SCROLL_THROUGH = """(async () => {
   scrollTo(0, 0); await new Promise((done) => setTimeout(done, 400));
 })()""" % _MAX_PAGE_HEIGHT
 
+# What a design review would measure rather than guess. Drawings (svg) and hidden text do not count.
+_TYPOGRAPHY = """((phone) => {
+  const found = {small: new Map(), faint: new Map(), cut: new Map(), long: new Map(), overlap: new Map()}, boxes = [];
+  const add = (kind, words, note) => { const text = words.trim().replace(/\\s+/g, ' ').slice(0, 40);
+    if (!found[kind].has(text)) found[kind].set(text, note); };
+  const rgba = (value) => { const parts = (value.match(/^rgba?\\(([^)]+)\\)$/) || [])[1];
+    if (!parts) return null; const n = parts.split(/[ ,/]+/).map(Number); return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1]; };
+  const light = ([r, g, b]) => [r, g, b].map((c) => (c /= 255) <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const behind = (element) => { for (let e = element; e; e = e.parentElement) { const s = getComputedStyle(e);
+      if (s.backgroundImage !== 'none' || Number(s.opacity) < 1 || s.mixBlendMode !== 'normal' || s.filter !== 'none') return null;
+      const c = rgba(s.backgroundColor); if (!c) return null;
+      if (c[3] === 1) return c; if (c[3] > 0) return null;
+      if (s.position === 'absolute' || s.position === 'fixed') return null; }
+    return [255, 255, 255, 1]; };
+  const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(), seen = 0; node && seen < 3000; node = walker.nextNode(), seen++) {
+    const element = node.parentElement, words = node.nodeValue.trim();
+    if (!words || !element || element.closest('svg,script,style,noscript,template')) continue;
+    if (element.checkVisibility && !element.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+    const range = document.createRange(); range.selectNodeContents(node);
+    const lines = [...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1), own = element.getBoundingClientRect();
+    if (!lines.length || own.width <= 1 || own.height <= 1) continue;
+    const style = getComputedStyle(element), size = parseFloat(style.fontSize);
+    if (size < 12) add('small', words, Math.round(size * 10) / 10 + 'px');
+    const ink = rgba(style.color), paper = behind(element);
+    if (ink && ink[3] === 1 && paper) {
+      const [a, b] = [light(ink), light(paper)].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+      const large = size >= 24 || (size >= 18.66 && Number(style.fontWeight) >= 700);
+      if (ratio < (large ? 3 : 4.5)) add('faint', words, ratio.toFixed(1) + ':1');
+    }
+    if (style.textOverflow !== 'ellipsis' && ((['hidden', 'clip'].includes(style.overflowX) && element.scrollWidth > element.clientWidth + 2)
+        || (['hidden', 'clip'].includes(style.overflowY) && element.scrollHeight > element.clientHeight + 4))) add('cut', words, 'cut off');
+    if (!phone && lines.length >= 3 && words.length / lines.length > 95) add('long', words, Math.round(words.length / lines.length) + ' characters a line');
+    let floats = false; for (let e = element; e; e = e.parentElement) if (['fixed', 'sticky'].includes(getComputedStyle(e).position)) floats = true;
+    if (!floats && !element.closest('[aria-hidden=true]') && boxes.length < 700) for (const r of lines) boxes.push([r, element, words]);
+  }
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const [a, one, first] = boxes[i], [b, two, second] = boxes[j];
+    if (one === two || one.contains(two) || two.contains(one)) continue;
+    const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left), high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    if (wide > 4 && high > 4 && wide * high > 0.3 * Math.min(a.width * a.height, b.width * b.height)) add('overlap', first, 'over "' + second.replace(/\\s+/g, ' ').slice(0, 30) + '"');
+  }
+  return Object.fromEntries(Object.entries(found).map(([kind, items]) => [kind, {count: items.size, examples: [...items].slice(0, 4)}]));
+})(%s)"""
+
+_TYPOGRAPHY_WORDS = {
+    "small": "text smaller than 12 px",
+    "faint": "text with too little contrast to its background (4.5:1 is needed, 3:1 for large text)",
+    "cut": "text that does not fit its box",
+    "long": "paragraphs with lines too long to read comfortably",
+    "overlap": "text that overlaps other text",
+}
+
+
+def _typography_notes(screen: str, found: object) -> list[str]:
+    notes = []
+    for kind, words in _TYPOGRAPHY_WORDS.items():
+        item = found.get(kind) if isinstance(found, dict) else None
+        if item and item.get("count"):
+            examples = "; ".join(f'"{text}" ({note})' for text, note in item["examples"])
+            more = item["count"] - len(item["examples"])
+            notes.append(f"{screen}: {words}: {examples}" + (f"; and {more} more" if more > 0 else ""))
+    return notes
+
+
+def _side_by_side(page: Image.Image) -> list[Image.Image]:
+    """A long, narrow phone page as columns, so it can be read without shrinking it to a thread."""
+    sheets, width, gap = [], page.width, 16
+    columns = [page.crop((0, top, width, min(top + _PHONE_COLUMN, page.height))) for top in range(0, page.height, _PHONE_COLUMN)]
+    for start in range(0, len(columns), _PHONE_COLUMNS):
+        group = columns[start:start + _PHONE_COLUMNS]
+        sheet = Image.new("RGB", (len(group) * width + (len(group) - 1) * gap, max(column.height for column in group)), "#808080")
+        for index, column in enumerate(group):
+            sheet.paste(column, (index * (width + gap), 0))
+        sheets.append(sheet)
+    return sheets
+
+
 # A phone zooms out to fit a page that is too wide, so innerWidth cannot be trusted here.
 _LAYOUT = """((screenWidth) => {
   const root = document.documentElement, wide = [];
@@ -273,7 +358,8 @@ _LAYOUT = """((screenWidth) => {
       if (wide.length >= 5) break;
     }
   }
-  return {width: root.scrollWidth, height: Math.max(root.scrollHeight, innerHeight), wide,
+  // A page that is too wide makes innerHeight grow with the zoom, so a phone goes by its content alone.
+  return {width: root.scrollWidth, height: screenWidth < 600 ? root.scrollHeight : Math.max(root.scrollHeight, innerHeight), wide,
           text: (document.body ? document.body.innerText : root.textContent || '').trim().length};
 })(%d)"""
 
@@ -329,16 +415,39 @@ async def _capture_page(browser: str, profile: Path, url: str, host: str) -> dic
             await page.call("Network.enable")
             await page.open(url, _DESKTOP, phone=False)
             layout = await page.evaluate(_LAYOUT % _DESKTOP[0]) or {}
-            images = [_save(await page.capture(), "Desktop, first screen (1280x800)")]
+            first = await page.capture()
             height = int(layout.get("height") or _DESKTOP[1])
             cut = height > _MAX_PAGE_HEIGHT
+            images = []
             if height > _DESKTOP[1] * 1.15:
                 await page.evaluate(_SCROLL_THROUGH)
-                whole = await page.capture({"x": 0, "y": 0, "width": _DESKTOP[0], "height": min(height, _MAX_PAGE_HEIGHT)})
-                images.append(_save(whole, f"Desktop, {'the first 6000 px of the page' if cut else 'whole page'}"))
+                shown = min(height, _MAX_PAGE_HEIGHT)
+                whole = await page.capture({"x": 0, "y": 0, "width": _DESKTOP[0], "height": shown})
+                # Equal parts, so none is a thin leftover.
+                parts = -(-shown // _PART_HEIGHT)
+                for index in range(parts):
+                    top, bottom = index * shown // parts, (index + 1) * shown // parts
+                    label = f"Desktop, part {index + 1} of {parts} ({top}-{bottom} px of {height} px)"
+                    if index == 0:
+                        label += f", people first see the top {_DESKTOP[1]} px"
+                    images.append(_save(whole.crop((0, top, whole.width, bottom)), label))
+            else:
+                images.append(_save(first, "Desktop, whole page (1280x800)"))
+            notes = _typography_notes("Desktop", await page.evaluate(_TYPOGRAPHY % "false"))
             await page.open(url, _PHONE, phone=True)
             phone = await page.evaluate(_LAYOUT % _PHONE[0]) or {}
-            images.append(_save(await page.capture(), "Phone, first screen (390x844)"))
+            phone_height = int(phone.get("height") or _PHONE[1])
+            if phone_height > _PHONE[1] * 1.15:
+                await page.evaluate(_SCROLL_THROUGH)
+                shown = min(phone_height, _PHONE_COLUMN * _PHONE_COLUMNS * _MAX_PHONE_SHEETS)
+                strip = await page.capture({"x": 0, "y": 0, "width": _PHONE[0], "height": shown})
+                sheets = _side_by_side(strip)
+                for index, sheet in enumerate(sheets):
+                    images.append(_save(sheet, f"Phone (390 px wide), picture {index + 1} of {len(sheets)}, the page continues from "
+                                        f"one column to the next ({shown} px of {phone_height} px shown)"))
+            else:
+                images.append(_save(await page.capture(), "Phone, whole page (390x844)"))
+            notes += _typography_notes("Phone", await page.evaluate(_TYPOGRAPHY % "true"))
             if int(phone.get("width") or 0) > _PHONE[0] + 1:
                 page.layout_problems.append(f"On a phone the page is {phone['width']} px wide and scrolls sideways. Too wide: "
                           + (", ".join(phone.get("wide") or []) or "unknown"))
@@ -347,7 +456,8 @@ async def _capture_page(browser: str, profile: Path, url: str, host: str) -> dic
             if int(layout.get("width") or 0) > _DESKTOP[0] + 1:
                 page.layout_problems.append(f"On desktop the page is {layout['width']} px wide and scrolls sideways. Too wide: "
                           + (", ".join(layout.get("wide") or []) or "unknown"))
-            return {"images": images, "page_height": height, "problems": [*page.layout_problems, *page.problems], "blocked_sites": page.blocked}
+            return {"images": images, "page_height": height, "problems": [*page.layout_problems, *page.problems],
+                    "typography": notes, "blocked_sites": page.blocked}
     finally:
         await asyncio.to_thread(_stop_browser, process)
         if page is not None:
@@ -523,7 +633,8 @@ async def preview_file(path: str) -> str:
         "seconds": round(time.monotonic() - started, 1),
         "next_step": (
             "Judge the pictures as a demanding designer would: composition, hierarchy, spacing, contrast, text that is cut "
-            "off or overlaps, empty or generic areas, and whether it fits what the user asked for. Fix what is weak, then "
-            "look again."
+            "off or overlaps, empty or generic areas, and whether it fits what the user asked for. Name the weakest parts, "
+            "and go through the review checklist of a design skill if you use one. Fix them and everything measured under "
+            "problems and typography, then look again. Keep a measured item only when it is meant to be that way."
         ),
     })
