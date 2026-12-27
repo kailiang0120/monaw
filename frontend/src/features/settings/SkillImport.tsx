@@ -167,7 +167,7 @@ export function SkillImport({ onInstalled }: { onInstalled: (settings: AgentSett
                   <label key={skill.id} className="ui-flex ui-start ui-gap-2">
                     <input
                       type="checkbox"
-                      style={{ marginTop: 3 }}
+                      className="check-box ui-shrink-0"
                       disabled={busy || skill.installed}
                       checked={selected.includes(skill.id)}
                       onChange={(event) => setSelected((current) => event.target.checked ? [...current, skill.id] : current.filter((id) => id !== skill.id))}

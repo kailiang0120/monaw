@@ -484,6 +484,7 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                       id={semanticCheckboxId}
                       name="semantic_enabled"
                       type="checkbox"
+                      className="check-box"
                       checked={semanticEnabled}
                       disabled={busy}
                       onChange={(event) => { setSemanticEnabled(event.target.checked); setSemanticError('') }}
@@ -520,6 +521,7 @@ export function PlaybooksDialog({ onClose, onRunPlaybook, onReports }: { onClose
                           <input
                             id={id}
                             type="checkbox"
+                            className="check-box"
                             checked={parameterValues[key] === true}
                             onChange={(event) => setParameterValues((values) => ({ ...values, [key]: event.target.checked }))}
                           />
