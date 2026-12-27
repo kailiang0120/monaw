@@ -61,6 +61,22 @@ export async function validateConversationWorkspace(workspaceDir: string): Promi
   return res.json()
 }
 
+export interface WorkspaceFile {
+  path: string
+  folder: boolean
+}
+
+/** Names only: the file contents are never read here. */
+export async function searchWorkspaceFiles(
+  workspaceDir: string, query: string, signal?: AbortSignal,
+): Promise<{ files: WorkspaceFile[]; complete: boolean }> {
+  const res = await apiFetch(`${BASE}/api/conversations/workspace-files`, {
+    method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ workspace_dir: workspaceDir, query }), signal,
+  })
+  if (!res.ok) return throwApiError(res, 'Could not list the files in this folder')
+  return res.json()
+}
+
 export async function fetchContextUsage(conversationId: string, signal?: AbortSignal): Promise<ContextUsage> {
   const res = await apiFetch(
     `${BASE}/api/conversations/${encodeURIComponent(conversationId)}/context-usage`,

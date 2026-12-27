@@ -163,6 +163,20 @@ class ConversationWorkspace(BaseModel):
     workspace_dir: str = Field(default="", max_length=4096)
 
 
+class WorkspaceFileQuery(ConversationWorkspace):
+    query: str = Field(default="", max_length=200)
+
+
+class WorkspaceFile(BaseModel):
+    path: str
+    folder: bool
+
+
+class WorkspaceFiles(BaseModel):
+    files: list[WorkspaceFile]
+    complete: bool
+
+
 class ConversationCreate(ConversationWorkspace):
     title: str = "New Conversation"
 

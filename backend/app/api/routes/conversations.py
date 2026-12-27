@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.agent.database import ConversationHasUnresolvedRunError, get_db
-from app.agent.conversation_workspace import validate_workspace_dir
+from app.agent.conversation_workspace import set_workspace_dir, validate_workspace_dir
 from app.agent.context_usage import (
     build_context_usage_report,
     infer_context_query,
@@ -40,6 +40,8 @@ from app.schemas import (
     MessagesResponse,
     OkResponse,
     ToolCallOut,
+    WorkspaceFileQuery,
+    WorkspaceFiles,
 )
 
 router = APIRouter()
@@ -68,10 +70,10 @@ def build_identity_prompt(runtime_settings) -> str:
     return runtime_build_identity_prompt(runtime_settings)
 
 
-def build_skill_prompt_sections(skills, visible_tool_names: set[str]) -> dict[str, str]:
+def build_skill_prompt_sections(skills, visible_tool_names: set[str], switched_off=None) -> dict[str, str]:
     from app.agent.skill_prompt import build_skill_prompt_sections as skill_build_prompt_sections
 
-    return skill_build_prompt_sections(skills, visible_tool_names)
+    return skill_build_prompt_sections(skills, visible_tool_names, switched_off)
 
 
 def _stored_response_attachments(
@@ -295,6 +297,17 @@ async def validate_conversation_workspace(body: ConversationWorkspace):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/conversations/workspace-files", response_model=WorkspaceFiles)
+def list_workspace_files(body: WorkspaceFileQuery):
+    """Name the working folder's files for the message box; contents are never read."""
+    from app.agent.workspace_files import search_workspace_files
+
+    try:
+        return search_workspace_files(validate_workspace_dir(body.workspace_dir), body.query)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/conversations", response_model=ConversationOut)
 async def create_conversation(body: ConversationCreate):
     conv_id = str(uuid.uuid4())
@@ -342,8 +355,9 @@ async def get_context_usage(conv_id: str):
     skill_sections = build_skill_prompt_sections(
         runtime.skills,
         {str(tool.get("name", "")) for tool in visible_tools},
+        getattr(runtime, "switched_off_skills", None),
     )
-    from app.agent.conversation_workspace import set_workspace_dir, reset_workspace_dir
+    from app.agent.conversation_workspace import reset_workspace_dir
     token = set_workspace_dir(conversation.get("workspace_dir", ""))
     try:
         workspace_prompt = build_workspace_instruction_prompt()

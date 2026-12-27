@@ -18,7 +18,7 @@ from app.agent.llm_constants import DEFAULT_MAX_TOKENS_PER_TURN
 from app.agent.identity import DEFAULT_AGENT_NAME, LEGACY_AGENT_NAME
 from app.agent.memory_store import get_memory_store
 from app.agent.memory_manager import MemoryManager
-from app.agent.skill_loader import load_tools
+from app.agent.skill_loader import load_tools, switched_off_skills
 from app.agent.skill_prompt import build_skill_prompt
 from app.agent.turn_loop import TurnLoop, conversation_lock
 from app.agent.turn_text import conversation_title_from_prompt
@@ -140,6 +140,8 @@ def current_autonomy_prompt() -> str:
 
 
 class AgentRuntime:
+    switched_off_skills: list = []
+
     def __init__(self, settings):
         self.settings = settings
         self._active_runs = 0
@@ -163,6 +165,7 @@ class AgentRuntime:
                if local_service is not None else {}),
         )
         self.skills, self.tool_registry = load_tools(settings)
+        self.switched_off_skills = switched_off_skills(settings)
         self.memory = MemoryManager(self.llm_client)
         self.memory_store = get_memory_store(self.llm_client, settings)
         self.memory.set_memory_store(self.memory_store)
@@ -195,7 +198,7 @@ class AgentRuntime:
     def _compose_system_prompt(self, visible_tool_names: set[str]) -> str:
         prompts = [
             build_identity_prompt(self.settings),
-            build_skill_prompt(self.skills, visible_tool_names),
+            build_skill_prompt(self.skills, visible_tool_names, self.switched_off_skills),
             build_workspace_instruction_prompt(),
         ]
         return "\n\n".join(prompt for prompt in prompts if prompt)

@@ -14,6 +14,9 @@ for (const scenario of ['ask-input', 'handoff']) {
     await desktop.send(scenario)
     const waiting = page.getByRole('status', { name: 'Needs your input' })
     await expect(waiting).toContainText(question)
+    // Asked once, in the composer, not also in the transcript.
+    await expect(page.locator('.chat-composer-shell').getByRole('status', { name: 'Needs your input' })).toBeVisible()
+    await expect(page.locator('[aria-label="Chat transcript"]').getByText(question)).toHaveCount(0)
     const [run] = (await desktop.api('/api/chat/runs')).data
     expect(run.run_id).toBeTruthy()
     expect((await desktop.events()).find(event => event.kind === 'input_protocol')).toMatchObject({

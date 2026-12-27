@@ -181,7 +181,7 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
       {
         slug: 'browser_use',
         name: 'browser-use',
-        display_name: 'Browser automation',
+        display_name: 'Browser use',
         summary: 'Browse and interact with websites.',
         description: 'Browser automation',
         version: '1.0.0',
@@ -229,7 +229,7 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
       {
         slug: 'computer_use',
         name: 'computer-use',
-        display_name: 'Windows computer use',
+        display_name: 'Computer use',
         summary: 'Control native Windows applications.',
         description: 'Computer use',
         version: '1.0.0',
@@ -529,7 +529,7 @@ describe('SettingsModal', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
     expect(screen.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Notion sync')).toBeInTheDocument()
-    expect(screen.queryByText('Browser automation')).not.toBeInTheDocument()
+    expect(screen.queryByText('Browser use')).not.toBeInTheDocument()
     expect(screen.queryByText('Core utilities')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Use skill defaults' })).not.toBeInTheDocument()
 

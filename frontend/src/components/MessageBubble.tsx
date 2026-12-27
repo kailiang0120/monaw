@@ -289,20 +289,10 @@ export const MessageBubble = memo(function MessageBubble({
       <PhantomLiveView message={message} />
       <ReplyActivity message={message} />
       {inputRequest && (
-        <div
-          role="status"
-          aria-label="Needs your input"
-          className="ui-stack-1"
-          style={{ borderLeft: '2px solid var(--accent)', paddingLeft: 'var(--space-3)' }}
-        >
-          <p className="ui-text-s ui-font-medium ui-accent-text">Needs your input</p>
-          <p className="ui-pre-wrap ui-break-words ui-text-m ui-ink">{inputRequest.question}</p>
-          <p className="ui-text-s ui-ink-2">
-            {inputRequest.kind === 'handoff'
-              ? 'Complete this step in Chrome. Keep passwords and verification codes out of chat.'
-              : 'Reply to continue'}
-          </p>
-        </div>
+        // The composer shows the question, next to where it is answered.
+        <p className="ui-text-s ui-ink-2">
+          {inputRequest.kind === 'handoff' ? 'Waiting for you to finish a step in Chrome' : 'Waiting for your reply'}
+        </p>
       )}
       {message.approvals && message.approvals.length > 0 && (
         <div className="ui-stack-2">

@@ -5,9 +5,19 @@ import { InputBar } from './InputBar'
 import { FALLBACK_MODEL_OPTIONS } from '../features/settings/settingsConfig'
 import { uploadAttachment } from '../lib/api/uploads'
 import { connectorRequest } from '../lib/api/connectors'
+import { searchWorkspaceFiles } from '../lib/api/conversations'
 
 vi.mock('../lib/api/uploads', () => ({ uploadAttachment: vi.fn() }))
 vi.mock('../lib/api/connectors', () => ({ connectorRequest: vi.fn() }))
+vi.mock('../lib/api/settings', () => ({ fetchSettings: vi.fn(async () => ({ available_skills: [
+  { name: 'web-search', display_name: 'Web search', summary: 'Search the web.', enabled: true, hidden: true },
+  { name: 'browser-use', display_name: 'Browser use', summary: 'Use Chrome.', enabled: true, hidden: true },
+  { name: 'computer-use', display_name: 'Computer use', summary: 'Use Windows apps.', enabled: false, hidden: true },
+  { name: 'skill-creator', display_name: 'Skill creator', summary: 'Create skills.', enabled: true, hidden: true },
+  { name: 'living-ink', display_name: 'living-ink', summary: 'Design in black ink.', enabled: true, hidden: false },
+  { name: 'switched-off', display_name: 'Off', summary: '', enabled: false, hidden: false },
+] })) }))
+vi.mock('../lib/api/conversations', () => ({ fetchContextUsage: vi.fn(async () => null), searchWorkspaceFiles: vi.fn() }))
 
 beforeEach(() => {
   vi.mocked(connectorRequest).mockImplementation(async (path) => path === '/providers'
@@ -38,7 +48,8 @@ describe('InputBar model picker', () => {
     const input = screen.getByRole('textbox', { name: 'Message' })
     fireEvent.change(input, { target: { value: '/' } })
     await screen.findByRole('option', { name: /GitHub \/github/ })
-    expect(screen.getAllByRole('option')).toHaveLength(3)
+    // /compact, two apps and three enabled skills
+    await waitFor(() => expect(screen.getAllByRole('option')).toHaveLength(6))
     expect(screen.queryByRole('option', { name: /\/connector|Slack|Notion/ })).not.toBeInTheDocument()
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     fireEvent.keyDown(input, { key: 'Enter' })
@@ -139,9 +150,87 @@ describe('InputBar model picker', () => {
     await screen.findByRole('option', { name: /GitHub \/github/ })
     fireEvent.keyDown(input, { key: 'Escape' })
     vi.mocked(connectorRequest).mockImplementation(async (path) => path === '/providers' ? { providers: [] } : { accounts: [] } as any)
-    fireEvent.change(input, { target: { value: '/g' } })
+    fireEvent.change(input, { target: { value: '/git' } })
     expect(await screen.findByText(/No connected apps ready/)).toBeInTheDocument()
     expect(screen.queryByRole('option', { name: /GitHub/ })).not.toBeInTheDocument()
+  })
+
+  const composer = (props: Partial<React.ComponentProps<typeof InputBar>> = {}) => {
+    const onSend = vi.fn()
+    render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null} workspaceDir="C:/project"
+      modelOptions={FALLBACK_MODEL_OPTIONS} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} {...props} />)
+    return { onSend, input: screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' }) }
+  }
+
+  it('lists the user\'s skills and three built-in ones after / and asks for the chosen one', async () => {
+    const { onSend, input } = composer()
+    fireEvent.change(input, { target: { value: '/' } })
+    await screen.findByRole('option', { name: /living-ink \/living-ink/ })
+    const names = screen.getAllByRole('option').map((option) => option.textContent)
+    expect(names.findIndex((name) => name?.includes('/living-ink'))).toBeLessThan(names.findIndex((name) => name?.includes('/browser-use')))
+    expect(names.join()).toContain('/skill-creator')
+    expect(names.join()).not.toMatch(/switched-off|computer-use|web-search/) // the first two are turned off
+    fireEvent.change(input, { target: { value: '/liv' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Remove living-ink skill' })).toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'restyle the page' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Use the living-ink skill to restyle the page', []))
+  })
+
+  it('offers skills when / is typed inside a message, and keeps the rest of it', async () => {
+    const { onSend, input } = composer()
+    fireEvent.change(input, { target: { value: 'restyle the page /liv' } })
+    await screen.findByRole('option', { name: /living-ink \/living-ink/ })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: 'Chat commands' })).not.toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'restyle /  the page' } })
+    input.setSelectionRange(9, 9)
+    fireEvent.select(input)
+    await screen.findByRole('option', { name: /living-ink \/living-ink/ })
+    // /compact replaces a whole message, so it is not offered inside one
+    expect(screen.queryByRole('option', { name: /\/compact/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: /living-ink \/living-ink/ }))
+    expect(input).toHaveValue('restyle  the page')
+    expect(onSend).not.toHaveBeenCalled()
+    fireEvent.change(input, { target: { value: 'restyle the page in /usr' } })
+    expect(screen.queryByRole('listbox', { name: 'Chat commands' })).not.toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Use the living-ink skill to restyle the page in /usr', []))
+  })
+
+  it('lists project files after @ and puts the chosen path in the message', async () => {
+    vi.mocked(searchWorkspaceFiles).mockResolvedValue({ files: [{ path: 'docs', folder: true }, { path: 'docs/my notes.md', folder: false }], complete: true })
+    const { onSend, input } = composer()
+    fireEvent.change(input, { target: { value: 'read @do' } })
+    expect(screen.getByText('Loading files…')).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' }) // too early to choose, and not a message yet
+    await screen.findByRole('option', { name: /my notes\.md/ })
+    expect(searchWorkspaceFiles).toHaveBeenLastCalledWith('C:/project', 'do', expect.anything())
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    expect(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { selected: true }).id)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('read @"docs/my notes.md" ')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('read @"docs/my notes.md"', []))
+  })
+
+  it('closes the file list on Escape, and sends when nothing matches', async () => {
+    vi.mocked(searchWorkspaceFiles).mockResolvedValue({ files: [], complete: true })
+    const { onSend, input } = composer()
+    fireEvent.change(input, { target: { value: 'ask @' } })
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('listbox', { name: 'Project files' })).not.toBeInTheDocument()
+    fireEvent.change(input, { target: { value: 'ask ' } })
+    fireEvent.change(input, { target: { value: 'ask @alex' } })
+    expect(await screen.findByText('No matching files in this folder.')).toBeInTheDocument()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('ask @alex', []))
   })
 
   it('dismisses slash command suggestions on Escape without clearing typed text', () => {
@@ -351,6 +440,8 @@ describe('InputBar clipboard attachments', () => {
       inputRequest={{ request_id: 'q1', question: 'Which month?', kind: 'answer' }} />)
     const composer = screen.getByRole('textbox', { name: 'Message' })
     expect(composer).toHaveAttribute('placeholder', 'Reply to continue…')
+    expect(screen.getByRole('status', { name: 'Needs your input' })).toHaveTextContent('Which month?')
+    expect(composer).toHaveAccessibleDescription('Which month?')
     expect(screen.queryByRole('button', { name: 'Queue message' })).toBeNull()
     fireEvent.change(composer, { target: { value: 'June' } })
     fireEvent.keyDown(composer, { key: 'Tab' })
@@ -372,6 +463,9 @@ describe('InputBar clipboard attachments', () => {
     rerender(<InputBar {...props} isStreaming onSteer={onSteer} steeringConversationId="chat"
       inputRequest={{ request_id: 'q2', question: 'Sign in in Chrome.', kind: 'handoff' }} />)
     expect(composer).toBeDisabled()
+    const step = screen.getByRole('status', { name: 'Needs your input' })
+    expect(step).toHaveTextContent('Sign in in Chrome.')
+    expect(step).toHaveTextContent('Keep passwords and verification codes out of chat.')
     expect(screen.getByRole('button', { name: 'Attach files' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled()
     fireEvent.keyDown(composer, { key: 'Enter' })

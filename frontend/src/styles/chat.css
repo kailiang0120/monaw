@@ -556,6 +556,10 @@
   text-align: left;
 }
 
+.composer-file-item {
+  gap: var(--space-2);
+}
+
 .composer-slash-item:hover,
 .composer-slash-item[aria-selected='true'] {
   background: var(--accent-soft);
@@ -639,6 +643,25 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+
+/* The question Monaw is waiting on, directly above the reply. */
+.composer-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.composer-question-text {
+  max-block-size: 30vh;
+  overflow-y: auto;
+  color: var(--ink);
+  font-size: var(--text-m);
+  line-height: var(--leading);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .composer-attachment-chip {

@@ -18,6 +18,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "datetime",
         "memory_search",
         "tool_search",
+        "skill_search",
         "mcp_status",
         "mcp_list_tools",
         "fs_stat",

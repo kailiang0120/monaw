@@ -3,7 +3,11 @@ import { Icon, Spinner, type IconName } from './ui/Icon'
 import type { QueuedMessage } from '../hooks/useChat'
 import type { UserInputRequest } from '../lib/api/chatStream'
 import { useVoiceRecorder } from '../hooks/useVoiceRecorder'
-import { useConnectedConnectorCommands, type ConnectorCommand } from '../hooks/useConnectedConnectorCommands'
+import { useConnectedConnectorCommands } from '../hooks/useConnectedConnectorCommands'
+import { useSkillCommands } from '../hooks/useSkillCommands'
+import { removeSlash, slashAt } from '../lib/slashCommand'
+import { insertMention, mentionAt, useFileMentions } from '../hooks/useFileMentions'
+import { toolLimitLabel } from '../lib/modelSelection'
 import { fetchContextUsage } from '../lib/api/conversations'
 import { uploadAttachment } from '../lib/api/uploads'
 import type { AgentSettings, ContextUsage, ModelOptions, UploadedAttachment } from '../lib/api/types'
@@ -25,13 +29,25 @@ const APPROVAL_OPTIONS: Array<{ value: ApprovalMode; label: string; dotClassName
   { value: 'custom', label: 'Custom', dotClassName: 'st-dot st-dot-warn' },
 ]
 const WAVEFORM_RATIOS = [0.35, 0.65, 0.9, 1, 0.85, 0.55, 0.75, 0.45, 0.95, 0.6]
-const SLASH_COMMANDS: Array<{ command: string; label: string; description: string; providerId?: string }> = [
+interface SlashCommand { command: string; label: string; description: string; providerId?: string; skill?: string }
+const SLASH_COMMANDS: SlashCommand[] = [
   {
     command: '/compact',
     label: 'Compact context',
     description: 'Summarize this chat and use it as future context.',
   },
 ]
+
+/** "Use the living-ink skill and the GitHub connector to …": names what the user picked in the menu. */
+function withSelections(selected: ComposerConnector[], task: string): string {
+  const names = (items: string[], noun: string) => items.length
+    ? [`the ${items.join(' and ')} ${noun}${items.length > 1 ? 's' : ''}`] : []
+  const parts = [
+    ...names(selected.flatMap((item) => item.skill ?? []), 'skill'),
+    ...names(selected.filter((item) => !item.skill).map((item) => item.label), 'connector'),
+  ]
+  return parts.length ? `Use ${parts.join(' and ')} to ${task}` : task
+}
 
 interface Props {
   workspaceDir?: string
@@ -108,9 +124,14 @@ export function InputBar({
 }: Props) {
   const [value, setValue] = useState('')
   const [selectedConnectors, setSelectedConnectors] = useState<ComposerConnector[]>([])
-  const [slashDismissed, setSlashDismissed] = useState(false)
+  const [slashDismissed, setSlashDismissed] = useState<number | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
   const slashId = useId()
+  const [caret, setCaret] = useState(0)
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [mentionDismissed, setMentionDismissed] = useState<number | null>(null)
+  const mentionId = useId()
+  const questionId = useId()
   const [runControlPending, setRunControlPending] = useState(false)
   const [runControlError, setRunControlError] = useState('')
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -150,7 +171,7 @@ export function InputBar({
     setSelectedConnectors(saved?.connectors ?? [])
     setUploading(false)
     setUploadError('')
-    setSlashDismissed(false)
+    setSlashDismissed(null)
     setSlashIndex(0)
     if (fileInputRef.current) fileInputRef.current.value = ''
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
@@ -208,24 +229,46 @@ export function InputBar({
       ? canQueue ? 'Enter to steer · Tab to queue · Shift+Enter for newline' : 'Enter to steer · Shift+Enter for newline'
       : runControl === 'resume' ? 'Paused · Enter to send a new message'
       : 'Ask anything…'
-  const slashInput = value.startsWith('/') && !/\s/.test(value)
-  const connectedApps = useConnectedConnectorCommands(slashInput && !slashDismissed && !isStreaming && !disabled)
-  const slashCommands = [...SLASH_COMMANDS, ...connectedApps.commands]
-  const slashQuery = slashInput
-    ? value.slice(1).toLowerCase()
-    : ''
-  const slashCommandMatches = slashInput
-    ? slashCommands.filter((item) => {
+  const slashToken = isStreaming || disabled || uploading || recording ? null : slashAt(value, caret)
+  // A message that is only a command, or a command typed into the rest of a message.
+  const slashOnly = slashToken?.start === 0 && slashToken.query.length + 1 === value.length
+  const slashOpen = slashToken !== null && slashToken.start !== slashDismissed
+  const connectedApps = useConnectedConnectorCommands(slashOpen)
+  const skills = useSkillCommands(slashOpen)
+  const selectable: SlashCommand[] = [...connectedApps.commands, ...skills.commands]
+  const slashQuery = slashToken?.query ?? ''
+  const slashCommandMatches = slashOpen
+    ? [...(slashOnly ? SLASH_COMMANDS : []), ...selectable].filter((item) => {
       const command = item.command.slice(1).toLowerCase()
-      return command.startsWith(slashQuery) || item.label.toLowerCase().includes(slashQuery)
+      const label = item.label.toLowerCase()
+      return command.startsWith(slashQuery)
+        || (slashOnly ? label.includes(slashQuery) : label.split(/\s+/).some((word) => word.startsWith(slashQuery)))
     })
     : []
-  const showSlashCommands = slashInput && !slashDismissed && !recording && !isStreaming && !disabled && !settingsSaving
+  // Inside a message, text such as "/usr" that matches nothing is just text.
+  const showSlashCommands = slashOpen && !settingsSaving && (slashOnly || slashCommandMatches.length > 0)
+  const typedMention = disabled || uploading || recording || handoff || (isStreaming && !canSteer) ? null : mentionAt(value, caret)
+  const mention = typedMention && typedMention.start !== mentionDismissed ? typedMention : null
+  const mentionFiles = useFileMentions(mention ? mention.query : null, workspaceDir)
+  const activeMentionIndex = Math.min(mentionIndex, Math.max(0, mentionFiles.files.length - 1))
+  const toolLimit = toolLimitLabel(modelSelection, modelOptions)
+  const chatOnly = toolLimit === 'chat only'
   const activeSlashIndex = Math.min(slashIndex, Math.max(0, slashCommandMatches.length - 1))
 
   useEffect(() => {
     if (showSlashCommands) document.getElementById(`${slashId}-${activeSlashIndex}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [showSlashCommands, slashId, activeSlashIndex])
+
+  useEffect(() => {
+    if (mention) document.getElementById(`${mentionId}-${activeMentionIndex}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [mention, mentionId, activeMentionIndex])
+  // Leaving a mention forgets that its list was closed.
+  useEffect(() => {
+    if (!typedMention && mentionDismissed !== null) setMentionDismissed(null)
+  }, [typedMention, mentionDismissed])
+  useEffect(() => {
+    if (!slashToken && slashDismissed !== null) setSlashDismissed(null)
+  }, [slashToken, slashDismissed])
 
   useEffect(() => {
     if (!draftFill || lastDraftFillKeyRef.current === draftFill.key) return
@@ -236,7 +279,7 @@ export function InputBar({
     const after = value.slice(end)
     const inserted = before + (before && !before.endsWith('\n') ? '\n' : '') + draftFill.text
     setValue(inserted + (after && !after.startsWith('\n') ? '\n' : '') + after)
-    setSlashDismissed(true)
+    setCaret(inserted.length)
     focusAndResizeTextarea(inserted.length)
   }, [draftFill, focusAndResizeTextarea, value])
 
@@ -282,18 +325,14 @@ export function InputBar({
   const handleSend = async (queue = false) => {
     if (handoff) return
     const trimmed = value.trim()
-    const connector = connectedApps.commands.find((item) => trimmed === item.command || trimmed.startsWith(`${item.command} `))
+    const connector = selectable.find((item) => trimmed === item.command || trimmed.startsWith(`${item.command} `))
     if (connector && trimmed === connector.command) {
-      selectConnector(connector)
+      selectCommand(connector)
       return
     }
     const task = (connector ? trimmed.slice(connector.command.length).trim() : trimmed)
       || (selectedFiles.length ? 'Please review the attached file(s).' : '')
-    const connectors = connector && !selectedConnectors.some((item) => item.providerId === connector.providerId)
-      ? [...selectedConnectors, connector] : selectedConnectors
-    const message = task && connectors.length
-      ? `Use the ${connectors.map((item) => item.label).join(' and ')} connector${connectors.length > 1 ? 's' : ''} to ${task}`
-      : task
+    const message = task && withSelections(connector ? withCommand(selectedConnectors, connector) : selectedConnectors, task)
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
     const owner = activeDraft.current
@@ -339,12 +378,17 @@ export function InputBar({
     }
   }
 
-  const selectConnector = (connector: ConnectorCommand, task = '') => {
-    setSelectedConnectors((current) => current.some((item) => item.providerId === connector.providerId)
-      ? current : [...current, { providerId: connector.providerId, label: connector.label }])
+  const withCommand = (current: ComposerConnector[], item: SlashCommand): ComposerConnector[] => {
+    const providerId = item.skill ? `skill:${item.skill}` : item.providerId ?? ''
+    return current.some((selected) => selected.providerId === providerId)
+      ? current : [...current, { providerId, label: item.label, ...(item.skill ? { skill: item.skill } : {}) }]
+  }
+
+  const selectCommand = (item: SlashCommand, task = '', nextCaret = task.length) => {
+    setSelectedConnectors((current) => withCommand(current, item))
     setValue(task)
-    setSlashDismissed(true)
-    focusAndResizeTextarea()
+    setCaret(nextCaret)
+    focusAndResizeTextarea(nextCaret)
   }
 
   const removeConnector = (providerId: string) => {
@@ -352,12 +396,21 @@ export function InputBar({
     focusAndResizeTextarea()
   }
 
-  const chooseSlashCommand = (command: string, submit = false) => {
-    const connector = connectedApps.commands.find((item) => item.command === command)
-    if (connector) {
-      selectConnector(connector)
+  const chooseMention = (path: string) => {
+    if (!mention) return
+    const next = insertMention(value, mention, path)
+    setValue(next.text)
+    setCaret(next.caret)
+    focusAndResizeTextarea(next.caret)
+  }
+
+  const chooseSlashCommand = (item: SlashCommand, submit = false) => {
+    if (item.providerId || item.skill) {
+      const rest = slashToken ? removeSlash(value, slashToken) : { text: '', caret: 0 }
+      selectCommand(item, rest.text, rest.caret)
       return
     }
+    const { command } = item
     setValue(command)
     focusAndResizeTextarea()
     if (submit) {
@@ -385,6 +438,28 @@ export function InputBar({
       removeConnector(selectedConnectors[selectedConnectors.length - 1].providerId)
       return
     }
+    if (mention && !e.shiftKey && (e.key === 'Enter' || e.key === 'Tab') && mentionFiles.loading) {
+      e.preventDefault() // the list still shows the previous letters
+      return
+    }
+    if (mention && mentionFiles.files[0]) {
+      const count = mentionFiles.files.length
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        setMentionIndex((activeMentionIndex + (e.key === 'ArrowDown' ? 1 : -1) + count) % count)
+        return
+      }
+      if (!e.shiftKey && (e.key === 'Tab' || e.key === 'Enter')) {
+        e.preventDefault()
+        chooseMention(mentionFiles.files[activeMentionIndex].path)
+        return
+      }
+    }
+    if (mention && e.key === 'Escape') {
+      e.preventDefault()
+      setMentionDismissed(mention.start)
+      return
+    }
     if (showSlashCommands && slashCommandMatches[0]) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -393,14 +468,14 @@ export function InputBar({
       }
       if (!e.shiftKey && (e.key === 'Tab' || e.key === 'Enter')) {
         e.preventDefault()
-        chooseSlashCommand(slashCommandMatches[activeSlashIndex].command, e.key === 'Enter')
+        chooseSlashCommand(slashCommandMatches[activeSlashIndex], e.key === 'Enter')
         return
       }
-      if (e.key === 'Escape') {
-        e.preventDefault()
-        setSlashDismissed(true)
-        return
-      }
+    }
+    if (showSlashCommands && slashToken && e.key === 'Escape') {
+      e.preventDefault()
+      setSlashDismissed(slashToken.start)
+      return
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
@@ -471,46 +546,78 @@ export function InputBar({
         <div className={`chat-composer-shell ${centered ? 'chat-composer-shell--centered' : ''}`}>
           {showSlashCommands && (
             <div className="composer-slash-menu">
-              <div id={slashId} role="listbox" aria-label="Chat commands" className="ui-overflow-y-auto" style={{ maxHeight: '18rem' }}>
+              <div id={slashId} role="listbox" aria-label="Chat commands">
               {slashCommandMatches.map((item, index) => (
                 <button
-                  key={item.command}
+                  key={`${item.skill ? 'skill' : 'command'}:${item.command}`}
                   id={`${slashId}-${index}`}
                   role="option"
                   aria-selected={index === activeSlashIndex}
                   tabIndex={-1}
                   type="button"
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => chooseSlashCommand(item.command, true)}
+                  onClick={() => chooseSlashCommand(item, true)}
                   className="composer-slash-item"
                 >
                   <span className="chat-starter-icon">
-                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Icon name="terminal" size={13} />}
+                    {item.providerId ? <ConnectorIcon providerId={item.providerId} /> : <Icon name={item.skill ? 'plugin' : 'terminal'} size={13} />}
                   </span>
                   <span className="ui-min-w-0 ui-flex-1">
                     <span className="ui-block ui-text-s ui-ink">{item.label} <span className="ui-mono ui-ink-2">{item.command}</span></span>
                     <span className="ui-block ui-truncate ui-text-s ui-ink-2">{item.description}</span>
                   </span>
-                  <span aria-hidden="true" className="st-badge">
-                    Enter
-                  </span>
+                  {index === activeSlashIndex && <span aria-hidden="true" className="st-badge">Enter</span>}
                 </button>
               ))}
               </div>
-              {connectedApps.loading && <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">Loading connected apps…</p>}
-              {connectedApps.error && (
-                <div role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2 ui-flex ui-center ui-gap-2">
-                  <span>{connectedApps.error}</span>
-                  <button type="button" className="st-btn st-btn-ghost" onClick={connectedApps.retry}>Retry</button>
+              {(connectedApps.loading || skills.loading) && <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">Loading skills and connected apps…</p>}
+              {[connectedApps, skills].map((source) => source.error && (
+                <div key={source.error} role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2 ui-flex ui-center ui-gap-2">
+                  <span>{source.error}</span>
+                  <button type="button" className="st-btn st-btn-ghost" onClick={source.retry}>Retry</button>
                 </div>
-              )}
-              {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">No connected apps ready. Connect apps in Settings → Tools.</p>}
+              ))}
+              {toolLimit && skills.commands.length > 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">{chatOnly ? 'This model can only chat, so it cannot use skills or apps.' : 'This model has only the essential tools, so it cannot use skills or apps.'}</p>}
+              {(!slashQuery || slashCommandMatches.length === 0) && !connectedApps.loading && !connectedApps.error && connectedApps.commands.length === 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">No connected apps ready. Connect apps in Settings → Tools.</p>}
               {!connectedApps.loading && !connectedApps.error && connectedApps.commands.length > 0 && slashCommandMatches.length === 0 && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">No matching commands.</p>}
+            </div>
+          )}
+          {mention && (
+            <div className="composer-slash-menu">
+              <div id={mentionId} role="listbox" aria-label="Project files">
+                {mentionFiles.files.map((file, index) => (
+                  <button key={file.path} id={`${mentionId}-${index}`} role="option" aria-selected={index === activeMentionIndex}
+                    tabIndex={-1} type="button" className="composer-slash-item composer-file-item" title={file.path}
+                    onMouseDown={(event) => event.preventDefault()} onClick={() => chooseMention(file.path)}>
+                    <Icon name={file.folder ? 'folder' : 'file'} size={14} className="ui-shrink-0" />
+                    <span className="ui-text-s ui-ink ui-shrink-0">{file.path.split('/').pop()}</span>
+                    <span className="ui-min-w-0 ui-truncate ui-text-s ui-ink-2">{file.path.split('/').slice(0, -1).join('/')}</span>
+                  </button>
+                ))}
+              </div>
+              {mentionFiles.loading && mentionFiles.files.length === 0 && <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">Loading files…</p>}
+              {mentionFiles.error && <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">{mentionFiles.error}</p>}
+              {!mentionFiles.loading && !mentionFiles.error && mentionFiles.files.length === 0 && (
+                <p role="status" className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">{mention.query ? 'No matching files in this folder.' : 'This working folder is empty.'}</p>
+              )}
+              {!mentionFiles.complete && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">This folder is large, so not every file is listed.</p>}
+              {chatOnly && <p className="ui-px-3 ui-py-2 ui-text-s ui-ink-2">This model can only chat and cannot open files. Attach the file instead.</p>}
             </div>
           )}
           {queued.length > 0 && onRemoveQueued && onSendQueuedNow && (
             <QueuedMessages items={queued} paused={queuePaused} isStreaming={isStreaming}
               onEdit={editQueued} onRemove={onRemoveQueued} onSendNow={onSendQueuedNow} />
+          )}
+          {inputRequest && (
+            <div role="status" aria-label="Needs your input" className="composer-question">
+              <p className="ui-text-s ui-font-medium ui-accent-text">Needs your input</p>
+              <p id={questionId} className="composer-question-text">{inputRequest.question}</p>
+              {handoff && (
+                <p className="ui-text-s ui-ink-2">
+                  Complete this step in Chrome. Keep passwords and verification codes out of chat.
+                </p>
+              )}
+            </div>
           )}
           {selectedFiles.length > 0 && (
             <div className="ui-flex ui-wrap ui-center ui-gap-2 ui-px-4" style={{ paddingTop: 'var(--space-3)' }} role="group" aria-label="Attachments">
@@ -559,17 +666,22 @@ export function InputBar({
                 value={value}
                 onChange={(e) => {
                   const text = e.target.value
-                  const connector = connectedApps.commands.find((item) => text.startsWith(`${item.command} `))
-                  if (connector) selectConnector(connector, text.slice(connector.command.length).trimStart())
-                  else { setValue(text); setSlashIndex(0); setSlashDismissed(false) }
+                  setCaret(e.target.selectionStart ?? text.length)
+                  setMentionIndex(0)
+                  const connector = selectable.find((item) => text.startsWith(`${item.command} `))
+                  if (connector) selectCommand(connector, text.slice(connector.command.length).trimStart())
+                  else { setValue(text); setSlashIndex(0); if (slashDismissed === 0) setSlashDismissed(null) }
                 }}
+                onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
                 onInput={handleInput}
                 aria-label="Message"
+                aria-describedby={inputRequest ? questionId : undefined}
                 aria-autocomplete="list"
-                aria-controls={showSlashCommands ? slashId : undefined}
-                aria-activedescendant={showSlashCommands && slashCommandMatches.length > 0 ? `${slashId}-${activeSlashIndex}` : undefined}
+                aria-controls={showSlashCommands ? slashId : mention ? mentionId : undefined}
+                aria-activedescendant={showSlashCommands && slashCommandMatches.length > 0 ? `${slashId}-${activeSlashIndex}`
+                  : mention && mentionFiles.files.length > 0 ? `${mentionId}-${activeMentionIndex}` : undefined}
                 placeholder={selectedConnectors.length && !disabled && !isStreaming ? 'What would you like to do?' : placeholder}
                 rows={1}
                 disabled={disabled || uploading || handoff}

@@ -14,22 +14,30 @@ vi.mock('../lib/api/files', () => ({
 }))
 
 describe('MessageBubble', () => {
-  it('shows a single question without working text or a misleading progress announcement', () => {
+  it('leaves an open question to the composer, without working text or a misleading progress announcement', () => {
     const message: Message = {
       id: 'input', role: 'assistant', content: '', streaming: true,
       activityItems: [{ id: 'progress', type: 'progress', content: 'Reading documents' }],
       inputRequest: { request_id: 'q', kind: 'answer', question: 'Which month?' },
     }
     const { rerender } = render(<MessageBubble message={message} />)
-    const prompt = screen.getByRole('status', { name: 'Needs your input' })
-    expect(prompt).toHaveTextContent('Which month?')
-    expect(prompt).toHaveTextContent('Reply to continue')
+    expect(screen.getByText('Waiting for your reply')).toBeInTheDocument()
+    expect(screen.queryByText('Which month?')).not.toBeInTheDocument()
     expect(screen.queryByText(/Working|Thinking|Reading documents/)).not.toBeInTheDocument()
     rerender(<MessageBubble message={{ ...message,
       inputRequest: { request_id: 'q2', kind: 'handoff', question: 'Sign in to continue.' },
     }} />)
-    expect(prompt).toHaveTextContent('Complete this step in Chrome.')
-    expect(prompt).toHaveTextContent('Keep passwords and verification codes out of chat.')
+    expect(screen.getByText('Waiting for you to finish a step in Chrome')).toBeInTheDocument()
+  })
+
+  it('names the running tool instead of also saying it is thinking', () => {
+    const message: Message = { id: 'tool', role: 'assistant', content: '', streaming: true,
+      toolCalls: [{ id: 't', tool: 'exec', input: '{"command":"python make_slides.py"}', pending: true }] }
+    const { rerender } = render(<MessageBubble message={message} />)
+    expect(screen.getByRole('button', { name: /Running python make_slides\.py/ })).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+    rerender(<MessageBubble message={{ ...message, toolCalls: [{ ...message.toolCalls![0], pending: false, status: 'ok', output: '{}' }] }} />)
+    expect(screen.getByText('Thinking…')).toBeInTheDocument()
   })
 
   it('keeps a limit on the reply visible after the answer finishes', () => {

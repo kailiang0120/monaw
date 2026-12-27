@@ -261,8 +261,7 @@ export function ChatWindow({
             className="chat-jump-btn"
           >
             <Icon name="arrow-down" size={13} />
-            {pendingApproval ? 'Review pending approval'
-              : latestMessage?.streaming && latestMessage.inputRequest ? 'View question' : 'Jump to latest'}
+            {pendingApproval ? 'Review pending approval' : 'Jump to latest'}
           </button>
         </div>
       )}

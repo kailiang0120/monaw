@@ -1,7 +1,7 @@
 ---
 name: computer-use
 description: "Windows computer use through computer_functions tools. Inspect UI Automation controls first, with window screenshots as a fallback. Also supports clipboard, processes and diagnostics."
-display_name: Windows computer use
+display_name: Computer use
 summary: Inspect and control native Windows applications with focused, verified actions.
 version: 2.1.0
 enabled_by_default: true

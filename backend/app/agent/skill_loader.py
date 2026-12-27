@@ -7,6 +7,7 @@ import inspect
 import json
 import logging
 import os
+import re
 import sys
 import types
 from dataclasses import dataclass, field
@@ -54,6 +55,21 @@ class SkillSpec:
     load_error: str = ""
     tier: str = "recommended"
     recommended: bool = True
+
+    @property
+    def on_demand(self) -> bool:
+        """The user's own skills are listed by name; `skill_search` loads their instructions."""
+        return not self.always and not _is_bundled_skill(self.path) and bool(self.body.strip())
+
+    @property
+    def instructions(self) -> str:
+        body = self.body.strip()
+        if body and self.metadata.get("monaw_instruction_only") is True:
+            return (
+                f"Skill folder: {self.path.resolve()}\n"
+                f"Resolve this skill's relative script, reference, and asset paths against that folder.\n{body}"
+            )
+        return body
 
 
 def _split_frontmatter(raw: str) -> tuple[dict[str, Any], str]:
@@ -370,6 +386,79 @@ def _register_tool_search(registry: ToolRegistry) -> None:
     )
 
 
+def _skill_score(skill: SkillSpec, query: str) -> int:
+    name = skill.name.lower()
+    text = " ".join([skill.name, skill.display_name, skill.summary, skill.description]).lower()
+    query = query.strip().lower()
+    if query == name or query == skill.display_name.lower():
+        return 1_000
+    score = 25 if query and query in text else 0
+    named = set(re.findall(r"\w+", name))
+    words = set(re.findall(r"\w+", text))
+    for word in set(re.findall(r"\w+", query)) - _SKILL_SEARCH_FILLER:
+        score += 20 if word in named else 10 if word in words else 0
+    return score
+
+
+_SKILL_SEARCH_FILLER = frozenset(
+    "a an and any at by do for from how i in into is it make me my of on or please skill skills that the this to use want with you your".split()
+)
+
+
+def _register_skill_search(registry: ToolRegistry, skills: list[SkillSpec]) -> None:
+    """Load the instructions of skills whose text is not already part of every request."""
+    on_demand = [skill for skill in skills if skill.on_demand]
+    if not on_demand:
+        return
+
+    def skill_search(query: str) -> str:
+        scored = [(score, skill) for skill in on_demand if (score := _skill_score(skill, str(query or ""))) > 0]
+        scored.sort(key=lambda item: (-item[0], item[1].name))
+        if not scored:
+            return json.dumps({
+                "status": "ok", "query": query, "skill": None,
+                "available_skills": [skill.name for skill in on_demand],
+                "next_step": "No skill matched. Continue without one, or call skill_search with one of the available names if it fits the task.",
+            }, ensure_ascii=False)
+        best = scored[0][1]
+        return json.dumps({
+            "status": "ok",
+            "query": query,
+            "skill": {"name": best.name, "description": best.description, "instructions": best.instructions},
+            "other_matches": [{"name": skill.name, "description": skill.description[:300]} for _score, skill in scored[1:5]],
+            "next_step": "Follow these instructions if the skill fits the task. To load another match instead, call skill_search with its exact name.",
+        }, ensure_ascii=False)
+
+    registry.register(
+        {
+            "name": "skill_search",
+            "description": (
+                "Find an on-demand skill for the task and load its full instructions. Pass the skill's exact name, "
+                "or a few words about the task. Call it before starting work that a listed skill covers, and again "
+                "if its instructions are no longer in the conversation."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "A skill name such as 'living-ink', or keywords such as 'web page design'."},
+                },
+                "required": ["query"],
+            },
+            "callable": skill_search,
+            "domain": "general",
+            "execution_mode": "sync_stateless",
+            "affinity_group": None,
+            "metadata": {
+                "durable_builtin": True,
+                "parallel_safe": True,
+                "resource_locks": [],
+                "risk_level": "low",
+                "repeat_safe": True,
+            },
+        }
+    )
+
+
 def _invoke_register_tools(register_tools, registry: ToolRegistry, settings) -> None:
     signature = inspect.signature(register_tools)
     if len(signature.parameters) >= 2:
@@ -378,8 +467,10 @@ def _invoke_register_tools(register_tools, registry: ToolRegistry, settings) -> 
         register_tools(registry)
 
 
-def _is_bundled_skill(skill_path: Path) -> bool:
+def _is_bundled_skill(skill_path: Path | None) -> bool:
     """Identify shipped skill code without trusting its own metadata."""
+    if skill_path is None:
+        return True
     try:
         skill_path.resolve().relative_to(SKILLS_DIR.resolve())
         return True
@@ -437,7 +528,13 @@ def load_tools(settings, *, skills_dir: Path | None = None) -> tuple[list[SkillS
 
     register_connector_tools(registry, get_connector_service())
     _register_tool_search(registry)
+    _register_skill_search(registry, [skill for skill in skill_specs if skill.enabled])
     return skill_specs, registry
+
+
+def switched_off_skills(settings) -> list[SkillSpec]:
+    """The user's own skills that would work but are turned off."""
+    return [skill for skill in discover_skills(settings) if skill.available and not skill.enabled and skill.on_demand]
 
 
 def available_skill_payload(settings) -> list[dict[str, Any]]:
