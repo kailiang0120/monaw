@@ -66,6 +66,7 @@ export interface RecoveryPanelProps {
   onResolveOperation?: (operationId: string, resolution: OperationResolution) => void | Promise<void>
   onUndo?: (operation: RunOperation, capability: UndoCapability, confirmationId: string) => Promise<FileMutationUndoResult>
   onRefresh?: () => void | Promise<void>
+  onAcknowledge?: () => Promise<unknown>
 }
 
 export function RecoveryPanel({
@@ -75,7 +76,10 @@ export function RecoveryPanel({
   onResolveOperation,
   onUndo,
   onRefresh,
+  onAcknowledge,
 }: RecoveryPanelProps) {
+  const [acknowledging, setAcknowledging] = useState(false)
+  const [acknowledgeError, setAcknowledgeError] = useState('')
   const [undoCapabilities, setUndoCapabilities] = useState<Record<string, UndoCapability>>({})
   const [undoCheckErrors, setUndoCheckErrors] = useState<Record<string, string>>({})
   const [undoOutcomes, setUndoOutcomes] = useState<Record<string, string>>({})
@@ -285,9 +289,21 @@ export function RecoveryPanel({
     }
   }
 
-  if (unresolved.length === 0 && undoCandidates.length === 0) return null
-
   const needsReview = snapshot.status === 'interrupted' || snapshot.status === 'needs_review'
+  if (!needsReview && unresolved.length === 0 && undoCandidates.length === 0) return null
+
+  const acknowledge = async () => {
+    if (!onAcknowledge) return
+    setAcknowledging(true)
+    setAcknowledgeError('')
+    try {
+      await onAcknowledge()
+    } catch {
+      setAcknowledgeError('Your answer could not be saved. The latest status is loading; try again.')
+    } finally {
+      setAcknowledging(false)
+    }
+  }
   return (
     <section aria-label="Recovery and file changes" className="ui-stack-2">
       <header className="ui-flex ui-center ui-gap-2">
@@ -297,15 +313,21 @@ export function RecoveryPanel({
         <h2 className="ui-text-s ui-font-medium ui-ink" style={{ margin: 0 }}>{needsReview ? 'Review before continuing' : 'File changes'}</h2>
       </header>
 
-      {snapshot.status === 'interrupted' && (
-        <p className="ui-text-s ui-warn-text" role="status" style={{ margin: 0 }}>
-          This execution was interrupted. Check any action that may have taken effect before continuing.
+      {needsReview && (
+        <p className="ui-text-s ui-ink" role="status" style={{ margin: 0 }}>
+          {unresolved.length > 0
+            ? 'Monaw could not tell whether an action worked, so it stopped instead of repeating it. Check the result yourself, then go on.'
+            : 'This task was interrupted before it finished. Check what it changed, then go on.'}
         </p>
       )}
-      {needsReview && (
-        <p className="ui-text-s ui-warn-text" role="status" style={{ margin: 0 }}>
-          The execution stopped with operations that need attention. An operation marked uncertain may have taken effect; unverified results will not be repeated automatically.
-        </p>
+      {needsReview && onAcknowledge && snapshot.available_actions.includes('acknowledge') && (
+        <div>
+          <button type="button" className="st-btn st-btn-primary st-btn-sm"
+            disabled={acknowledging || pendingResolution !== null} onClick={() => void acknowledge()}>
+            {acknowledging && <Spinner size={11} />}I’ve checked it
+          </button>
+          {acknowledgeError && <p role="alert" className="ui-mt-1 ui-text-s ui-danger-text">{acknowledgeError}</p>}
+        </div>
       )}
 
       <ul className="ui-stack-2" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
@@ -350,7 +372,7 @@ export function RecoveryPanel({
                     )}
                     {operation.effect_class === 'opaque_effect' && isUnresolved && (
                       <p className="ui-mt-1 ui-text-s ui-warn-text" style={{ margin: 'var(--space-1) 0 0' }}>
-                        This action can’t be checked automatically. Review its effect before continuing.
+                        Monaw can’t check this action by itself.
                       </p>
                     )}
                   </div>

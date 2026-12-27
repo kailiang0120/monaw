@@ -50,6 +50,11 @@ describe('ReplyActivity', () => {
       expect(row).toHaveTextContent('Listed files reports')
       act(() => { vi.advanceTimersByTime(4_000) })
       expect(row).toHaveTextContent('Preparing the next step…')
+      expect(row).not.toHaveTextContent('4s')
+      // A long wait is counted, without changing the name a screen reader announces.
+      act(() => { vi.advanceTimersByTime(81_000) })
+      expect(row).toHaveTextContent('1m 25s')
+      expect(row).not.toHaveAccessibleName(/1m 25s/)
 
       const writing = { id: 'b', tool: 'fs_write', input: '{"path":"index.html"}', pending: true }
       rerender(<ReplyActivity message={{ ...live, toolCalls: [listed, writing] }} />)

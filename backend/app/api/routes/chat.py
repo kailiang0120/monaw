@@ -59,6 +59,18 @@ async def _check_screenshot(req: ChatRequest, attachments: list[dict], merged) -
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
+def _require_reviewed(conv_id: str) -> None:
+    """Refuse before anything is saved, so the user's message is not lost to a blocked chat."""
+    from app.agent.database import get_db
+    from app.agent.durable.journal import Journal
+
+    if Journal(get_db()).conversation_needs_review(conv_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Monaw stopped at an action it could not confirm. Check it, then choose “I’ve checked it” above the message box and send again.",
+        )
+
+
 def _prepare_conversation_workspace(req: ChatRequest, conv_id: str) -> None:
     from app.agent.database import get_db
     from app.agent.memory_manager import create_conversation_file
@@ -83,6 +95,7 @@ def _prepare_conversation_workspace(req: ChatRequest, conv_id: str) -> None:
 @router.post("/chat")
 async def chat(req: ChatRequest, request: Request):
     conv_id = req.conversation_id or str(uuid.uuid4())
+    _require_reviewed(conv_id)
     control_session_id = request.state.control_session.session_id
     owner_principal_id = request.state.control_session.profile_id or control_session_id
     runtime_attachments = _runtime_attachments(
@@ -261,6 +274,7 @@ async def steer_chat(body: ChatSteerRequest, request: Request):
 async def create_chat_job(req: ChatRequest, request: Request):
     """Start a detached background job. Returns job_id immediately."""
     conv_id = req.conversation_id or str(uuid.uuid4())
+    _require_reviewed(conv_id)
     merged = build_runtime_namespace(settings, load_agent_settings(settings))
     control_session_id = request.state.control_session.session_id
     owner_principal_id = request.state.control_session.profile_id or control_session_id

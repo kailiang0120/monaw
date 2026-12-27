@@ -71,6 +71,8 @@ interface Props {
   usageRefreshKey?: number
   disabled?: boolean
   disabledReason?: string
+  /** Why this chat can't take a new message now. The draft stays in the box. */
+  sendBlockedReason?: string
   approvalMode: ApprovalMode
   modelSelection: ModelSelection
   modelOptions: ModelOptions
@@ -108,6 +110,7 @@ export function InputBar({
   usageRefreshKey = 0,
   disabled,
   disabledReason,
+  sendBlockedReason,
   approvalMode,
   modelSelection,
   modelOptions,
@@ -335,6 +338,10 @@ export function InputBar({
     const message = task && withSelections(connector ? withCommand(selectedConnectors, connector) : selectedConnectors, task)
     const queueing = queue && canQueue
     if (!message || !selectedModelAvailable || settingsSaving || (isStreaming && !canSteer && !queueing) || disabled || uploading || recording || transcribing) return
+    if (sendBlockedReason && !isStreaming) {
+      setUploadError(sendBlockedReason)
+      return
+    }
     const owner = activeDraft.current
     setUploadError('')
     setUploading(true)
@@ -362,6 +369,16 @@ export function InputBar({
       if (owner === activeDraft.current) setUploading(false)
     }
   }
+
+  // Enter can come before the models have loaded, right after Monaw starts. Keep that request instead of
+  // dropping it, and send once they have, unless the text or the chat changed in between.
+  const [pendingSend, setPendingSend] = useState<{ owner: object; value: string } | null>(null)
+  const sendIsPending = pendingSend !== null && pendingSend.owner === activeDraft.current && pendingSend.value === value
+  useEffect(() => {
+    if (modelCatalogLoading || !pendingSend) return
+    setPendingSend(null)
+    if (sendIsPending) void handleSend()
+  })
 
   // Keep the existing draft. A private step sends only a fixed acknowledgement.
   const confirmHandoff = async () => {
@@ -424,6 +441,10 @@ export function InputBar({
     if (settingsSaving || isStreaming || disabled || uploading || recording || transcribing) return
     setUploadError('')
     if (!selectedModelAvailable) return
+    if (sendBlockedReason) {
+      setUploadError(sendBlockedReason)
+      return
+    }
     onSend(command, [])
     setValue('')
     setSelectedFiles([])
@@ -479,7 +500,8 @@ export function InputBar({
     }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
-      void handleSend()
+      if (modelCatalogLoading && hasDraft && !isStreaming) setPendingSend({ owner: activeDraft.current, value })
+      else void handleSend()
       return
     }
     if (e.key === 'Tab' && !e.shiftKey && canQueue && (value.trim() || selectedFiles.length)) {
@@ -824,6 +846,9 @@ export function InputBar({
               )}
             </div>
           </div>
+          {modelCatalogLoading && sendIsPending && (
+            <div role="status" className="ui-px-4 ui-text-s ui-ink-2" style={{ paddingBottom: 'var(--space-2)' }}>Sending when your models have loaded…</div>
+          )}
           {modelSelectionError && <div role="alert" className="ui-px-4 ui-text-s ui-danger-text" style={{ paddingBottom: 'var(--space-2)' }}>{modelSelectionError}</div>}
           {runControlError && <div role="alert" className="ui-px-4 ui-text-s ui-danger-text" style={{ paddingBottom: 'var(--space-2)' }}>{runControlError}</div>}
         </div>

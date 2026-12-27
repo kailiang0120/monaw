@@ -740,6 +740,52 @@ class Journal:
             )
             return self._run_dto(conn, self._require_run(conn, run_id))
 
+    def close_reviewed_run(
+        self,
+        run_id: str,
+        *,
+        owner_instance_id: str,
+        attempt: int,
+        expected_revision: int,
+        expected_scope: Mapping[str, str],
+    ) -> RunDTO:
+        """End a stopped run after its user checked what the unconfirmed actions did.
+
+        The actions keep their uncertain status: the user takes over the check,
+        nothing here claims that they worked. Only this path may end such a run.
+        """
+        now = _timestamp()
+        with self.db.transaction() as conn:
+            row = self._require_run(conn, run_id)
+            self._assert_owner(row, owner_instance_id, attempt)
+            self._assert_expected_scope(conn, row, expected_scope)
+            self._expect_revision(row, expected_revision)
+            if str(row["status"]) not in {"interrupted", "needs_review"}:
+                raise InvalidTransitionError("only a stopped run that needs review can be closed")
+            current_revision = self._reconcile_interrupted_operations(conn, run_id, now)
+            revision = current_revision + 1
+            conn.execute(
+                """UPDATE agent_runs SET status = 'cancelled', reason_code = 'user_reviewed', revision = ?,
+                       finished_at = ?, updated_at = ?, owner_instance_id = NULL, lease_expires_at = NULL
+                   WHERE run_id = ? AND owner_instance_id = ? AND attempt = ? AND revision = ?""",
+                (revision, now, now, run_id, owner_instance_id, attempt, current_revision),
+            )
+            self._require_rowcount(conn, "run review lost its owner or revision fence")
+            self._append_event(
+                conn, run_id, "run.updated",
+                {"status": "cancelled", "attempt": attempt, "revision": revision, "reason_code": "user_reviewed"},
+                at=now,
+            )
+            return self._run_dto(conn, self._require_run(conn, run_id))
+
+    def conversation_needs_review(self, conversation_id: str) -> bool:
+        """Whether a stopped run still blocks new work in this conversation."""
+        return self.db.fetchone(
+            """SELECT 1 FROM agent_runs WHERE conversation_id = ?
+               AND status IN ('interrupted', 'needs_review') LIMIT 1""",
+            (conversation_id,),
+        ) is not None
+
     def prepare_operation(
         self,
         run_id: str,
@@ -1939,9 +1985,9 @@ class Journal:
             if self._has_safe_resume_input(conn, row):
                 actions.append("resume")
         elif status == "interrupted":
-            actions = ["inspect", "stop"]
+            actions = ["inspect", "acknowledge", "stop"]
         elif status == "needs_review":
-            actions = ["inspect", "verify", "stop"]
+            actions = ["inspect", "verify", "acknowledge", "stop"]
         else:
             actions = ["inspect"]
         message = conn.execute(

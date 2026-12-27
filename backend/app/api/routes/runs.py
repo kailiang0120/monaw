@@ -105,6 +105,8 @@ def _public_snapshot(dto: dict[str, Any], scope: dict[str, Any], request: Reques
         and str(scope.get("control_session_id") or "") == current_session
         and lifecycle is not None
     )
+    if lifecycle is not None or not scope.get("owned_here"):
+        actions = [action for action in actions if action != "acknowledge"]
     # Persistence and workspace checkpointing can yield while the Journal still
     # says running. Late controls must not overwrite the already selected end.
     if not same_live_session or getattr(lifecycle, "finalizing", False):
@@ -142,6 +144,7 @@ def _authorized_scope_and_snapshot(run_id: str, request: Request) -> tuple[dict[
         if scope["workspace_dir"] != scope["current_workspace_dir"]:
             _raise(409, "workspace_changed", "The Run workspace changed after it was created.")
         snapshot = dict(journal._run_dto(conn, row))
+        scope["owned_here"] = _owned_by_this_process(row)
         scope["verify_available"] = _verify_capability(conn, row)
         if scope["verify_available"] and "verify" not in snapshot["available_actions"]:
             snapshot["available_actions"].append("verify")
@@ -184,9 +187,20 @@ def _authorized_list(request: Request, *, conversation_id: str | None, limit: in
                 "run_id": str(row["run_id"]),
                 "control_session_id": str(row["control_session_id"] or ""),
                 "verify_available": verify_available,
+                "owned_here": _owned_by_this_process(row),
             }
             result.append(_public_snapshot(dto, scope, request))
         return result
+
+
+def _owned_by_this_process(row) -> bool:
+    try:
+        from app.agent.durable.recovery import get_owner_instance_id
+
+        current_owner = get_owner_instance_id()
+    except Exception:
+        return False
+    return bool(current_owner) and str(row["owner_instance_id"] or "") == current_owner
 
 
 def _verify_capability(conn, row) -> bool:
@@ -195,13 +209,7 @@ def _verify_capability(conn, row) -> bool:
         or get_active_lifecycle(str(row["run_id"])) is not None
     ):
         return False
-    try:
-        from app.agent.durable.recovery import get_owner_instance_id
-
-        current_owner = get_owner_instance_id()
-    except Exception:
-        return False
-    if not current_owner or str(row["owner_instance_id"] or "") != current_owner:
+    if not _owned_by_this_process(row):
         return False
     return conn.execute(
         """SELECT 1 FROM run_operations WHERE run_id = ?
@@ -1177,13 +1185,15 @@ async def _run_command(
     digest = _payload_digest(run_id, action, body)
     principal_hash = _key_hash(profile_id)
     key_hash = _key_hash(key)
+    # The table knows pause, resume, stop and resolve; a finished review is a kind of resolve.
+    record_as = {"action": "resolve", "resource_id": "acknowledge"} if action == "acknowledge" else {"action": action}
 
     # The profile/source/workspace authorization above deliberately precedes
     # every durable idempotency read. A completed response survives restart;
     # an orphaned claim is inspected and never re-executed.
     recorded = _load_idempotency_record(
         principal_hash=principal_hash,
-        action=action,
+        **record_as,
         run_id=run_id,
         key_hash=key_hash,
     )
@@ -1194,7 +1204,7 @@ async def _run_command(
             run_id=run_id,
             request=request,
             principal_hash=principal_hash,
-            action=action,
+            **record_as,
             key_hash=key_hash,
         )
 
@@ -1226,6 +1236,11 @@ async def _run_command(
             task = _live_task(run_id, current_session)
             if task is None:
                 _raise(409, "run_not_live", "This Run has no live task in the current desktop session.")
+    elif action == "acknowledge":
+        if action not in snapshot["available_actions"]:
+            _raise(409, "action_unavailable", "This Run is not waiting for your review.", current_run=snapshot)
+        if not current_session:
+            _raise(403, "control_session_required", "A signed desktop control session is required for this review.")
     elif action == "resume":
         if "resume" not in snapshot["available_actions"]:
             _raise(409, "action_unavailable", "Run cannot resume from its current state.", current_run=snapshot)
@@ -1250,7 +1265,7 @@ async def _run_command(
         _raise(503, "service_unavailable", "Run ownership is unavailable.")
     reservation = _reserve_idempotency(
         profile_id=profile_id,
-        action=action,
+        **record_as,
         run_id=run_id,
         key_hash=key_hash,
         payload_hash=digest,
@@ -1265,7 +1280,7 @@ async def _run_command(
             run_id=run_id,
             request=request,
             principal_hash=principal_hash,
-            action=action,
+            **record_as,
             key_hash=key_hash,
         )
 
@@ -1273,6 +1288,22 @@ async def _run_command(
         if action == "pause":
             if not await pause_run(run_id):
                 _raise(409, "run_not_live", "This Run has no live controller in the current desktop session.")
+        elif action == "acknowledge":
+            try:
+                Journal(get_db()).close_reviewed_run(
+                    run_id,
+                    owner_instance_id=claim_owner,
+                    attempt=int(snapshot["attempt"]),
+                    expected_revision=body.expected_revision,
+                    expected_scope={
+                        "owner_principal_id": profile_id,
+                        "execution_source": scope["execution_source"],
+                        "workspace_dir": scope["workspace_dir"],
+                        "conversation_workspace_dir": scope["workspace_dir"],
+                    },
+                )
+            except (RevisionConflictError, LeaseConflictError, InvalidTransitionError):
+                _raise(409, "revision_conflict", "The Run changed before your review could be saved.")
         elif action == "stop":
             assert task is not None
             task.cancel()
@@ -1309,7 +1340,7 @@ async def _run_command(
         }
         _complete_idempotency(
             principal_hash=principal_hash,
-            action=action,
+            **record_as,
             run_id=run_id,
             key_hash=key_hash,
             payload_hash=digest,
@@ -1319,7 +1350,7 @@ async def _run_command(
     except Exception:
         _mark_idempotency_uncertain(
             principal_hash=principal_hash,
-            action=action,
+            **record_as,
             run_id=run_id,
             key_hash=key_hash,
             payload_hash=digest,
@@ -1345,6 +1376,17 @@ async def resume_run_route(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
     return await _run_command("resume", run_id, body, request, idempotency_key)
+
+
+@router.post("/{run_id}/acknowledge", status_code=202)
+async def acknowledge_run_route(
+    run_id: str,
+    body: RunCommandIn,
+    request: Request,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+):
+    """The user checked what an unconfirmed action did; end the Run so the chat can go on."""
+    return await _run_command("acknowledge", run_id, body, request, idempotency_key)
 
 
 @router.post("/{run_id}/stop", status_code=202)

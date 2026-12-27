@@ -157,7 +157,9 @@ longer active. It then reads the journal and verifies supported file effects
 without replaying tool calls. Continue is offered only when the checkpoint and
 current scope are safe to restore. Shell, Browser, MCP, and other opaque effects
 may remain `needs_review`; inspect their external state before starting another
-action that could repeat them. A file operation can be verified only while its
+action that could repeat them. The chat takes no new message until then: the card
+above the message box names the action, and **I've checked it** ends that task so the
+chat can go on. The record keeps the action as uncertain. A file operation can be verified only while its
 private evidence is valid and the current file still matches the expected
 identity and fingerprint.
 

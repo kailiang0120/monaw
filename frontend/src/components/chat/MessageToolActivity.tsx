@@ -217,6 +217,12 @@ function ToolCallLabel({ toolCall }: { toolCall: ToolCall }) {
 
 /** A shorter pause between steps is normal and not worth a changing label. */
 const PREPARING_AFTER_MS = 4_000
+/** A model can think or write for minutes without a word. From here on, count the wait so it does not look stuck. */
+const COUNT_AFTER_S = 20
+
+function waitedLabel(seconds: number): string {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
+}
 
 export function ToolActivityGroup({
   messageId,
@@ -241,6 +247,14 @@ export function ToolActivityGroup({
     const timer = window.setTimeout(() => setPreparing(true), PREPARING_AFTER_MS)
     return () => window.clearTimeout(timer)
   }, [between, toolCalls.length])
+  const [waited, setWaited] = useState(0)
+  useEffect(() => {
+    setWaited(0)
+    if (!between) return
+    const since = Date.now()
+    const timer = window.setInterval(() => setWaited(Math.floor((Date.now() - since) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [between, toolCalls.length])
   const allCommands = toolCalls.every((call) => /^exec(?:_|$)/.test(call.tool))
   const hasCommand = toolCalls.some((call) => call.tool === 'exec' || call.tool === 'exec_start')
   // Repeat the host badge here: the rows below are hidden until the group opens.
@@ -263,6 +277,7 @@ export function ToolActivityGroup({
         {step && preparing ? (
           <>
             <span className="ui-min-w-0 ui-truncate">Preparing the next step…</span>
+            {waited >= COUNT_AFTER_S && <span aria-hidden="true" className="ui-shrink-0 ui-ink-2 ui-tabular">{waitedLabel(waited)}</span>}
             <Spinner size={13} />
             <span className="ui-shrink-0 ui-ml-auto">{label}</span>
           </>

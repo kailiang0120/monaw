@@ -12,7 +12,7 @@ export type RunStatus =
   | 'failed'
   | 'cancelled'
 
-export type RunAction = 'inspect' | 'pause' | 'resume' | 'stop' | 'approve' | 'reject' | 'verify' | 'skip'
+export type RunAction = 'inspect' | 'pause' | 'resume' | 'stop' | 'approve' | 'reject' | 'verify' | 'skip' | 'acknowledge'
 export type OperationStatus =
   | 'prepared'
   | 'authorized'
@@ -272,7 +272,7 @@ export async function streamRunEvents(
   }
 }
 
-export type RunCommand = 'pause' | 'resume' | 'stop'
+export type RunCommand = 'pause' | 'resume' | 'stop' | 'acknowledge'
 
 export function createRunIdempotencyKey(
   action: RunCommand | 'resolve',
@@ -322,6 +322,13 @@ export const stopRun = (
   snapshot: Pick<RunSnapshot, 'revision' | 'attempt'>,
   idempotencyKey?: string,
 ) => postRunCommand('stop', runId, snapshot, idempotencyKey)
+
+/** The user checked what an unconfirmed action did; ends the Run so the chat can go on. */
+export const acknowledgeRun = (
+  runId: string,
+  snapshot: Pick<RunSnapshot, 'revision' | 'attempt'>,
+  idempotencyKey?: string,
+) => postRunCommand('acknowledge', runId, snapshot, idempotencyKey)
 
 export function createResolveIdempotencyKey(
   runId: string,

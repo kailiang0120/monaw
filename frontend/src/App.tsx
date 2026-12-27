@@ -538,6 +538,10 @@ export default function App() {
     }
   }
 
+  const selectedRun = runController.snapshot?.conversation_id === runConversationId ? runController.snapshot : null
+  // The backend takes no new turn in a chat until its user has checked an unconfirmed action.
+  const chatNeedsReview = Boolean(selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status))
+
   const handleSend = (text: string, attachments: UploadedAttachment[] = [], playbookId?: string, playbookParameters?: Record<string, unknown>) => {
     if (savingWorkspace) return
     const generation = workspaceGenerationRef.current
@@ -555,7 +559,7 @@ export default function App() {
     || item.conversationId === steeringConversationId)
   const sendQueuedNow = (id: string) => {
     const item = chatQueue.find((entry) => entry.id === id)
-    if (!item || isStreaming) return
+    if (!item || isStreaming || chatNeedsReview) return
     removeQueued(id)
     handleSend(item.text, item.attachments)
   }
@@ -563,11 +567,11 @@ export default function App() {
   // Queued messages run one at a time, each once the turn before it ends.
   const nextQueuedId = chatQueue[0]?.id
   useEffect(() => {
-    if (!nextQueuedId || isStreaming || queuePaused || savingWorkspace || !isBackendReady) return
+    if (!nextQueuedId || isStreaming || queuePaused || savingWorkspace || !isBackendReady || chatNeedsReview) return
     sendQueuedNow(nextQueuedId)
     // sendQueuedNow is rebuilt each render; the guards above are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nextQueuedId, isStreaming, queuePaused, savingWorkspace, isBackendReady])
+  }, [nextQueuedId, isStreaming, queuePaused, savingWorkspace, isBackendReady, chatNeedsReview])
 
   // Only a new chat can change folders; ignore responses after navigation.
   const handleWorkspaceChange = async (path: string) => {
@@ -683,7 +687,6 @@ export default function App() {
   }
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeConvId)
-  const selectedRun = runController.snapshot?.conversation_id === runConversationId ? runController.snapshot : null
   // Keep the selector available while the newly selected run's full snapshot loads.
   const displayedRun = selectedRun ?? (runController.run?.conversation_id === runConversationId ? runController.run : null)
   const lastMessage = messages[messages.length - 1]
@@ -826,14 +829,12 @@ export default function App() {
                 />
               </CompletedRunContext.Provider>
             </BrowserControls.Provider>
-            {selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status) && (
-              <details className="recovery-disclosure">
-                <summary className="recovery-summary">Review interrupted action</summary>
-                <div className="recovery-body">
-                  <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
-                    onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
-                </div>
-              </details>
+            {selectedRun && chatNeedsReview && (
+              <div className="recovery-notice">
+                <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
+                  onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun}
+                  onAcknowledge={runController.acknowledge} />
+              </div>
             )}
             {pendingAccessGrant && (
               <AccessGrantCard
@@ -867,6 +868,7 @@ export default function App() {
               contextRefreshKey={messages.length}
               usageRefreshKey={usageRefreshKey}
               disabled={!isBackendReady || savingWorkspace}
+              sendBlockedReason={chatNeedsReview ? 'Check the stopped action above first, then choose “I’ve checked it”.' : undefined}
               disabledReason={!isBackendReady ? 'Waiting for the local backend to finish starting…' : undefined}
               approvalMode={approvalMode}
               modelSelection={modelSelection}

@@ -63,6 +63,33 @@ describe('InputBar model picker', () => {
     expect(screen.queryByRole('button', { name: 'Remove GitHub connector' })).not.toBeInTheDocument()
   })
 
+  it('sends a message entered before the models have loaded, once, unless it was edited', async () => {
+    const onSend = vi.fn()
+    const bar = (loading: boolean) => <InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}
+      modelOptions={FALLBACK_MODEL_OPTIONS} modelCatalogLoading={loading} contextRefreshKey={0} approvalMode="default"
+      onApprovalModeChange={vi.fn()} onModelSelectionChange={vi.fn()}
+      modelSelection={{ provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium' }} />
+    const { rerender } = render(bar(true))
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(input, { target: { value: 'Clean the sales file' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByText('Sending when your models have loaded…')).toBeInTheDocument()
+    rerender(bar(false))
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith('Clean the sales file', []))
+    await waitFor(() => expect(input).toHaveValue(''))
+
+    // Editing the text takes the request back.
+    rerender(bar(true))
+    fireEvent.change(input, { target: { value: 'Second' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: 'Second thoughts' } })
+    expect(screen.queryByText('Sending when your models have loaded…')).not.toBeInTheDocument()
+    rerender(bar(false))
+    expect(input).toHaveValue('Second thoughts')
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+
   it('filters connected apps and inserts the selected command on click without sending', async () => {
     const onSend = vi.fn()
     render(<InputBar onSend={onSend} onStop={vi.fn()} isStreaming={false} conversationId={null}

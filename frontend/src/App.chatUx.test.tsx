@@ -46,6 +46,7 @@ const mocks = vi.hoisted(() => ({
     pause: vi.fn(),
     resume: vi.fn(),
     stop: vi.fn(),
+    acknowledge: vi.fn(),
     verifyOperation: vi.fn(),
     skipOperation: vi.fn(),
     refreshRun: vi.fn(),
@@ -177,8 +178,23 @@ describe('App clean chat experience', () => {
     render(<App />)
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }))
     fireEvent.click(screen.getByText('Execution details'))
-    fireEvent.click(screen.getByText('Review interrupted action'))
     expect(screen.getAllByLabelText('Recovery and file changes')).toHaveLength(1)
+  })
+
+  it('keeps the draft and offers a way on when a task stopped at an unconfirmed action', async () => {
+    Object.assign(mocks.runController.snapshot, { status: 'needs_review', available_actions: ['inspect', 'acknowledge'] })
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }))
+    const composer = screen.getByRole('textbox', { name: 'Message' })
+    fireEvent.change(composer, { target: { value: 'Go on' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled())
+    fireEvent.keyDown(composer, { key: 'Enter' })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Check the stopped action')
+    expect(composer).toHaveValue('Go on')
+    expect(mocks.chat.sendMessage).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'I’ve checked it' }))
+    await waitFor(() => expect(mocks.runController.acknowledge).toHaveBeenCalledTimes(1))
   })
 
   it('shows starter prompts on empty chat and fills the composer without sending', async () => {
