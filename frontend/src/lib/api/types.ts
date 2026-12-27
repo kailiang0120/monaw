@@ -685,7 +685,6 @@ export interface AgentSettings {
     max_turn_seconds: number
     max_llm_call_seconds: number
     /** Model tokens one chat message may use before the task pauses; 0 is no limit. */
-    max_tokens_per_turn: number
     /** Model names the user added, by provider. */
     custom_models?: Partial<Record<ModelProvider, string[]>>
     /** The user's own model server and per-model choices. */

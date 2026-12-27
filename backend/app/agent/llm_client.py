@@ -423,7 +423,7 @@ class LLMClient:
         streamed_tokens = 0
         budget = current_model_budget.get()
         input_estimate = estimate_request_tokens(self, messages, tools, system_prompt) if budget is not None else 0
-        capabilities = await resolve_model_capabilities(self) if budget is not None and budget.limit else None
+        capabilities = await resolve_model_capabilities(self) if budget is not None and (budget.limit or self.provider == "local") else None
 
         async def emit_answer(delta: str) -> None:
             """Record visible output before forwarding an answer delta."""
@@ -451,6 +451,9 @@ class LLMClient:
                 output_cap=output_allowance(self, capabilities, input_estimate) if capabilities is not None else 16_384,
                 minimum_output=capabilities.minimum_output if capabilities is not None else 16,
             ) if budget is not None else (0, None)
+            if output_limit is None and capabilities is not None:
+                # A local reply still has to fit the loaded context when the task has no token limit.
+                output_limit = output_allowance(self, capabilities, input_estimate)
             output_token = current_output_limit.set(
                 output_limit if capabilities is None or capabilities.output_parameter is not None else None
             )

@@ -720,15 +720,16 @@ def test_a_failed_part_leaves_the_whole_history_unchanged(make_server, database)
     assert database.get_conversation_compaction("long") is None
 
 
+@pytest.mark.parametrize("limit", [0, 5_000_000])  # Chat turns have no token limit.
 @pytest.mark.parametrize("context", [8_192, 16_384, 65_536])
-def test_a_prompt_and_its_longest_reply_fit_the_context_together(make_server, context):
+def test_a_prompt_and_its_longest_reply_fit_the_context_together(make_server, context, limit):
     server = make_server()
     server.context = context
     server.replies = [answer("Done.")]
     client = local_client(server)
     asyncio.run(client.prepare())
     messages = [{"role": "user", "content": "word " * 3_000}]
-    token = current_model_budget.set(ModelUsageBudget(5_000_000))  # The limit a new installation has.
+    token = current_model_budget.set(ModelUsageBudget(limit))
     try:
         run_chat(client, messages)
     finally:

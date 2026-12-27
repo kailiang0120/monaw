@@ -5,7 +5,7 @@ import { ModelPicker } from '../../../components/ModelPicker'
 import { Badge, PageHeader, SettingRow, SettingsCard } from '../../../components/ui/Panel'
 import { refreshModelCatalog } from '../../../hooks/useModelCatalog'
 import type { AgentSettings, ModelOptions } from '../../../lib/api/types'
-import { activeKeyProvider, formatTokenLimit, TOKEN_LIMIT_OPTIONS } from '../settingsConfig'
+import { activeKeyProvider } from '../settingsConfig'
 import { MODEL_COPY, PAGE_COPY } from '../settingsCopy'
 
 export function ModelSettingsTab({
@@ -91,25 +91,6 @@ export function ModelSettingsTab({
               </p>
             </div>
           </div>
-        </SettingsCard>
-
-        <SettingsCard title="Usage limit">
-          <SettingRow label="Tokens per message" description={MODEL_COPY.tokenLimit}>
-            <Dropdown<string>
-              ariaLabel="Tokens per message"
-              value={String(draft.llm.max_tokens_per_turn)}
-              options={[
-                ...(TOKEN_LIMIT_OPTIONS.includes(draft.llm.max_tokens_per_turn)
-                  ? []
-                  : [draft.llm.max_tokens_per_turn]),
-                ...TOKEN_LIMIT_OPTIONS,
-              ].map((limit) => ({ value: String(limit), label: formatTokenLimit(limit) }))}
-              onChange={(limit) => onUpdateDraft((current) => ({
-                ...current,
-                llm: { ...current.llm, max_tokens_per_turn: Number(limit) },
-              }))}
-            />
-          </SettingRow>
         </SettingsCard>
       </div>
     </>

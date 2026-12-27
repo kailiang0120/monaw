@@ -22,6 +22,9 @@ def test_old_default_budgets_are_raised_but_custom_budgets_are_preserved():
     assert custom["max_turn_seconds"] == 1800
     # 200 was the next default; chats now have no limit.
     assert _normalize_llm_payload({"max_iterations_per_turn": 200})["max_iterations_per_turn"] == 0
+    # Settings saved with the former token limit still load; the limit is gone.
+    loaded = type(defaults).model_validate(_normalize_llm_payload({"max_tokens_per_turn": 5_000_000}))
+    assert not hasattr(loaded, "max_tokens_per_turn")
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows install locations")

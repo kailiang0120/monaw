@@ -363,41 +363,6 @@ def test_semantic_playbook_discards_choice_when_user_steers_during_matching():
     assert any(event.get("event") == "steering_applied" for event in events)
 
 
-def test_semantic_playbook_does_not_dispatch_after_model_token_budget_is_exhausted():
-    from app.agent.database import get_db
-    from app.agent.playbooks import PlaybookStore
-    from app.agent.model_usage import current_model_budget
-    from app.agent.observability.recorder import UsageStats
-    store = PlaybookStore(get_db())
-    book = store.save({"name": "Status", "trigger_intent": "check status for budget test",
-        "parameters_schema": {"type": "object", "properties": {}, "x-monaw-semantic-routing": True},
-        "steps": [{"tool": "budget_status", "args_template": {}}]})
-    called = []
-    async def action():
-        called.append(True)
-        return '{"status":"ok"}'
-    class Model(LLMClient):
-        def __init__(self):
-            pass
-        async def chat(self, *_args, **_kwargs):
-            current_model_budget.get().usage = UsageStats(input_tokens=10, total_tokens=10)
-            return json.dumps({"matches": [{"id": book["id"], "parameters": {}}]})
-    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
-        "name": "budget_status", "callable": action, "execution_mode": "async",
-        "parameters": {"type": "object", "properties": {}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=10)
-    async def collect():
-        return [event async for event in loop.run("see budget test status", "semantic-budget", system_prompt="")]
-    try:
-        events = asyncio.run(collect())
-    finally:
-        loop.shutdown()
-        store.delete(book["id"])
-    assert not called
-    assert not any(event.get("event") == "playbook_start" for event in events)
-    assert any(event.get("data", {}).get("reason_code") == "token_budget_exhausted" for event in events)
-
-
 def test_ambiguous_exact_playbooks_never_call_semantic_router():
     from app.agent.database import get_db
     from app.agent.playbooks import PlaybookStore
@@ -1144,46 +1109,7 @@ def test_durable_run_factory_waits_for_conversation_lock():
     assert all(result[-1]["data"]["status"] == "complete" for result in results)
 
 
-def test_turn_warns_then_pauses_at_its_token_limit():
-    from app.agent.observability.recorder import UsageStats
-
-    class TokenHungryLLM:
-        calls = 0
-
-        async def chat_with_tools(self, messages, tools, **kwargs):
-            self.calls += 1
-            usage = UsageStats(input_tokens=300, output_tokens=100, total_tokens=400)
-            if not tools:
-                return LLMResponse(content="Inspected three times; paused at the token limit.",
-                                   tool_calls=[], finish_reason="stop", usage=usage)
-            return LLMResponse(content="", tool_calls=[ToolCallRequest(
-                call_id=f"inspect-{self.calls}", tool_name="inspect", arguments={"step": self.calls})],
-                finish_reason="tool_calls", usage=usage)
-
-    llm = TokenHungryLLM()
-    loop = TurnLoop(llm_client=llm, registry=ToolRegistry([{
-        "name": "inspect", "callable": lambda step: f"step {step}",
-        "parameters": {"type": "object", "properties": {"step": {"type": "integer"}}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=1000)
-
-    async def collect():
-        return [event async for event in loop.run("inspect repeatedly", "token-limit", system_prompt="")]
-
-    try:
-        events = asyncio.run(collect())
-    finally:
-        loop.shutdown()
-    warnings = [event for event in events if event["event"] == "progress" and "token limit" in event["data"]["content"]]
-    assert [warning["data"]["content"] for warning in warnings] == [
-        "This task has used 800 of its 1,000-token limit and will pause when it reaches it."
-    ]
-    # Three tool rounds reach 1,200 tokens; the fourth round is replaced by a tool-less wrap-up.
-    assert llm.calls == 4
-    assert events[-1]["data"]["status"] == "paused"
-    assert events[-1]["data"]["summary"] == "Inspected three times; paused at the token limit."
-
-
-def test_turn_without_a_token_limit_runs_to_its_answer():
+def test_turn_runs_to_its_answer_however_many_tokens_it_uses():
     from app.agent.observability.recorder import UsageStats
 
     class LLM:
@@ -1201,7 +1127,7 @@ def test_turn_without_a_token_limit_runs_to_its_answer():
 
     loop = TurnLoop(llm_client=LLM(), registry=ToolRegistry([{
         "name": "inspect", "callable": lambda: "ok", "parameters": {"type": "object", "properties": {}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=0)
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
 
     async def collect():
         return [event async for event in loop.run("inspect", "no-token-limit", system_prompt="")]

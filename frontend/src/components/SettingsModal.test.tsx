@@ -565,18 +565,6 @@ describe('SettingsModal', () => {
     expect(await screen.findByText('No skills added yet. Ask Monaw to create one, and it will appear here.')).toBeInTheDocument()
   })
 
-  it('saves the token limit per message from the Model page', async () => {
-    render(<SettingsModal onClose={() => {}} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Tokens per message' }))
-    fireEvent.click(screen.getByRole('option', { name: 'No limit' }))
-    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
-
-    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-      llm: expect.objectContaining({ max_tokens_per_turn: 0 }),
-    })))
-  })
-
   it('shows which saved API key voice input uses', async () => {
     render(<SettingsModal onClose={() => {}} />)
 

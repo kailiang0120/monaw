@@ -31,8 +31,7 @@ class ModelUsageBudget:
         output_limit = min(output_cap, remaining - input_tokens)
         if output_limit < minimum_output:
             raise TokenBudgetExceeded(
-                "Paused: the next model request does not fit within the remaining token budget. "
-                "Continue with a new turn or increase the limit in Settings."
+                "The next model request does not fit within the remaining token budget of this background job."
             )
         reservation = input_tokens + output_limit
         self.reserved += reservation

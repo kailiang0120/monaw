@@ -122,8 +122,6 @@ class TurnLoop:
     # tool call was blocked or repeated, or after this many guard blocks in all.
     STUCK_ROUNDS_LIMIT = 3
     GUARD_BLOCKS_LIMIT = 10
-    # Share of max_tokens_per_turn at which the user is told the task will pause.
-    TOKEN_WARNING_FRACTION = 0.8
 
     def __init__(
         self,
@@ -136,7 +134,6 @@ class TurnLoop:
         max_llm_call_seconds: float = 600.0,
         observability: ObservabilityPort | None = None,
         max_parallel_tool_calls: int = 4,
-        max_tokens_per_turn: int = 0,
     ) -> None:
         self.llm_client = llm_client
         self.registry = registry
@@ -148,8 +145,6 @@ class TurnLoop:
         self.max_turn_seconds = max_turn_seconds
         self.max_llm_call_seconds = max_llm_call_seconds
         self.max_parallel_tool_calls = max(1, int(max_parallel_tool_calls))
-        # Model tokens (input and output, as providers report them) per turn; 0 is no limit.
-        self.max_tokens_per_turn = max(0, int(max_tokens_per_turn))
         self.executor = ToolExecutor()
         self.max_identical_calls = 2
         self.execution_gate = ExecutionGateService(executor=self.executor)
@@ -235,7 +230,7 @@ class TurnLoop:
         turn_thinking_parts: list[str] = []
         persisted_user_ids: list[int] = []
         obs_usage_total = UsageStats()
-        model_budget = ModelUsageBudget(self.max_tokens_per_turn) if isinstance(self.llm_client, LLMClient) else None
+        model_budget = ModelUsageBudget() if isinstance(self.llm_client, LLMClient) else None
         usage_token = current_model_budget.set(model_budget)
 
         def _turn_usage() -> UsageStats:
@@ -621,7 +616,6 @@ class TurnLoop:
             stop_requested = False
             # Pause notices wait until the wrap-up call has had its chance to answer.
             pause_error_event: dict | None = None
-            token_warning_sent = False
             rounds = itertools.count() if budget.max_iterations is None else range(self._max_iterations or budget.max_iterations)
             # Exact intent matches may skip model inference only when the recipe has
             # no unresolved parameters. Every step still uses this TurnLoop's normal
@@ -650,8 +644,7 @@ class TurnLoop:
                     if book is None and not ambiguous:
                         if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
                             book = await match_playbook_semantically(message, store, self.llm_client)
-                            if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested
-                                    or (self.max_tokens_per_turn and _turn_usage().total_tokens >= self.max_tokens_per_turn)):
+                            if _apply_steering() or lifecycle.pause_requested or lifecycle.review_requested:
                                 book = None
                 except Exception:
                     # A lookup problem is safe to ignore because no replay has started.
@@ -765,45 +758,6 @@ class TurnLoop:
                     break
                 if _apply_steering():
                     response_policy.steered()
-                token_limit = self.max_tokens_per_turn
-                tokens_used = _turn_usage().total_tokens
-                if token_limit and tokens_used >= token_limit:
-                    final_text = (
-                        f"Paused: this task used {tokens_used:,} tokens, over its limit of {token_limit:,}. "
-                        "Continue to resume, or change the limit in Settings > Model."
-                    )
-                    budget_exhausted = True
-                    incomplete_reason_code = "token_budget_exhausted"
-                    logger.warning(
-                        "turn_loop paused: token budget exhausted conversation_id=%s limit=%s used=%s",
-                        conversation_id,
-                        token_limit,
-                        tokens_used,
-                    )
-                    pause_error_event = {
-                        "event": "error",
-                        "data": {
-                            "code": incomplete_reason_code,
-                            "message": final_text,
-                            "limit": token_limit,
-                            "consumed": tokens_used,
-                        },
-                    }
-                    _obs_event(
-                        "guardrail_triggered",
-                        level="warning",
-                        status="error",
-                        error_code=incomplete_reason_code,
-                        error_message=final_text,
-                        metadata={"token_limit": token_limit, "tokens_used": tokens_used},
-                    )
-                    break
-                if token_limit and not token_warning_sent and tokens_used >= token_limit * self.TOKEN_WARNING_FRACTION:
-                    token_warning_sent = True
-                    _put({"event": "progress", "data": {"content": (
-                        f"This task has used {tokens_used:,} of its {token_limit:,}-token limit "
-                        "and will pause when it reaches it."
-                    )}})
                 if not budget.consume():
                     final_text = "Iteration budget exhausted."
                     budget_exhausted = True
@@ -857,8 +811,7 @@ class TurnLoop:
                         turn_thinking_parts.append(model_runner.reasoning_text)
                     if streamed_answer_text.strip():
                         final_text += f"\n\nPartial response:\n{streamed_answer_text.strip()}"
-                    budget_exhausted = exc.reason_code == "token_budget_exhausted"
-                    terminal_error = not budget_exhausted
+                    terminal_error = True
                     incomplete_reason_code = exc.reason_code
                     _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
                     break

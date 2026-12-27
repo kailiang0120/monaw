@@ -15,10 +15,6 @@ MODEL_NAME_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$"
 # Local servers name models freely; llama.cpp uses a file path unless given an alias.
 LOCAL_MODEL_NAME_PATTERN = r"^[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]{0,198}[^\s\x00-\x1f\x7f])?$"
 
-# Model tokens one chat message may use before the task pauses for the user.
-DEFAULT_MAX_TOKENS_PER_TURN = 5_000_000
-
-
 def model_name_pattern(provider: str) -> str:
     return LOCAL_MODEL_NAME_PATTERN if is_local_provider(provider) else MODEL_NAME_PATTERN
 

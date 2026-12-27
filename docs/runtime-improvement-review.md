@@ -91,28 +91,20 @@ heuristic, not an authorization decision or a general language classifier.
 
 ## Usage and delivery limits
 
-When a turn has a token limit, API requests reserve estimated input plus up to
-16,384 output tokens, capped by the remaining allowance and provider capability.
-Unknown OpenAI models use a conservative 4,096 allowance; Gemini falls back to
-8,192 when its model metadata cannot be read within three seconds. Successful
-metadata is cached per client/model for ten minutes; failures for one minute.
-A request that cannot fit pauses the turn before generation. Successful responses
-settle the reservation using reported usage. Missing usage increments
-`estimated_requests` in trace metadata. Failed attempts and responses with
-unreported hidden reasoning retain their entire reserved output allowance;
-other completed responses use the visible-output estimate. This can deliberately
-pause a limited turn early after a provider outage.
-Input estimates and provider billing can differ; this is a runtime guardrail,
-not a billing guarantee. ChatGPT account requests do not support the API output
-cap and can exceed the reserved allowance in one request; subsequent requests
-still stop when the budget is exhausted. Account usage remains classified
-separately from API charges.
+Chat turns have no total token limit. A background memory-learning job does: its API
+requests reserve estimated input plus up to 16,384 output tokens, capped by the
+remaining allowance and provider capability. Unknown OpenAI models use a conservative
+4,096 allowance; Gemini falls back to 8,192 when its model metadata cannot be read
+within three seconds. Missing usage increments `estimated_requests` in trace metadata.
+Failed attempts and responses with unreported hidden reasoning count their entire
+output allowance. Input estimates and provider billing can differ; this is a runtime
+guardrail, not a billing guarantee. Replies from local models stay within the context
+their server loaded.
 
 Automatic compaction belongs to the main turn's ledger. Manual `/compact` and
 background learning have separate observability records. Background learning is
 limited to two concurrent jobs per memory store, 60 seconds, and at most 32,768
-tokens from the remaining parent allowance (or that fixed allowance when the
-turn is unlimited). It is skipped when no allowance or worker slot remains.
+tokens. It is skipped when no worker slot remains.
 
 Notification delivery is at least once. A crash between Telegram accepting a
 chunk and SQLite saving its acknowledgement can duplicate that chunk. The

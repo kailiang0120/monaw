@@ -396,7 +396,6 @@ async def evaluate_case(case, root, *, provider="fixture", model="", api_key="")
             max_iterations=24,
             max_turn_seconds=180,
             max_llm_call_seconds=60,
-            max_tokens_per_turn=180_000,
         )
         paused = False
         try:
