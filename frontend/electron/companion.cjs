@@ -4,6 +4,8 @@
 const path = require('node:path')
 const { windowOpenTarget } = require('./navigation-policy')
 
+const MAX_CHAT_HEIGHT = 600
+
 function clampBounds(bounds, workArea) {
   const width = Math.min(bounds.width, workArea.width)
   const height = Math.min(bounds.height, workArea.height)
@@ -18,11 +20,13 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
   let window = null
   let tray = null
   let expanded = false
+  let chatHeight = MAX_CHAT_HEIGHT // the page asks for only what it shows, so no unseen area takes clicks
   let capturing = false
   let opening = null
+  let drag = null
   let visibilityRevision = 0
   const alive = () => window && !window.isDestroyed()
-  const dimensions = () => expanded ? { width: 380, height: 600 } : { width: 116, height: 140 }
+  const dimensions = () => expanded ? { width: 380, height: chatHeight } : { width: 116, height: 140 }
   function resize() {
     if (!alive()) return
     const old = window.getBounds()
@@ -30,7 +34,20 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     const area = screen.getDisplayMatching(old).workArea
     window.setBounds(clampBounds({ ...next, x: old.x + old.width - next.width, y: old.y + old.height - next.height }, area))
   }
-  function hide() { visibilityRevision++; if (alive()) { window.webContents.send('companion:hidden'); window.hide() } }
+  function hide() { visibilityRevision++; drag = null; if (alive()) { window.webContents.send('companion:hidden'); window.hide() } }
+  // The page only says when a drag starts, moves and ends. The position comes from the real
+  // cursor, so the window stays under it on screens with different scaling.
+  function move(phase) {
+    if (phase === 'end') { drag = null; return }
+    const cursor = screen.getCursorScreenPoint()
+    if (phase === 'start') {
+      const { x, y } = window.getBounds()
+      drag = { x: cursor.x - x, y: cursor.y - y }
+    } else if (drag) {
+      window.setBounds(clampBounds({ ...dimensions(), x: cursor.x - drag.x, y: cursor.y - drag.y },
+        screen.getDisplayNearestPoint(cursor).workArea))
+    }
+  }
   // Closing the mascot ends companion mode: bring the main window back first, then
   // put the mascot away. Quitting Monaw is a separate, explicit action (`quit`).
   function close() { showMain(''); hide() }
@@ -103,10 +120,15 @@ function createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray
     installTray(); await show(); if (alive() && window.isVisible()) hideMain(); return true
   })
   ipcMain.handle('companion:close', event => { companionSender(event); close(); return true })
-  ipcMain.handle('companion:expand', (event, value) => {
+  ipcMain.handle('companion:expand', (event, value, height = MAX_CHAT_HEIGHT) => {
     companionSender(event)
-    if (typeof value !== 'boolean') throw new Error('Invalid companion size')
-    expanded = value; resize(); return true
+    if (typeof value !== 'boolean' || !Number.isInteger(height) || height < 200 || height > MAX_CHAT_HEIGHT) throw new Error('Invalid companion size')
+    expanded = value; chatHeight = height; resize(); return true
+  })
+  ipcMain.handle('companion:move', (event, phase) => {
+    companionSender(event)
+    if (!['start', 'move', 'end'].includes(phase)) throw new Error('Invalid companion move')
+    move(phase); return true
   })
   ipcMain.handle('companion:open-main', (event, conversationId = '') => {
     companionSender(event)

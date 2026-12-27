@@ -1,12 +1,14 @@
 # Mascot companion
 
-The companion keeps Monaw available as a small mascot above your other windows. Click **Open mascot companion** (the mascot icon in the top app bar) to enter companion mode. Drag the handle above the mascot to move it. Click the mascot to open or collapse its chat bubble.
+The companion keeps Monaw available as a small mascot above your other windows. Click **Open mascot companion** (the mascot icon in the top app bar) to enter companion mode. Drag the mascot itself to move it, or click it to open or collapse its chat. The **×** beside it closes the mascot and returns to Monaw.
 
 ## Ask for help
 
+The chat opens out of the mascot and folds back into it. It starts with only a message box; the conversation, its status and **New companion chat** appear once you have sent something. When Windows is set to reduce motion, it opens and closes at once.
+
 Type a question and press **Send**, or press Enter. Shift+Enter inserts a new line. The companion uses the same selected model, default workspace, permissions, and task runtime as the full application. A model connection must already be configured in Monaw.
 
-**Help with this screen** opens a display selector that names the model and whether it runs on this computer or in the cloud. If that model cannot read pictures, or its server is offline, Monaw says so before taking anything. It never switches to another model by itself.
+**Help with this screen** (the monitor icon) opens a display selector that names the model and whether it runs on this computer or in the cloud. If that model cannot read pictures, or its server is offline, Monaw says so before taking anything. It never switches to another model by itself.
 
 Choose a display, then **Take snapshot**. Nothing is uploaded at this point. The preview is the exact picture that would be sent. Check it for private information; a snapshot shows one moment, so take another when the screen changes.
 
@@ -53,13 +55,23 @@ The close button beside the mascot closes only the mascot and returns to the ful
 
 The tray menu keeps the other actions separate: **Open Monaw** shows the full window, **Hide companion** hides the mascot without opening the full window, and **Quit Monaw** stops the application.
 
-Once companion mode is enabled, closing the full window hides that window and keeps Monaw running. Use **Quit Monaw** in the tray menu to stop the application and its backend. The ordinary close-to-quit behavior is retained until companion mode has been enabled in that application session.
+**Settings → Appearance → When you close the window** decides what closing the full window does:
+
+| Choice | What happens |
+| --- | --- |
+| **Automatic** (default) | Quits Monaw. Once you have used the mascot since starting Monaw, the window hides to the tray instead and Monaw keeps running. |
+| **Ask every time** | Asks whether to minimize or quit. **Remember my choice** saves the answer as this setting. |
+| **Minimize** | Minimizes to the taskbar. Monaw and its tasks keep running. |
+| **Quit Monaw** | Stops Monaw and its tasks, also after you have used the mascot. |
+
+**Quit Monaw** in the tray menu always stops the application and its backend. The setting is saved on this computer by the desktop app.
 
 The mascot remains within a display's usable area when opening or collapsing its bubble, and is repositioned if a display is removed. Screen capture can fail when the OS denies screen-recording access or the selected display disconnects; the companion restores itself and displays the failure.
 
 ## Development and validation
 
 - `frontend/electron/companion.cjs` owns the window, tray, display selection, capture, and validated IPC handlers.
+- `frontend/electron/close-behavior.cjs` decides what closing the full window does, and `genie.ts` draws the opening and closing motion.
 - `frontend/src/features/companion/Companion.tsx` owns the compact chat and unsent snapshot preview; `snapshotPicture.ts` makes the picture that is sent. `backend/app/agent/image_budget.py` limits every image again before a model request. It uses the existing authenticated uploads, chat stream, and Stop APIs.
 - The preload exposes fixed companion operations. IPC validates both renderer identity and the companion window for capture operations. No filesystem paths, arbitrary capture options, or continuous capture streams are exposed.
 - Electron unit tests cover window bounds, tray recovery, sender checks, failed captures, overlapping requests, and hiding during capture. Renderer tests cover delayed uploads, removal, duplicate-send prevention, stop confirmation, and task handoff.

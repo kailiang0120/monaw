@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import idle from '../../assets/mascots/idle.webp'
 import thinking from '../../assets/mascots/thinking.webp'
 import still from '../../assets/mascots/mascot.png'
@@ -8,6 +8,7 @@ import { createConversation, deleteConversation } from '../../lib/api/conversati
 import { destinationLabel, fetchScreenDestination, type ScreenDestination } from '../../lib/api/screen'
 import { discardUpload, uploadAttachment } from '../../lib/api/uploads'
 import type { UploadedAttachment } from '../../lib/api/types'
+import { genieFinished, motionAllowed, moveGenie } from './genie'
 import { SnapshotReview } from './SnapshotReview'
 import { renderPicture, type Area, type Picture } from './snapshotPicture'
 import { fetchChatRuns, newRunId, stopChatRun } from '../../lib/api/steering'
@@ -16,6 +17,7 @@ import './companion.css'
 
 type Snapshot = { dataUrl: string; displayId: string; capturedAt: string; hiddenWindows: number | null }
 type Line = { role: 'user' | 'assistant' | 'notice'; text: string }
+const FULL_HEIGHT = 600 // the window with a conversation; before that it is only as tall as its content
 const api = () => window.electronAPI
 const errorText = (e: unknown) => e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']*': (Error: )?/, '') : String(e)
 
@@ -26,6 +28,8 @@ function hiddenWindowsText(count: number | null) {
 }
 
 export default function Companion() {
+  // `open` is what the user asked for; `expanded` lasts until the closing motion has ended.
+  const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [draft, setDraft] = useState('')
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -43,15 +47,22 @@ export default function Companion() {
   const [capturing, setCapturing] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [status, setStatus] = useState('Here when you need me')
+  const [status, setStatus] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [conversationId, setConversationId] = useState<string | null>(null)
   const [needsAttention, setNeedsAttention] = useState(false)
   const cancelStream = useRef<(() => void) | null>(null)
   const currentRun = useRef('')
+  const press = useRef<{ x: number; y: number; dragged: boolean } | null>(null)
   const sending = useRef(false)
   // Counts how often the screen was forgotten, so a message still on its way cannot bring its picture back.
   const forgotten = useRef(0)
+  const wanted = useRef(false)
+  const motion = useRef<Animation | null>(null)
+  const windowHeight = useRef(300)
+  const root = useRef<HTMLElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  const mascot = useRef<HTMLButtonElement>(null)
   const transcript = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   const reviewDialog = useRef<HTMLDialogElement>(null)
@@ -62,6 +73,37 @@ export default function Companion() {
     return () => { document.body.classList.remove('companion-body'); cancelStream.current?.(); unsubscribe?.() }
   }, [])
   const sharing = displays.length > 0 || snapshot !== null
+  const chatting = lines.length > 0
+  const fitWindow = useCallback(() => {
+    if (!wanted.current || !panel.current || !root.current) return
+    const { offsetTop, offsetHeight } = panel.current
+    // Layout sizes, because they ignore the motion: the panel, the mascot below it and the margin above.
+    const needed = chatting ? FULL_HEIGHT : offsetHeight + (root.current.offsetHeight - offsetTop - offsetHeight) + 8
+    const height = Math.min(FULL_HEIGHT, Math.max(200, Math.ceil(needed)))
+    if (!offsetHeight || height === windowHeight.current) return
+    windowHeight.current = height
+    void api()?.expandCompanion?.(true, height).catch(() => {})
+  }, [chatting])
+  useLayoutEffect(() => {
+    if (!expanded || !panel.current || !mascot.current) return
+    motion.current = moveGenie(panel.current, mascot.current, wanted.current, null)
+    void settleMotion()
+  }, [expanded])
+  const wasChatting = useRef(false)
+  useLayoutEffect(() => {
+    if (!expanded || !panel.current) return
+    const before = panel.current.offsetHeight
+    fitWindow()
+    // The first message makes room for the conversation; the panel grows into it instead of jumping.
+    if (chatting && !wasChatting.current && !motion.current && motionAllowed(panel.current)) {
+      panel.current.animate([{ maxHeight: `${before}px` }, { maxHeight: `${FULL_HEIGHT}px` }], { duration: 260, easing: 'ease-out' })
+    }
+    wasChatting.current = chatting
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(fitWindow)
+    observer.observe(panel.current)
+    return () => observer.disconnect()
+  }, [expanded, chatting, fitWindow])
   useEffect(() => {
     if (!sharing) return
     // The model may have been changed in the main window meanwhile.
@@ -90,14 +132,58 @@ export default function Companion() {
     try { setDestination(await fetchScreenDestination()); setDestinationError('') }
     catch (e) { setDestination(null); setDestinationError(errorText(e)) }
   }
-  async function toggle(open: boolean) {
-    try {
-      await api()?.expandCompanion?.(open)
-      setExpanded(open)
-      if (!open) forgetScreen()
-      else setTimeout(() => input.current?.focus(), 0)
-    } catch (e) { setError(errorText(e)) }
+  /** Waits for the motion and clears it, unless it ended closed: then the panel stays unseen until it is removed. */
+  async function settleMotion() {
+    const running = motion.current
+    if (!running) return
+    await genieFinished(running)
+    if (motion.current !== running || !wanted.current) return
+    running.cancel()
+    motion.current = null
   }
+  async function toggle(next: boolean) {
+    wanted.current = next
+    setOpen(next)
+    try {
+      if (!next) {
+        if (panel.current && mascot.current) motion.current = moveGenie(panel.current, mascot.current, false, motion.current)
+        await settleMotion()
+        if (wanted.current) return // opened again meanwhile
+        await api()?.expandCompanion?.(false)
+        if (wanted.current) return
+        motion.current = null
+        setExpanded(false)
+        forgetScreen()
+        return
+      }
+      if (expanded && motion.current && panel.current && mascot.current) {
+        moveGenie(panel.current, mascot.current, true, motion.current)
+        void settleMotion()
+      }
+      if (chatting) windowHeight.current = FULL_HEIGHT
+      await api()?.expandCompanion?.(true, windowHeight.current)
+      // The panel is measured when it appears, so its window must have its new size by then.
+      if (window.innerWidth < 200) await new Promise(resolve => { window.addEventListener('resize', resolve, { once: true }); setTimeout(resolve, 200) })
+      if (!wanted.current) return
+      setExpanded(true)
+      setTimeout(() => input.current?.focus(), 0)
+    } catch (e) {
+      motion.current?.cancel()
+      motion.current = null
+      wanted.current = expanded
+      setOpen(expanded)
+      setError(errorText(e))
+    }
+  }
+  // Press and move to drag the mascot; a press that stays put is a click.
+  function movePress(event: PointerEvent<HTMLButtonElement>) {
+    const from = press.current
+    if (!from || !(event.buttons & 1)) return
+    if (!from.dragged && Math.hypot(event.screenX - from.x, event.screenY - from.y) < 5) return
+    from.dragged = true
+    void api()?.moveCompanion?.('move').catch(() => {})
+  }
+  function endPress() { void api()?.moveCompanion?.('end').catch(() => {}) }
   async function chooseScreen() {
     setError(''); setDestination(null)
     try {
@@ -180,7 +266,7 @@ export default function Companion() {
           // The saved reply already explains the problem, so do not say it twice.
           setError(current => current && data.summary?.includes(current) ? '' : current)
           setBusy(false); sending.current = false; currentRun.current = ''
-          setStatus(data.status === 'paused' ? 'Paused · continue in Monaw' : data.status === 'error' ? 'Needs attention in Monaw' : 'Here when you need me')
+          setStatus(data.status === 'paused' ? 'Paused · continue in Monaw' : data.status === 'error' ? 'Needs attention in Monaw' : '')
           if (data.status === 'paused' || data.status === 'error') setNeedsAttention(true)
         },
         onError: reason => {
@@ -228,16 +314,18 @@ export default function Companion() {
     : <p className="companion-destination" role="status">{destination ? <>Goes to <strong>{destinationLabel(destination)}</strong></> : 'Checking your model…'}</p>
   const ready = Boolean(destination && !destination.problem)
   const canSend = Boolean(draft.trim()) && !busy && !capturing && (!snapshot || (ready && Boolean(picture)))
-  return <main className={`companion ${expanded ? 'companion--expanded' : ''}`}>
-    {expanded && <section className="companion-panel" aria-label="Monaw companion chat">
+  function newChat() {
+    setConversationId(null); setLines([]); forgetScreen(); setDraft(''); setError(''); setNeedsAttention(false); setStatus('')
+  }
+  return <main ref={root} className={`companion ${expanded ? 'companion--expanded' : ''}`}>
+    {expanded && <section ref={panel} className={`companion-panel ${chatting ? 'companion-panel--chat' : ''} ${open ? '' : 'companion-panel--closing'}`} aria-label="Monaw companion chat">
       <header className="companion-header">
-        <div><strong>Monaw</strong><span>Right here, with you.</span></div>
+        <div><strong>Monaw</strong><span role="status">{status}</span></div>
+        {chatting && <button type="button" className="companion-icon-btn" disabled={busy || capturing} onClick={newChat} aria-label="New companion chat" title="New chat"><Icon name="add" size={16} /></button>}
         <button type="button" className="companion-icon-btn" aria-label="Open full Monaw" title="Open full Monaw" onClick={openMain}><Icon name="external" size={16} /></button>
-        <button type="button" className="companion-icon-btn" aria-label="Collapse companion" onClick={() => void toggle(false)}><Icon name="minus" size={16} /></button>
+        <button type="button" className="companion-icon-btn" aria-label="Collapse companion" title="Collapse" onClick={() => void toggle(false)}><Icon name="minus" size={16} /></button>
       </header>
-      <div className="companion-privacy"><span />No background screen recording</div>
       <div ref={transcript} className={`companion-transcript ${sharing ? 'companion-transcript--sharing' : ''}`} role="log" aria-label="Conversation">
-        {!lines.length && <div className="companion-welcome"><p>A little help,<br />right when you need it.</p><span>Ask a question, or share a snapshot of what you’re working on.</span></div>}
         {lines.map((line, i) => <div key={i} className={`companion-line companion-line--${line.role}`}>{line.text}</div>)}
       </div>
       {needsAttention && <button type="button" className="companion-attention" onClick={openMain}>Continue this task in Monaw <Icon name="external" size={14} /></button>}
@@ -246,15 +334,15 @@ export default function Companion() {
       {displays.length > 0 && <div className="companion-screen-picker">
         <label>Screen to share<select aria-label="Screen to share" value={displayId} onChange={e => setDisplayId(e.target.value)}>{displays.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
         {destinationNote}
-        <p>Takes one picture for you to review. Monaw hides the password managers and terminals it recognizes.</p>
+        <p>Takes one picture for you to review. Monaw hides the password managers and terminals it recognizes, and never records in the background.</p>
         <div><button type="button" className="companion-text-btn" onClick={() => void capture()} disabled={capturing || busy || !ready}>{capturing ? 'Capturing…' : 'Take snapshot'}</button><button type="button" className="companion-text-btn" onClick={() => setDisplays([])} disabled={capturing}>Cancel</button></div>
       </div>}
       {snapshot && <figure className="companion-snapshot"><button type="button" className="companion-snapshot-preview" aria-label="Review snapshot at full size" onClick={() => reviewDialog.current?.showModal()}><img src={picture?.dataUrl ?? snapshot.dataUrl} alt="Screen snapshot to review before sending" /></button><figcaption>{ready && destinationNote}<p>Not sent yet. {hiddenWindowsText(snapshot.hiddenWindows)}</p></figcaption>
         <div className="companion-picture"><p>{picture ? `${area ? 'Part of the screen' : 'Whole screen'}, sent at ${picture.width} × ${picture.height}.${picture.readable ? '' : ' Small text may be unreadable: choose an area, or make it sharper.'}` : 'Preparing the picture…'}</p>
           <div><button type="button" className="companion-text-btn" disabled={busy} onClick={() => reviewDialog.current?.showModal()}>Choose an area</button>
-            <label><input type="checkbox" checked={sharp} disabled={busy} onChange={e => setSharp(e.target.checked)} />Sharper · may use more tokens</label></div></div>
+            <label><input type="checkbox" className="check-box" checked={sharp} disabled={busy} onChange={e => setSharp(e.target.checked)} />Sharper · may use more tokens</label></div></div>
         {!ready && destinationNote}
-        {ready && <label className="companion-allow"><input type="checkbox" checked={allowTools && destination!.tools} disabled={busy || !destination!.tools} onChange={e => setAllowTools(e.target.checked)} />
+        {ready && <label className="companion-allow"><input type="checkbox" className="check-box" checked={allowTools && destination!.tools} disabled={busy || !destination!.tools} onChange={e => setAllowTools(e.target.checked)} />
           <span>Let Monaw use tools for this request<small>{!destination!.tools ? 'This model can only chat.' : allowTools ? 'Your approval settings still apply.' : 'Off: Monaw only looks at the snapshot and answers.'}</small></span></label>}
         <button type="button" className="companion-icon-btn" aria-label="Remove screen snapshot" disabled={busy} onClick={() => showSnapshot(null)}><Icon name="close" size={14} /></button></figure>}
       </div>}
@@ -266,20 +354,26 @@ export default function Companion() {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send() }
           }} />
         <div className="companion-composer-actions">
-          <button type="button" className="companion-text-btn" onClick={() => void chooseScreen()} disabled={busy || capturing}><Icon name="desktop" size={14} />Help with this screen</button>
+          <button type="button" className="companion-icon-btn" aria-label="Help with this screen" title="Help with this screen" onClick={() => void chooseScreen()} disabled={busy || capturing}><Icon name="desktop" size={16} /></button>
           {busy ? <button type="button" className="companion-send" aria-label="Stop task" onClick={() => void stop()}><Icon name="stop" size={14} /></button>
             : <button type="submit" className="companion-send" aria-label="Send message" disabled={!canSend}><Icon name="arrow-up" size={16} /></button>}
         </div>
       </form>
-      <footer className="companion-panel-footer"><span role="status">{status}</span><button type="button" className="companion-icon-btn" disabled={busy || capturing} onClick={() => { setConversationId(null); setLines([]); forgetScreen(); setDraft(''); setError(''); setNeedsAttention(false); setStatus('Here when you need me') }} aria-label="New companion chat"><Icon name="add" size={14} /></button></footer>
     </section>}
     <div className="companion-dock">
-      <div className="companion-drag" title="Drag to move" aria-hidden="true"><Icon name="drag" size={16} /></div>
-      <button type="button" className="companion-mascot" aria-label={expanded ? 'Collapse Monaw companion' : 'Talk to Monaw'} onClick={() => void toggle(!expanded)}>
+      <button ref={mascot} type="button" className="companion-mascot" aria-label={open ? 'Collapse Monaw companion' : 'Talk to Monaw'} title="Drag to move"
+        onPointerDown={e => {
+          if (e.button !== 0) return
+          press.current = { x: e.screenX, y: e.screenY, dragged: false }
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          void api()?.moveCompanion?.('start').catch(() => {})
+        }}
+        onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={() => { press.current = null; endPress() }}
+        onClick={() => { const dragged = press.current?.dragged; press.current = null; if (!dragged) void toggle(!wanted.current) }}>
         <picture><source media="(prefers-reduced-motion: reduce)" srcSet={still} /><img src={busy ? thinking : idle} alt="" draggable={false} /></picture>
         <span className={`companion-dot ${busy ? 'companion-dot--busy' : ''}`} />
       </button>
-      <button type="button" className="companion-hide companion-icon-btn" aria-label="Close companion and return to Monaw" title="Close and return to Monaw" onClick={() => { forgetScreen(); void api()?.closeCompanion?.().catch(e => setError(errorText(e))) }}><Icon name="close" size={12} /></button>
+      <button type="button" className="companion-hide" aria-label="Close companion and return to Monaw" title="Close and return to Monaw" onClick={() => { forgetScreen(); void api()?.closeCompanion?.().catch(e => setError(errorText(e))) }}><Icon name="close" size={16} /></button>
     </div>
   </main>
 }

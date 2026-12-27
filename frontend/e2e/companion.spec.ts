@@ -173,6 +173,21 @@ test('closing the mascot returns to the main window as it was, and only Quit sto
     expect((await desktop.api('/api/settings')).status).toBe(200)
   }
   await expect.poll(async () => (await windows()).main?.visible).toBe(false)
+  await screenshotThemes(companion, 'mascot')
+
+  // Dragging the mascot moves its window and does not open the chat. The test sets the cursor position itself.
+  const start = (await windows()).mascot!.bounds
+  const cursor = (x: number, y: number) => app.evaluate(({ screen }, point) => { screen.getCursorScreenPoint = () => point }, { x, y })
+  // It starts in the outer corner, because every part of the mascot must take hold.
+  await cursor(start.x + 13, start.y + 35)
+  await companion.mouse.move(13, 35)
+  await companion.mouse.down()
+  await cursor(start.x - 187, start.y - 65)
+  await companion.mouse.move(33, 45, { steps: 3 })
+  await companion.mouse.up()
+  await expect.poll(async () => (await windows()).mascot?.bounds).toEqual({ ...start, x: start.x - 200, y: start.y - 100 })
+  await expect(companion.getByRole('button', { name: 'Talk to Monaw' })).toBeVisible()
+
   await closeButton.click()
   await expect.poll(async () => (await windows()).main?.visible).toBe(true)
 

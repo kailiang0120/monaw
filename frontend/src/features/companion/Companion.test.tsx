@@ -39,6 +39,7 @@ describe('companion', () => {
       isElectron: true, backendBaseUrl: '', getControlSession: vi.fn(),
       credentialStatus: vi.fn(), setCredential: vi.fn(), deleteCredential: vi.fn(), applyStoredCredentials: vi.fn(), changeMcpCredential: vi.fn(),
       expandCompanion: vi.fn().mockResolvedValue(true), closeCompanion: vi.fn().mockResolvedValue(true),
+      moveCompanion: vi.fn().mockResolvedValue(true),
       openMainFromCompanion: vi.fn().mockResolvedValue(true),
       companionDisplays: vi.fn().mockResolvedValue([{ id: '1', label: 'Primary' }, { id: '2', label: 'Secondary' }]),
       captureCompanionScreen: vi.fn().mockResolvedValue({ dataUrl: png, displayId: '1', capturedAt: '2026-12-12T12:00:00Z', hiddenWindows: 1 }),
@@ -54,11 +55,30 @@ describe('companion', () => {
   })
   afterEach(() => { cleanup(); delete window.electronAPI; vi.unstubAllGlobals() })
 
+  it('drags by the mascot itself, and only a press that stays put opens the chat', () => {
+    render(<Companion />)
+    const mascot = screen.getByRole('button', { name: 'Talk to Monaw' })
+    const { moveCompanion, expandCompanion } = window.electronAPI!
+    // jsdom has no PointerEvent, so the coordinates travel on a MouseEvent of the same name.
+    const pointer = (type: string, screenX: number, buttons = 1) =>
+      fireEvent(mascot, new MouseEvent(type, { bubbles: true, screenX, screenY: 100, buttons }))
+    pointer('pointerdown', 100); pointer('pointermove', 140); pointer('pointerup', 140, 0); fireEvent.click(mascot)
+    expect(vi.mocked(moveCompanion!).mock.calls.flat()).toEqual(['start', 'move', 'end'])
+    expect(expandCompanion).not.toHaveBeenCalled()
+    pointer('pointermove', 180, 0) // hovering afterwards moves nothing
+    pointer('pointerdown', 100); pointer('pointermove', 102); pointer('pointerup', 102, 0); fireEvent.click(mascot)
+    expect(vi.mocked(moveCompanion!).mock.calls.flat()).toEqual(['start', 'move', 'end', 'start', 'end'])
+    expect(expandCompanion).toHaveBeenCalledExactlyOnceWith(true, 300)
+  })
+
   it('opens a compact chat without requesting any screen access', async () => {
     await open()
     expect(window.electronAPI?.captureCompanionScreen).not.toHaveBeenCalled()
     expect(window.electronAPI?.companionDisplays).not.toHaveBeenCalled()
-    expect(screen.getByText('No background screen recording')).toBeInTheDocument()
+    // Before a conversation there is only the message box: no introduction, status or history to read.
+    expect(screen.getByRole('region', { name: 'Monaw companion chat' })).toHaveTextContent(/^Monaw$/)
+    expect(screen.getByRole('status')).toBeEmptyDOMElement()
+    expect(screen.queryByRole('button', { name: 'New companion chat' })).not.toBeInTheDocument()
     expect(document.body).toHaveClass('companion-body')
   })
 

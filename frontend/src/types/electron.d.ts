@@ -18,7 +18,8 @@ declare global {
       isCompanion?: boolean
       showCompanion?: () => Promise<boolean>
       closeCompanion?: () => Promise<boolean>
-      expandCompanion?: (expanded: boolean) => Promise<boolean>
+      expandCompanion?: (expanded: boolean, height?: number) => Promise<boolean>
+      moveCompanion?: (phase: 'start' | 'move' | 'end') => Promise<boolean>
       openMainFromCompanion?: (conversationId?: string) => Promise<boolean>
       companionDisplays?: () => Promise<Array<{ id: string; label: string }>>
       captureCompanionScreen?: (displayId: string) => Promise<{ dataUrl: string; displayId: string; capturedAt: string; hiddenWindows: number | null }>

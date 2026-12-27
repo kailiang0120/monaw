@@ -68,6 +68,10 @@ test('opt-in singleton, secure window, resize anchors on negative-coordinate mon
   f.handlers['companion:expand'](f.event(), true)
   assert.equal(w.bounds.width, 380)
   assert.equal(w.bounds.x + w.bounds.width, right)
+  // A shorter chat keeps the mascot where it is: only the top edge moves.
+  const bottom = w.bounds.y + w.bounds.height
+  f.handlers['companion:expand'](f.event(), true, 300)
+  assert.deepEqual([w.bounds.height, w.bounds.y + w.bounds.height, w.bounds.x + w.bounds.width], [300, bottom, right])
   f.handlers['companion:close'](f.event())
   assert.equal(w.visible, false)
   assert.deepEqual(w.sent, ['companion:hidden'])
@@ -102,6 +106,29 @@ test('closing the mascot returns to the main window every time and never quits',
   assert.equal(f.windows.length, 1)
   assert.equal(f.windows[0].destroyed, false)
   assert.throws(() => f.handlers['companion:close']({ trusted: true, sender: { id: 88 } }), /Companion/)
+})
+
+test('the mascot follows the cursor while dragged, across displays and never off screen', async () => {
+  const f = fixture()
+  await f.handlers['companion:show'](f.event())
+  const w = f.windows[0]
+  const move = (phase, x, y) => { f.screen.getCursorScreenPoint = () => ({ x, y }); f.handlers['companion:move'](f.event(), phase) }
+  const { x, y, width, height } = w.bounds
+  move('move', -500, 300) // nothing was pressed yet
+  assert.deepEqual([w.bounds.x, w.bounds.y], [x, y])
+  move('start', x + 50, y + 70)
+  move('move', x - 250, y - 130)
+  assert.deepEqual(w.bounds, { x: x - 300, y: y - 200, width, height })
+  move('move', -2000, -900)
+  assert.deepEqual([w.bounds.x, w.bounds.y], [-1000, 0])
+  f.screen.getDisplayNearestPoint = () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1040 } })
+  move('move', 650, 470)
+  assert.deepEqual(w.bounds, { x: 600, y: 400, width, height })
+  move('end', 650, 470)
+  move('move', 900, 700)
+  assert.deepEqual([w.bounds.x, w.bounds.y], [600, 400])
+  assert.throws(() => f.handlers['companion:move'](f.event(), { x: 1 }), /Invalid/)
+  assert.throws(() => f.handlers['companion:move']({ trusted: true, sender: { id: 88 } }, 'start'), /Companion/)
 })
 
 test('tray keeps hide, return and quit as separate actions', async () => {
@@ -144,6 +171,7 @@ test('capture requires a trusted companion and selected available display; no po
   assert.equal(f.captures(), 1)
   assert.equal(f.windows[0].visible, true)
   assert.throws(() => f.handlers['companion:expand'](f.event(), 'true'), /Invalid/)
+  for (const height of [0, 10_000, 300.5, '300', null]) assert.throws(() => f.handlers['companion:expand'](f.event(), true, height), /Invalid/)
   assert.throws(() => f.handlers['companion:open-main'](f.event(), '../../file'), /Invalid/)
 })
 

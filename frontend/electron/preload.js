@@ -70,9 +70,13 @@ const electronAPI = Object.freeze({
   isCompanion: process.argv.includes('--monaw-companion'),
   showCompanion: () => ipcRenderer.invoke('companion:show'),
   closeCompanion: () => ipcRenderer.invoke('companion:close'),
-  expandCompanion: (expanded) => {
-    if (typeof expanded !== 'boolean') throw new TypeError('Invalid companion size')
-    return ipcRenderer.invoke('companion:expand', expanded)
+  expandCompanion: (expanded, height) => {
+    if (typeof expanded !== 'boolean' || (height !== undefined && !Number.isInteger(height))) throw new TypeError('Invalid companion size')
+    return ipcRenderer.invoke('companion:expand', expanded, height)
+  },
+  moveCompanion: (phase) => {
+    if (!['start', 'move', 'end'].includes(phase)) throw new TypeError('Invalid companion move')
+    return ipcRenderer.invoke('companion:move', phase)
   },
   openMainFromCompanion: (conversationId = '') => ipcRenderer.invoke('companion:open-main', optionalString(conversationId, 'conversation id', 128)),
   companionDisplays: () => ipcRenderer.invoke('companion:displays'),
