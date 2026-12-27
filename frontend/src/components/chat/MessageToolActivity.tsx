@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Icon, Spinner } from '../ui/Icon'
+import { Disclosure } from '../ui/Panel'
 import { BrowserVerificationStatus } from '../BrowserVerificationStatus'
 import { ExecutionEnvironment, runsOnHost } from '../ExecutionEnvironment'
 import { FileChangePreview, type FileChangePreviewData } from '../FileChangePreview'
@@ -7,7 +8,8 @@ import type { ActivityItem, ToolCall } from '../../hooks/useChat'
 import { fetchMessageToolCalls } from '../../lib/api/conversations'
 import type { ExecutionEnvironment as Environment } from '../../lib/api/types'
 import { browserActionOutcome } from '../../lib/browserAction'
-import { isBrowserTool, toolDisplayName } from '../../lib/toolNames'
+import { isBrowserTool, toolPhrase } from '../../lib/toolNames'
+import { toolResultSentence } from '../../lib/toolResult'
 
 export type DisplayActivity =
   | { id: string; type: 'progress'; content: string }
@@ -134,8 +136,8 @@ function toolCallFailure(toolCall: ToolCall): string {
   const field = (name: string) => output.slice(0, 2_000).match(new RegExp(`"${name}"\\s*:\\s*"([a-z_]+)"`))?.[1] ?? ''
   const status = field('status') || String(toolCall.status || '').toLowerCase()
   const reason = field('reason_code')
-  if (reason === 'approval_timed_out') return 'No approval in time for'
-  if (reason === 'approval_unavailable') return 'Could not ask for approval of'
+  if (reason === 'approval_timed_out') return 'No approval in time'
+  if (reason === 'approval_unavailable') return 'Could not ask for approval'
   if (/time(?:d_?)?out/.test(reason) || status === 'timeout') return 'Timed out'
   if (status === 'cancelled') return 'Stopped'
   if (status === 'blocked') return 'Blocked'
@@ -156,6 +158,11 @@ function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatu
   return <Icon name="wrench" className="ui-shrink-0 ui-ink-2" size={13} />
 }
 
+// Text the backend keeps out of chat history, such as commands and file contents.
+const HIDDEN_TEXT = '[OMITTED]'
+const PREVIEW_FIELDS = ['command', 'cmd', 'code', 'url', 'path', 'source', 'query', 'content', 'selector', 'text', 'expression', 'title', 'name', 'app', 'page', 'action']
+
+/** One readable detail of the call. Never raw JSON; that is in the opened row. */
 function toolInputSummary(toolCall: ToolCall): string {
   const raw = toolCall.input || ''
   const browser = isBrowserTool(toolCall.tool)
@@ -166,42 +173,82 @@ function toolInputSummary(toolCall: ToolCall): string {
         // Only a numeric tab ID is safe to include in the folded row.
         return Number.isSafeInteger(parsed.pageId) ? `Tab ${parsed.pageId}` : ''
       }
-      const preview = parsed.command || parsed.cmd || parsed.code || parsed.url || parsed.path || parsed.query || parsed.content || parsed.selector || parsed.text || parsed.action || ''
-      if (typeof preview === 'string' && preview.length > 0) {
-        return preview.replace(/\s+/g, ' ').trim()
-      }
+      const preview = PREVIEW_FIELDS.map((field) => parsed[field])
+        .find((value) => typeof value === 'string' && value.trim() && value !== HIDDEN_TEXT)
+      return preview ? preview.replace(/\s+/g, ' ').trim() : ''
     }
   } catch { /* not JSON */ }
   // Truncated history may contain part of a typed value or a URL with credentials.
-  if (browser) return ''
+  if (browser || /^\s*[{[]/.test(raw) || raw === 'Tool input omitted') return ''
   return raw.length > 180 ? `${raw.slice(0, 177)}...` : raw
 }
 
-function toolCallActivityLabel(toolCall: ToolCall): string {
-  const summary = toolInputSummary(toolCall)
+/** What the call does in plain words, and the detail it acts on. */
+function toolCallActivity(toolCall: ToolCall): { action: string; detail: string } {
+  const detail = toolInputSummary(toolCall)
   const status = toolCallStatus(toolCall)
-  if (toolCall.status === 'interrupted' && toolCall.output === undefined) return `No result for ${toolDisplayName(toolCall.tool)}`
-  if (/^exec(?:_|$)/.test(toolCall.tool) && summary && summary !== '{}') {
-    const verb = status === 'running' ? 'Running' : status === 'error' ? toolCallFailure(toolCall) : 'Ran'
-    return `${verb} ${summary}`
+  // A visible command says more than "a command".
+  const command = /^exec(?:_start)?$/.test(toolCall.tool) && detail !== ''
+  if (toolCall.status === 'interrupted' && toolCall.output === undefined) {
+    return { action: `No result: ${toolPhrase(toolCall.tool, 'action')}`, detail }
   }
-  const verb = status === 'running' ? 'Using' : status === 'error' ? toolCallFailure(toolCall) : 'Used'
-  return `${verb} ${toolDisplayName(toolCall.tool)}${summary && summary !== '{}' ? ` · ${summary}` : ''}`
+  if (status === 'error') {
+    return { action: command ? `${toolCallFailure(toolCall)}:` : `${toolCallFailure(toolCall)}: ${toolPhrase(toolCall.tool, 'action')}`, detail }
+  }
+  if (command) return { action: status === 'running' ? 'Running' : 'Ran', detail }
+  return { action: toolPhrase(toolCall.tool, status === 'running' ? 'doing' : 'done'), detail }
 }
+
+/** Browser steps name an action, then the tab: "browser · open page · Tab 7". */
+function separator(toolCall: ToolCall): string {
+  return isBrowserTool(toolCall.tool) ? ' · ' : ' '
+}
+
+function toolCallActivityLabel(toolCall: ToolCall): string {
+  const { action, detail } = toolCallActivity(toolCall)
+  return detail ? `${action}${separator(toolCall)}${detail}` : action
+}
+
+/** The action in ordinary text, with the path, command or address set apart. */
+function ToolCallLabel({ toolCall }: { toolCall: ToolCall }) {
+  const { action, detail } = toolCallActivity(toolCall)
+  return <>{action}{detail && <>{separator(toolCall)}<span className="ui-mono">{detail}</span></>}</>
+}
+
+/** A shorter pause between steps is normal and not worth a changing label. */
+const PREPARING_AFTER_MS = 4_000
 
 export function ToolActivityGroup({
   messageId,
   toolCalls,
+  live = false,
+  answering = false,
 }: {
   messageId: string
   toolCalls: ToolCall[]
+  /** The reply is still running: name the step at work, not only the count. */
+  live?: boolean
+  /** Reply text is arriving, so the work after the last step is already visible. */
+  answering?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
+  // Writing a large file takes the model minutes before the next step appears. Do not look stuck on the last one.
+  const between = live && !answering && !toolCalls.some((call) => call.pending)
+  const [preparing, setPreparing] = useState(false)
+  useEffect(() => {
+    setPreparing(false)
+    if (!between) return
+    const timer = window.setTimeout(() => setPreparing(true), PREPARING_AFTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [between, toolCalls.length])
   const allCommands = toolCalls.every((call) => /^exec(?:_|$)/.test(call.tool))
   const hasCommand = toolCalls.some((call) => call.tool === 'exec' || call.tool === 'exec_start')
   // Repeat the host badge here: the rows below are hidden until the group opens.
   const onHost = toolCalls.some(callRanOnHost)
   const label = `${toolCalls.length} tool ${toolCalls.length === 1 ? 'call' : 'calls'}`
+  // Parallel calls can finish out of order, so prefer one that is still running.
+  const step = live ? toolCalls.filter((call) => call.pending).pop() ?? toolCalls[toolCalls.length - 1] : undefined
+  const stepLabel = step && toolCallActivityLabel(step)
 
   return (
     <div className="ui-text-s">
@@ -213,7 +260,19 @@ export function ToolActivityGroup({
         style={{ border: 0, background: 'transparent', paddingInline: 0 }}
       >
         <Icon name={allCommands ? 'terminal' : 'wrench'} size={14} className="ui-shrink-0" />
-        <span className="ui-min-w-0 ui-flex-1 ui-truncate" title={label}>{label}</span>
+        {step && preparing ? (
+          <>
+            <span className="ui-min-w-0 ui-truncate">Preparing the next step…</span>
+            <Spinner size={13} />
+            <span className="ui-shrink-0 ui-ml-auto">{label}</span>
+          </>
+        ) : step ? (
+          <>
+            <span className="ui-min-w-0 ui-truncate" title={stepLabel}><ToolCallLabel toolCall={step} /></span>
+            <ToolTabStatusIcon status={toolCallStatus(step)} />
+            <span className="ui-shrink-0 ui-ml-auto">{label}</span>
+          </>
+        ) : <span className="ui-min-w-0 ui-flex-1 ui-truncate" title={label}>{label}</span>}
         {onHost && <HostBadge />}
         <Icon
           name="chevron-down"
@@ -225,7 +284,7 @@ export function ToolActivityGroup({
       {expanded && (
         <div className="ui-mt-1">
           {hasCommand && <p className="ui-mb-1 ui-ink-2">Check Changes for file edits made by shell commands.</p>}
-          <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} />
+          <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} active={live} />
         </div>
       )}
     </div>
@@ -315,7 +374,7 @@ export function ToolCallScroller({
                 size={13}
                 className="ui-shrink-0 ui-ink-2"
               />
-              <span className="ui-min-w-0 ui-flex-1 ui-truncate ui-mono ui-text-s ui-ink-2">{label}</span>
+              <span className="ui-min-w-0 ui-flex-1 ui-truncate ui-text-s ui-ink-2"><ToolCallLabel toolCall={toolCall} /></span>
               {callRanOnHost(toolCall) && <HostBadge />}
               {outcome && !toolCall.pending ? <BrowserVerificationStatus outcome={outcome} /> : <ToolTabStatusIcon status={status} />}
               <span className="ui-shrink-0 ui-ink-2" aria-hidden>
@@ -333,17 +392,29 @@ export function ToolCallScroller({
                 {detailsError && (
                   <p className="ui-text-s ui-warn-text">{detailsError}</p>
                 )}
-                {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
                 {toolCall.output !== undefined ? (
                   <>
-                    <ExecutionEnvironment environment={environment} />
+                    {!outcome && (
+                      <p className="ui-text-s ui-ink ui-break-words">
+                        {toolResultSentence(toolCall.tool, toolCall.output, status === 'error')}
+                      </p>
+                    )}
+                    <ExecutionEnvironment environment={environment} compact />
                     <BrowserVerificationStatus outcome={outcome} detail />
                     {filePreview && <FileChangePreview preview={filePreview} />}
-                    <ToolPayloadInline label="Result" value={toolCall.output} />
                   </>
                 ) : toolCall.pending ? (
                   <p className="ui-text-s ui-ink-2" style={{ fontStyle: 'italic' }}>Running...</p>
                 ) : null}
+                <Disclosure
+                  summary="Technical details"
+                  summaryClassName="st-disclosure-summary ui-ink-2"
+                  contentClassName="ui-stack-3 ui-px-3 ui-py-2"
+                >
+                  <p className="ui-text-s ui-ink-2">Tool: <span className="ui-mono">{toolCall.tool}</span></p>
+                  {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
+                  {toolCall.output !== undefined && <ToolPayloadInline label="Result" value={toolCall.output} />}
+                </Disclosure>
               </div>
             )}
           </li>
@@ -364,6 +435,7 @@ function ToolPayloadInline({ label, value }: { label: string; value: string }) {
       <pre className="ui-mt-1 ui-pre-wrap ui-break-words ui-radius ui-border ui-bg-sunken ui-p-3 ui-mono ui-text-s ui-ink-2">
         {displayValue}
       </pre>
+      {label === 'Input' && value.includes(HIDDEN_TEXT) && <p className="ui-mt-1 ui-text-s ui-ink-2">For privacy, chat history leaves out text marked {HIDDEN_TEXT}.</p>}
       {truncated && (
         <button
           type="button"

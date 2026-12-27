@@ -31,12 +31,12 @@ function PlaybookStatus({ run }: { run: PlaybookRunProgress }) {
   )
 }
 
-/** Browser controls have their own live row. Other tool results stay folded until requested. */
+/** Browser controls have their own live row. Other tools show their latest step while they run; results stay folded until requested. */
 export function ReplyActivity({ message }: { message: Message }) {
   const playbook = message.playbookRun?.status === 'running' && message.streaming === false
     ? { ...message.playbookRun, status: 'cancelled' as const }
     : message.playbookRun
-  const calls = message.streaming ? [] : (
+  const calls = (
     message.toolCalls ?? message.activityItems?.flatMap(item => item.type === 'tool' ? [item.toolCall] : []) ?? []
   ).filter(call => !isBrowserAction(call.tool))
   if (!playbook && !calls.length) return null
@@ -46,8 +46,9 @@ export function ReplyActivity({ message }: { message: Message }) {
       {playbook && <PlaybookStatus run={playbook} />}
       {calls.length > 0 && (
         <>
-          <TurnChanges toolCalls={calls} />
-          <ToolActivityGroup messageId={message.id} toolCalls={calls} />
+          {!message.streaming && <TurnChanges toolCalls={calls} />}
+          <ToolActivityGroup messageId={message.id} toolCalls={calls} live={message.streaming === true}
+            answering={Boolean((message.previewContent || message.content).trim())} />
         </>
       )}
     </div>

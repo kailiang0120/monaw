@@ -85,6 +85,15 @@ function latestProgressActivity(activityItems: ActivityItem[] | undefined, answe
   return ''
 }
 
+/** A progress note keeps its inline formatting, such as file names in code style, on one plain line of text. */
+function ProgressText({ text }: { text: string }) {
+  return (
+    <ReactMarkdown allowedElements={['code', 'strong', 'em']} unwrapDisallowed>
+      {text}
+    </ReactMarkdown>
+  )
+}
+
 export const MessageBubble = memo(function MessageBubble({
   message,
   agentName = DEFAULT_AGENT_NAME,
@@ -136,6 +145,7 @@ export const MessageBubble = memo(function MessageBubble({
     : runStatus === 'complete' ? mascotSuccessStill : mascotAlertStill
   const latestProgress = latestProgressActivity(message.activityItems, visibleContent)
   const waitingForApproval = message.streaming !== false && message.approvals?.some(item => item.type === 'required')
+  const toolRunning = message.toolCalls?.some(call => call.pending)
   const browserActive = message.toolCalls?.length && isBrowserAction(message.toolCalls[message.toolCalls.length - 1].tool)
 
   return (
@@ -166,18 +176,18 @@ export const MessageBubble = memo(function MessageBubble({
       </div>
 
       {inputRequest ? null : message.streaming ? (
-        !hasBody && !browserActive && !waitingForApproval ? (
+        !hasBody && !browserActive && !waitingForApproval && (latestProgress || !toolRunning) ? (
           <div className="ui-flex ui-center ui-gap-2 ui-text-s ui-ink-2" role="status" aria-live="polite">
             <span className="chat-working-dot" aria-hidden="true" />
-            <span>{latestProgress || 'Thinking…'}</span>
+            <span>{latestProgress ? <ProgressText text={latestProgress} /> : 'Thinking…'}</span>
           </div>
         ) : latestProgress ? (
           <p className="ui-text-s ui-ink-2" role="status" aria-live="polite">
-            {latestProgress}
+            <ProgressText text={latestProgress} />
           </p>
         ) : null
       ) : (!hasBody && latestProgress) ? (
-        <p className="ui-text-m ui-ink-2">{latestProgress}</p>
+        <p className="ui-text-m ui-ink-2"><ProgressText text={latestProgress} /></p>
       ) : null}
 
       {message.notice && <p className="ui-text-s ui-warn-text" role="note">{message.notice}</p>}

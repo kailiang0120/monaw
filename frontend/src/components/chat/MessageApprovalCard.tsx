@@ -62,7 +62,7 @@ export function ApprovalCard({ notice, waiting = true }: { notice: ApprovalNotic
         <div className="ui-min-w-0">
           <span className={`ui-font-medium ${textTone}`}>{label}</span>
           <p className="ui-mt-1 ui-ink-2">{notice.action}</p>
-          <ExecutionEnvironment environment={notice.execution_environment} />
+          <ExecutionEnvironment environment={notice.execution_environment} compact />
           <ActionApprovalCard action={notice.action_descriptor} />
           {(denied || automatic) && notice.reason && <p className="ui-mt-1 ui-ink-2">{notice.reason}</p>}
         </div>

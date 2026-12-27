@@ -269,6 +269,8 @@ test('starting a new chat leaves the running turn to finish in the background', 
 test('stop retains a completed sibling and cancels unfinished parallel work', async ({ desktop }) => {
   await desktop.send('parallel')
   await desktop.started('parallel')
+  // The step at work is named while the reply runs, before any result is saved.
+  await expect(desktop.page.getByRole('button', { name: /Using e2e barrier.*2 tool calls/ })).toBeVisible()
   await desktop.page.getByRole('button', { name: 'Stop response', exact: true }).click()
   await expect(desktop.page.getByRole('button', { name: 'Stop response', exact: true })).toHaveCount(0)
   await expect.poll(async () => {
