@@ -10,6 +10,7 @@ from PIL import Image, UnidentifiedImageError
 
 from app.agent.response_attachments import (
     MAX_ATTACHMENT_DOWNLOAD_BYTES,
+    is_document,
     revalidate_attachment_path,
     resolve_attachment_path,
 )
@@ -89,6 +90,19 @@ async def get_local_file(
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/files/{attachment_id}/location")
+async def get_local_file_location(
+    request: Request,
+    attachment_id: str = PathParam(..., min_length=1),
+    conversation_id: str = Query("", max_length=128),
+):
+    """Where the file is, for the desktop app's main process to open it after a click."""
+    target = _authorized_attachment_path(request, attachment_id, conversation_id)
+    if not is_document(target):
+        raise HTTPException(status_code=415, detail="This file type cannot be opened from Monaw")
+    return {"path": str(target)}
 
 
 @router.get("/files/{attachment_id}/preview")

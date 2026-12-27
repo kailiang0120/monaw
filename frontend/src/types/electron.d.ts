@@ -44,6 +44,8 @@ declare global {
       selectDirectory?: (defaultPath?: string) => Promise<string>
       selectReport?: (defaultPath?: string) => Promise<string>
       setTheme?: (theme: 'dark' | 'light') => Promise<void>
+      /** Opens a reply's file in its default app. Returns what went wrong, or an empty string. */
+      openAttachment?: (id: string, conversationId?: string) => Promise<string>
       writeClipboardText?: (text: string) => Promise<void>
       windowControl?: (action: 'minimize' | 'toggle-maximize' | 'close') => Promise<boolean>
       isWindowMaximized?: () => Promise<boolean>

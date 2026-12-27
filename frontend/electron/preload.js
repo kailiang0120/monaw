@@ -116,6 +116,8 @@ const electronAPI = Object.freeze({
   selectReport: (defaultPath) => ipcRenderer.invoke('dialog:select-report', optionalString(defaultPath, 'default path')),
   setTheme: (value) => ipcRenderer.invoke('theme:set', theme(value)),
   writeClipboardText: (text) => ipcRenderer.invoke('clipboard:write-text', safeString(text, 'clipboard text')),
+  openAttachment: (id, conversationId = '') => ipcRenderer.invoke('files:open',
+    safeString(id, 'file id', 128), optionalString(conversationId, 'conversation id', 128)),
   windowControl: (action) => ipcRenderer.invoke('window:control', windowAction(action)),
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   onWindowMaximized,

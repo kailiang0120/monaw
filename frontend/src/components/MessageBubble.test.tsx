@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { approveTicket } from '../lib/api/approvals'
-import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
+import { downloadAttachment, fetchAttachmentObjectUrl, openAttachment } from '../lib/api/files'
 import type { Message } from '../hooks/useChat'
 import { MessageBubble } from './MessageBubble'
 
@@ -10,6 +10,7 @@ vi.mock('../lib/api/approvals', () => ({ approveTicket: vi.fn(), rejectTicket: v
 
 vi.mock('../lib/api/files', () => ({
   downloadAttachment: vi.fn(),
+  openAttachment: vi.fn(() => Promise.resolve()),
   fetchAttachmentObjectUrl: vi.fn(() => Promise.resolve('blob:attachment-preview')),
 }))
 
@@ -450,8 +451,13 @@ const answer = 42
     )
     expect(screen.queryByText('chart.png')).not.toBeInTheDocument()
     expect(screen.queryByText('3 B')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /report.pdf/i }))
-    expect(downloadAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+    const openReport = screen.getByRole('button', { name: 'Open report.pdf' })
+    fireEvent.click(openReport)
+    expect(openAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    vi.mocked(openAttachment).mockRejectedValueOnce(new Error('The file was moved, renamed or deleted.'))
+    fireEvent.click(openReport)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open report.pdf. The file was moved, renamed or deleted.')
     expect(fetchAttachmentObjectUrl).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'image-1' }),
       true,

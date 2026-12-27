@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -21,8 +22,10 @@ from app.agent.run_context import (
     set_current_execution_source,
     set_current_principal_id,
 )
+from app.agent import response_attachments
 from app.agent.response_attachments import (
     collect_response_attachments,
+    register_attachment_path,
     resolve_attachment_handle_path,
 )
 from app.main import app
@@ -170,6 +173,7 @@ def _done_event(stream_text: str) -> dict:
 
 def test_signed_profile_upload_chat_runtime_and_generated_download_stay_session_scoped(
     profile_attachment_context,
+    tmp_path: Path,
 ):
     context = profile_attachment_context
     client = context["client"]
@@ -244,3 +248,36 @@ def test_signed_profile_upload_chat_runtime_and_generated_download_stay_session_
     )
     assert other_session_download.status_code == 404
     assert other_session_download.content != b"generated attachment bytes"
+
+    # Reloading the chat after a restart issues this session its own working ID, once.
+    def reloaded() -> dict:
+        history = client.get(f"/api/conversations/{CONVERSATION_ID}/messages", headers=_headers(OTHER_SESSION_ID)).json()
+        return history["messages"][-1]["attachments"][0]
+
+    again = reloaded()
+    assert (again["name"], again["id"] != generated["id"]) == (generated["name"], True)
+    assert reloaded()["id"] == again["id"]
+    assert client.get(
+        f"/api/files/{again['id']}?conversation_id={CONVERSATION_ID}", headers=_headers(OTHER_SESSION_ID),
+    ).content == b"generated attachment bytes"
+
+    # A record lasts a week. Later, the file is found again by the path in the reply.
+    db = profile_attachment_context["db"]
+    db.execute("UPDATE messages SET content = ? WHERE conversation_id = ? AND role = 'assistant'",
+               (f"Saved: [report]({profile_attachment_context['generated_path'].as_posix()})", CONVERSATION_ID))
+    response_attachments._ATTACHMENT_REGISTRY.clear()
+    again = reloaded()
+    assert again["name"] == generated["name"] and again["id"] != generated["id"]
+
+    # Only the desktop app's main process learns where a file is, and only for documents.
+    def location(scopes, attachment_id=again["id"]):
+        token = mint_control_token(os.environ["MONAW_CONTROL_SECRET"], session_id=OTHER_SESSION_ID, profile_id=PROFILE_ID, scopes=scopes)
+        return client.get(f"/api/files/{attachment_id}/location?conversation_id={CONVERSATION_ID}",
+                          headers={"Authorization": f"Bearer {token}"})
+
+    assert location(ALL_SCOPES).status_code == 403
+    assert Path(location({"files:locate"}).json()["path"]).name == generated["name"]
+    program = tmp_path / "setup.exe"
+    program.write_bytes(b"MZ")
+    register_attachment_path("program", program, control_session_id=OTHER_SESSION_ID, conversation_id=CONVERSATION_ID)
+    assert location({"files:locate"}, "program").status_code == 415

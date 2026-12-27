@@ -108,6 +108,8 @@ def _required_scope(method: str, path: str) -> str:
         return "approval:resolve"
     if path.startswith("/api/diagnostics") or path.startswith("/api/observability"):
         return "diagnostics:read" if method == "GET" else "diagnostics:control"
+    if path.startswith("/api/files/") and path.endswith("/location"):
+        return "files:locate"  # Only the desktop app's main process, which opens the file.
     if path.startswith("/api/files"):
         return "files:read"
     if path.startswith("/api/playbooks/reports/"):

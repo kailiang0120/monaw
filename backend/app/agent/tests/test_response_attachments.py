@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ import pytest
 from PIL import Image
 
 from app.agent import response_attachments as attachments_module
+from app.agent.conversation_workspace import reset_workspace_dir, set_workspace_dir
 from app.api.routes import files as files_module
 from app.api.routes.files import get_local_file, get_local_file_preview
 from app.agent.response_attachments import (
@@ -150,6 +152,48 @@ def test_response_attachments_ignore_discovered_files_and_keep_deliverables(monk
     )
 
     assert [attachment["name"] for attachment in result] == ["requested.txt", "report.pdf"]
+
+
+def test_reply_links_become_files_however_the_model_writes_the_path(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(attachments_module, "_is_read_allowed_by_policy", lambda _path: True)
+    deck = tmp_path / "The Art of Noticing.pptx"
+    deck.write_bytes(b"deck")
+    linked = deck.as_posix().replace(" ", "%20")
+
+    def names(content: str) -> list[str]:
+        return [item["name"] for item in collect_response_attachments(content=content)]
+
+    for content in (
+        f"**Saved here:**  \n[The Art of Noticing.pptx]({linked})",
+        f"[deck](<{deck.as_posix()}>)",
+        f"[deck](file:///{linked.lstrip('/')})",
+        f"[deck]({linked}) and again {deck}",
+    ):
+        assert names(content) == [deck.name], content
+    if os.name == "nt":
+        assert names(f"Saved to {deck.as_posix()}.") == [deck.name]
+
+    # A relative link belongs to the chat's folder; without one it means nothing.
+    assert names("[deck](The%20Art%20of%20Noticing.pptx)") == []
+    token = set_workspace_dir(str(tmp_path))
+    try:
+        assert names("[deck](The%20Art%20of%20Noticing.pptx)") == [deck.name]
+    finally:
+        reset_workspace_dir(token)
+
+
+def test_reply_links_never_reach_for_the_web_or_another_computer(monkeypatch, tmp_path: Path):
+    looked_up = []
+    monkeypatch.setattr(attachments_module, "_resolved_candidate_path", looked_up.append)
+    token = set_workspace_dir(str(tmp_path))
+    try:
+        collect_response_attachments(content=(
+            "[a](https://example.com/files/report.pdf) [b](//server/share/report.pdf) "
+            "[c](mailto:a@example.com) [d](#report.pdf) [e](%5C%5Cserver/share/report.pdf)"
+        ))
+    finally:
+        reset_workspace_dir(token)
+    assert looked_up == []
 
 
 def test_attachment_registry_persists_registered_paths(monkeypatch, tmp_path: Path):

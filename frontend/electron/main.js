@@ -727,6 +727,28 @@ function captureDisplayWithoutPrivateWindows(displayId) {
   })
 }
 
+/** Resolves to the file's path. The page never receives this scope, so it can only name a file by its ID. */
+function locateAttachment(id, conversationId) {
+  const session = mintControlSession(CONTROL_SECRET, CONTROL_SESSION_ID, undefined, ['files:locate'])
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : ''
+  return new Promise((resolve, reject) => {
+    const request = http.get(`${BACKEND_BASE_URL}/api/files/${encodeURIComponent(id)}/location${query}`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    }, (response) => {
+      const chunks = []
+      response.on('data', (chunk) => chunks.push(chunk))
+      response.on('end', () => {
+        if (response.statusCode === 404) return reject(new Error('The file was moved, renamed or deleted.'))
+        if (response.statusCode === 415) return reject(new Error('Monaw does not open this type of file.'))
+        try { resolve(assertIpcString(JSON.parse(Buffer.concat(chunks).toString('utf8')).path, 'file path', 32768)) }
+        catch { reject(new Error('Monaw could not find the file. Try again.')) }
+      })
+    })
+    request.setTimeout(10_000, () => request.destroy())
+    request.on('error', () => reject(new Error('Monaw could not find the file. Try again.')))
+  })
+}
+
 function requestMcpBackend(method, suffix, payload) {
   return new Promise((resolve, reject) => {
     const body = payload === undefined ? null : Buffer.from(JSON.stringify(payload), 'utf8')
@@ -912,6 +934,15 @@ ipcMain.handle('window:is-maximized', async (event) => {
 ipcMain.handle('clipboard:write-text', async (event, text) => {
   assertTrustedIpcSender(event)
   clipboard.writeText(assertIpcString(text, 'clipboard text'))
+})
+
+ipcMain.handle('files:open', async (event, id, conversationId) => {
+  assertTrustedIpcSender(event)
+  const fileId = assertIpcString(id, 'file id', 128)
+  const conversation = assertOptionalIpcString(conversationId, 'conversation id', 128)
+  try {
+    return await shell.openPath(await locateAttachment(fileId, conversation))
+  } catch (error) { return error.message }
 })
 
 ipcMain.handle('dialog:select-report', async (event, defaultPath) => {

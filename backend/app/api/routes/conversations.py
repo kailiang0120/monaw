@@ -22,10 +22,12 @@ from app.agent.memory_manager import (
 )
 from app.agent.response_attachments import (
     ATTACHMENT_HANDLE_PREFIX,
+    attachment_is_available,
     collect_response_attachments,
     new_attachment_id,
     public_attachment_payload,
     register_attachment_path,
+    reissue_attachment,
 )
 from app.agent.settings_store import build_runtime_namespace, load_agent_settings
 from app.agent.ui_events import publish_ui_event
@@ -490,6 +492,8 @@ async def get_conversation_messages(
     conv = db.get_conversation(conv_id)
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    # Replies may link to files relative to the chat's folder. This lasts for this request only.
+    set_workspace_dir(conv.get("workspace_dir") or "")
     resolved_tool_call_mode = _tool_call_mode(
         include_tool_calls=include_tool_calls,
         tool_call_mode=tool_call_mode,
@@ -526,7 +530,19 @@ async def get_conversation_messages(
             conversation_id=conv_id,
         )
         attachments = stored_attachments
-        if attachments is None:
+        # IDs saved before a restart no longer open anything, so give the reply's files new ones.
+        scope = {"control_session_id": control_session_id, "conversation_id": conv_id}
+        if msg["role"] == "assistant" and stored_attachments:
+            stored_attachments = [
+                item if attachment_is_available(item["id"], **scope) else reissue_attachment(item["id"], **scope) or item
+                for item in stored_attachments
+            ]
+            attachments = stored_attachments
+        # Records last a week; after that, look for the files the reply names.
+        expired = msg["role"] == "assistant" and any(
+            not attachment_is_available(item["id"], **scope) for item in stored_attachments or []
+        )
+        if attachments is None or expired:
             if full_tool_call_rows is None:
                 full_tool_call_rows = db.get_tool_calls_for_message(message_id)
             attachment_tool_calls = [dict(tc) for tc in full_tool_call_rows]
@@ -546,6 +562,13 @@ async def get_conversation_messages(
                     conversation_id=conv_id,
                 )
             )
+        if expired:
+            found = {item["name"]: item for item in attachments}
+            attachments = [
+                item if attachment_is_available(item["id"], **scope)
+                else found.get(item.get("name"), item)
+                for item in stored_attachments
+            ]
         result.append(
             MessageOut(
                 id=message_id,

@@ -148,6 +148,9 @@ class FixtureProvider:
                     record("mcp_schema", schema_has_extra=any('get_credential_status' in str(tool) and 'extra' in str(tool) for tool in tools))
                 return LLMResponse(content="", tool_calls=[call("mcp__fixture__get_credential_status",
                     {"label": "fixture", **({"extra": "new schema"} if scenario == "mcp-schema" else {})})], finish_reason="tool_calls")
+            elif scenario == "deliver":
+                target = (ROOT / "workspace" / "Trip plan.md").as_posix().replace(" ", "%20")
+                answer = f"Your plan is ready.\n\n**Saved here:**  \n[Trip plan.md]({target})"
             elif scenario != "recover":
                 raise RuntimeError(f"Unknown application fixture: {scenario}")
         if scenario == "web-page":

@@ -678,6 +678,42 @@
   color: var(--ink);
 }
 
+/* A finished file in a reply. The whole row opens it. */
+.reply-file {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 16rem;
+  max-width: 100%;
+  min-height: 2.75rem;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-control);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--fast), background-color var(--fast);
+}
+
+.reply-file:hover {
+  border-color: var(--line-strong);
+  background: var(--sunken);
+}
+
+.reply-file-action {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--accent);
+}
+
 .composer-connector-chip {
   display: inline-flex;
   align-items: center;

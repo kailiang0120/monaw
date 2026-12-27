@@ -17,10 +17,13 @@ export function AttachmentStrip({
   attachments,
   compact = false,
   onPreview,
+  onOpen,
 }: {
   attachments?: UploadedAttachment[]
   compact?: boolean
   onPreview: (attachment: UploadedAttachment) => void
+  /** Files of a reply open in their own app. Without this, they download. */
+  onOpen?: (attachment: UploadedAttachment) => void
 }) {
   if (!attachments?.length) return null
   const images = attachments.filter(
@@ -47,7 +50,20 @@ export function AttachmentStrip({
       )}
       {files.length > 0 && (
         <div className="ui-flex ui-wrap ui-gap-1">
-          {files.map((attachment) => (
+          {files.map((attachment) => onOpen ? (
+            <button
+              type="button"
+              key={attachment.id}
+              onClick={() => onOpen(attachment)}
+              className="reply-file"
+              title={`Open ${attachment.name}`}
+              aria-label={`Open ${attachment.name}`}
+            >
+              <Icon name="file" size={16} className="ui-shrink-0 ui-ink-2" />
+              <span className="ui-min-w-0 ui-truncate">{attachment.name}</span>
+              <span className="reply-file-action">Open <Icon name="external" size={13} /></span>
+            </button>
+          ) : (
             <button
               type="button"
               key={attachment.id}

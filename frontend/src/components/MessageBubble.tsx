@@ -10,7 +10,7 @@ import mascotSuccessStill from '../assets/mascots/good.png'
 import mascotThinkingStill from '../assets/mascots/thinking.png'
 import type { ActivityItem, Message } from '../hooks/useChat'
 import { useVisibleInterval } from '../hooks/useVisibleInterval'
-import { downloadAttachment } from '../lib/api/files'
+import { openAttachment } from '../lib/api/files'
 import type { UploadedAttachment } from '../lib/api/types'
 import { isBrowserAction } from '../lib/browserActivity'
 import { chatMarkdownUrlTransform, resolveChatLink } from '../lib/chatLinks'
@@ -107,6 +107,13 @@ export const MessageBubble = memo(function MessageBubble({
   const assistantLabel = resolveAgentName(agentName)
   const [previewAttachment, setPreviewAttachment] = useState<UploadedAttachment | null>(null)
   const closePreview = useCallback(() => setPreviewAttachment(null), [])
+  const [openProblem, setOpenProblem] = useState('')
+  const openFile = (attachment: UploadedAttachment) => {
+    setOpenProblem('')
+    openAttachment(attachment).catch((error: unknown) => {
+      setOpenProblem(`Could not open ${attachment.name}. ${error instanceof Error ? error.message : 'Try again.'}`)
+    })
+  }
   const previewDialog = previewAttachment
     ? <ImagePreviewDialog attachment={previewAttachment} onClose={closePreview} />
     : null
@@ -267,7 +274,7 @@ export const MessageBubble = memo(function MessageBubble({
                         onClick={(event) => {
                           event.preventDefault()
                           if (isImage) setPreviewAttachment(attachment)
-                          else void downloadAttachment(attachment)
+                          else openFile(attachment)
                         }}
                       >
                         {children}
@@ -285,7 +292,8 @@ export const MessageBubble = memo(function MessageBubble({
         </FoldableMessage>
       )}
 
-      <AttachmentStrip attachments={message.attachments} onPreview={setPreviewAttachment} />
+      <AttachmentStrip attachments={message.attachments} onPreview={setPreviewAttachment} onOpen={openFile} />
+      {openProblem && <p className="ui-text-s ui-danger-text" role="alert">{openProblem}</p>}
       <PhantomLiveView message={message} />
       <ReplyActivity message={message} />
       {inputRequest && (

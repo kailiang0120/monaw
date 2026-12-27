@@ -1,6 +1,6 @@
 import { test, expect } from './desktop'
-import { readFile, writeFile } from 'node:fs/promises'
-import { dirname, basename, join } from 'node:path'
+import { readFile, rm, writeFile } from 'node:fs/promises'
+import { dirname, basename, join, resolve } from 'node:path'
 
 async function toolRows(desktop: import('./desktop').Desktop) {
   // Streamed text can arrive before the atomic history commit; wait for terminal UI.
@@ -264,6 +264,37 @@ test('starting a new chat leaves the running turn to finish in the background', 
   }, { timeout: 30_000 }).toContain('Fixture stream completed.')
   await desktop.page.getByText('[e2e:stream]', { exact: true }).last().click()
   await expect(desktop.page.getByText('Fixture stream completed.', { exact: false }).last()).toBeVisible()
+})
+
+test('a finished file opens from the reply, also after a restart', async ({ desktop }) => {
+  const file = join(desktop.root, 'workspace', 'Trip plan.md')
+  await writeFile(file, '# Trip plan')
+  // Record what would open; no other app starts during the test.
+  const opened = async (action: () => Promise<void>) => {
+    await desktop.app.evaluate(({ shell }) => {
+      const target = shell as typeof shell & { opened: string[] }
+      target.opened = []
+      target.openPath = async (path) => { target.opened.push(path); return '' }
+    })
+    await action()
+    await expect.poll(() => desktop.app.evaluate(({ shell }) => (shell as typeof shell & { opened: string[] }).opened.length)).toBe(1)
+    return desktop.app.evaluate(({ shell }) => (shell as typeof shell & { opened: string[] }).opened[0])
+  }
+  const card = () => desktop.page.getByRole('button', { name: 'Open Trip plan.md' })
+  await desktop.send('deliver')
+  await expect(card()).toBeVisible()
+  expect(resolve(await opened(() => card().click()))).toBe(resolve(file))
+  expect(resolve(await opened(() => desktop.page.getByRole('link', { name: 'Trip plan.md' }).click()))).toBe(resolve(file))
+
+  await desktop.close()
+  await desktop.start()
+  await desktop.page.getByText('[e2e:deliver]').first().click()
+  await expect(card()).toBeVisible()
+  expect(resolve(await opened(() => card().click()))).toBe(resolve(file))
+
+  await rm(file)
+  await card().click()
+  await expect(desktop.page.getByRole('alert')).toContainText('The file was moved, renamed or deleted.')
 })
 
 test('stop retains a completed sibling and cancels unfinished parallel work', async ({ desktop }) => {
