@@ -1,4 +1,4 @@
-import { apiFetch, BASE, JSON_HEADERS } from './client'
+import { apiFetch, BASE, JSON_HEADERS, throwApiError } from './client'
 import type { UploadedAttachment } from './types'
 
 function fileToBase64(file: File): Promise<string> {
@@ -16,6 +16,7 @@ function fileToBase64(file: File): Promise<string> {
 export async function uploadAttachment(
   file: File,
   conversationId: string | null,
+  options: Pick<UploadedAttachment, 'kind' | 'shared_with' | 'allow_tools'> = {},
 ): Promise<UploadedAttachment> {
   const dataBase64 = await fileToBase64(file)
   const res = await apiFetch(`${BASE}/api/uploads`, {
@@ -27,13 +28,15 @@ export async function uploadAttachment(
       size: file.size,
       conversation_id: conversationId,
       data_base64: dataBase64,
+      ...options,
     }),
   })
 
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new Error(detail || 'Upload failed')
-  }
-
+  if (!res.ok) return throwApiError(res, 'Upload failed')
   return res.json()
+}
+
+/** Remove a file whose message was not sent. One a message already uses stays. */
+export async function discardUpload(id: string): Promise<void> {
+  await apiFetch(`${BASE}/api/uploads/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

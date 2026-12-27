@@ -64,14 +64,15 @@ from redirecting each other's actions through shared selected-tab state.
 
 | Tool | Notes |
 | --- | --- |
-| `list_pages`, `select_page`, `new_page`, `navigate_page`, `close_page` | Pages have small numeric ids that stay stable while the tab is open. `new_page` defaults to a separate unfocused window; `background: true` uses an inactive tab in the current window, and `phantom: false` uses an active tab there. `navigate_page` takes `type` `url`, `back`, `forward`, or `reload`. The last open page cannot be closed. |
-| `take_snapshot` | The main frame's accessibility tree as lines such as `uid=1_5 button "Submit"`. A node keeps its `uid` until the page navigates. Content inside iframes is not listed. |
+| `list_pages`, `select_page`, `new_page`, `navigate_page`, `close_page` | Pages have small numeric ids that stay stable while the tab is open. `new_page` defaults to a separate unfocused window; `background: true` uses an inactive tab in the current window, and `phantom: false` uses an active tab there. `navigate_page` takes `type` `url`, `back`, `forward`, or `reload`. A page that fails to load is reported as an error with Chrome's reason. The last open page cannot be closed. |
+| `get_page_info`, `resolve_locator` | Read the page's address and title, or find the element a role, name, or selector refers to. |
+| `take_snapshot` | The main frame's accessibility tree as lines such as `uid=1_5 button "Submit"`. A node keeps its `uid` until the page navigates. Accessible iframes are included. |
 | `inspect_element` | Read one element's attributes, labels, visibility, validation errors and nearby elements by snapshot `uid` or a unique main-document CSS selector. Password and hidden-input values are redacted. |
 | `click`, `hover`, `drag` | Real mouse events at the element's centre. Click automatically waits for an enabled, unobstructed, stable target. Hidden checkboxes and radios can use a visible label; hidden controls without a usable label are not force-clicked. |
 | `scroll` | Sends one permission-checked wheel event to the center of an explicit Phantom viewport without activating the window. `deltaY` and optional `deltaX` are bounded to ±2000 CSS pixels; a nested scrollable element under the center can receive the event. Scroll steps are not currently compiled into playbooks. |
 | `fill`, `fill_form`, `type_text`, `press_key` | `fill` types into text fields, picks a `<select>` option by text or value, and takes `"true"` / `"false"` for checkboxes, radios, and switches. |
-| `handle_dialog` | Accepts or dismisses an open `alert` / `confirm` / `prompt`. While a dialog is open, other page tools report it instead of hanging. |
-| `take_screenshot` | Captures the viewport, the full page, or one element (`uid`). Activates ordinary tabs first; Phantom tabs use CDP capture without window activation. |
+| `handle_dialog` | Accepts or dismisses an open `alert` / `confirm` / `prompt`. While a dialog is open, other page tools report it instead of hanging. A dialog that is already closed is reported as an error. |
+| `take_screenshot` | Captures the viewport, the full page, or one element (`uid`). Activates ordinary tabs first; Phantom tabs use CDP capture without window activation. The picture is reduced to at most 1280 × 800 pixels in total, or 1600 × 1000 with `sharp`; coordinates taken from it are converted back to the page. |
 | `wait_for` | Wait for text or an element condition: attached, detached, visible, hidden, enabled, disabled, editable or ready. CSS selectors are rechecked across DOM replacements; uids refer to the original node. |
 | `evaluate_script`, `upload_file` | Scripts are arbitrary code execution, never read-only DOM inspection, and require an explicit `pageId`. They may read authenticated data, issue requests or trigger actions. `upload_file` takes `filePaths`, a list of absolute local paths. |
 | `list_console_messages`, `get_console_message` | Console messages and uncaught errors, kept for the last three navigations. |
@@ -92,8 +93,8 @@ Unknown built-in tools are blocked until an explicit policy is added. A read-onl
 
 | Tools | Treated as | Asks first? |
 | --- | --- | --- |
-| `list_pages`, `select_page`, `take_snapshot`, `inspect_element`, `take_screenshot`, `wait_for`, console readers | Read | No |
-| `click`, `hover`, `drag`, `handle_dialog` | Click | Follows your permission mode (no prompt in the default interactive mode) |
+| `list_pages`, `select_page`, `take_snapshot`, `get_page_info`, `resolve_locator`, `inspect_element`, `take_screenshot`, `wait_for`, console readers | Read | No |
+| `click`, `hover`, `drag`, `scroll`, `handle_dialog` | Click | Follows your permission mode (no prompt in the default interactive mode) |
 | `fill`, `fill_form`, `type_text`, `press_key` | Type | Follows your permission mode |
 | `navigate_page`, `new_page`, `close_page` | Navigation | Follows your permission mode |
 | `evaluate_script` | Run code (high risk) | Yes, outside Full access |
@@ -171,6 +172,10 @@ The same status is available from `GET /api/diagnostics/browser-use`: `chrome_fo
 | "Port 8436 is already in use" | Another program holds the extension port. | Change `browser.extension_port` in the settings file, then click **Set up again**. |
 | `domain_not_allowed`, `url_scheme_not_allowed`, `blocked_host` | The target URL policy refused the URL. | Adjust **Navigation target domains** or use a public http(s) URL. |
 | `needs_browser_render` (status) | `browser_fetch` could not read a JavaScript page. | Open it with `new_page` and `take_snapshot`. |
+| `browser_snapshot_required`, `browser_stale_element` | There is no snapshot yet, or the element is gone since the last one. Nothing was clicked. | Take a new snapshot and use its current `uid`. |
+| `browser_element_not_ready` | The element stayed hidden, disabled, or covered. | Wait for it, or close what covers it. |
+| `browser_dialog_open` | The page shows an alert or question. | Answer it with `handle_dialog`. |
+| `selector_not_found` | `browser_fetch` found no text for the selector. | Fetch the page without the selector. |
 | `tool_timeout` | A browser call took too long. | Narrow the action instead of repeating it. |
 
 ## Troubleshooting

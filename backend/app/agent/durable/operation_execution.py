@@ -6,7 +6,7 @@ import json
 import threading
 import uuid
 from contextvars import ContextVar, Token
-from typing import Any
+from typing import Any, Literal
 
 from app.agent.durable.models import EffectClass, OperationStatus
 from app.agent.durable.operation_policy import classify_tool, is_trusted_preflight
@@ -137,6 +137,8 @@ class OperationExecution:
         self._native_transient_grant_candidate = ""
         self._native_transient_grant_approvals: dict[str, str] = {}
         self._browser_outcome: dict[str, Any] | None = None
+        self._browser_stays_on_this_computer = False
+        self._builtin_outcome = ""
 
     @property
     def effect_started(self) -> bool:
@@ -229,6 +231,7 @@ class OperationExecution:
                 )
                 self._attested_preflight_ticket_id = ""
                 self._pending_resume = False
+                self._builtin_outcome = ""
                 return
             assert_dispatch_allowed(self.durable_run, self.lifecycle)
             if self._status == "prepared":
@@ -523,6 +526,17 @@ class OperationExecution:
             self._transition("failed", reason_code="operation_failed",
                              evidence={"verification_result": "unchanged"})
 
+    def attest_builtin_outcome(self, outcome: Literal["no_effect", "command_finished", "unknown"]) -> None:
+        """Let a bundled handler record what an error it reports would mean.
+
+        `no_effect` means nothing outside Monaw was touched. `command_finished`
+        means a command ran to its own exit, whatever its exit code. Output
+        fields never establish either, so third-party tools stay uncertain.
+        """
+        with self._lock:
+            if self.trusted_builtin and self._effect_started and self._status == "executing":
+                self._builtin_outcome = outcome
+
     def preflight_rejected(self, reason_code: str = "approval_rejected") -> None:
         """Record a known no-effect denial from a trusted native gate."""
         with self._lock:
@@ -544,8 +558,10 @@ class OperationExecution:
         )
         _block_run(self.run_id, self.lifecycle)
 
-    def attest_browser_outcome(self, outcome: dict[str, Any]) -> None:
+    def attest_browser_outcome(self, outcome: dict[str, Any], *, on_this_computer: bool = False) -> None:
         """Trusted built-in browser adapter records its validated runtime result.
+
+        ``on_this_computer``: the page and everything the action could reach are local addresses.
 
         Never call for third-party MCP result metadata. Output JSON itself is
         deliberately insufficient to establish this private attestation.
@@ -564,6 +580,7 @@ class OperationExecution:
                 "action_id": outcome["action_id"], "action_executed": outcome["action_executed"],
                 "verification_type": verification.get("type"), "verification_passed": verification.get("passed"),
                 "browser_reason_code": recovery.get("reason_code")})
+            self._browser_stays_on_this_computer = on_this_computer is True
 
     def settle(self, output: str | None = None, *, cancelled: bool = False) -> None:
         """Close read-only work; preserve uncertainty for unverified effects."""
@@ -588,7 +605,12 @@ class OperationExecution:
         if self._browser_outcome is not None and self.effect_class != "read_only":
             evidence = dict(self._browser_outcome)
             status = evidence["browser_status"]
-            if status == "uncertain" or (status == "failed" and evidence.get("action_executed") is True):
+            if status == "failed" and evidence.get("action_executed") is True and self._browser_stays_on_this_computer:
+                # A page the model is building or testing here. The input arrived and the page did not react as
+                # expected: that is a finding for the model to act on, not an unknown effect somewhere else.
+                self._transition("returned", reason_code="unknown",
+                    evidence={**evidence, "verification_result": "unknown"})
+            elif status == "uncertain" or (status == "failed" and evidence.get("action_executed") is True):
                 self._transition("uncertain", reason_code="verification_failed",
                     evidence={**evidence, "verification_result": "unknown"})
                 _block_run(self.run_id, self.lifecycle)
@@ -630,6 +652,23 @@ class OperationExecution:
                     evidence={"verification_result": "unchanged"},
                 )
                 self._pending_resume = False
+            elif not cancelled and self._builtin_outcome == "no_effect":
+                self._transition(
+                    "failed",
+                    reason_code="operation_failed",
+                    evidence={"verification_result": "unchanged"},
+                )
+                self._clear_native_transient_grants()
+            elif (
+                not cancelled
+                and self._builtin_outcome == "command_finished"
+                and self.effect_class == "opaque_effect"
+            ):
+                self._transition(
+                    "returned",
+                    reason_code="unknown",
+                    evidence={"verification_result": "unknown"},
+                )
             else:
                 self._settle_uncertain(
                     "timeout" if _payload_reason(output) in {"tool_timeout", "timeout"} else "operation_failed"
@@ -680,6 +719,14 @@ def set_current_operation_execution(
 
 def reset_current_operation_execution(token: Token[OperationExecution | None]) -> None:
     _CURRENT_OPERATION_EXECUTION.reset(token)
+
+
+def without_effect(output: str) -> str:
+    """Return a bundled handler's error after recording that it changed nothing."""
+    operation = current_operation_execution()
+    if operation is not None:
+        operation.attest_builtin_outcome("no_effect")
+    return output
 
 
 def prepare_tool_operation(

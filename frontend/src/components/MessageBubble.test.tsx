@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { approveTicket } from '../lib/api/approvals'
-import { downloadAttachment, fetchAttachmentObjectUrl } from '../lib/api/files'
+import { downloadAttachment, fetchAttachmentObjectUrl, openAttachment } from '../lib/api/files'
 import type { Message } from '../hooks/useChat'
 import { MessageBubble } from './MessageBubble'
 
@@ -10,26 +10,40 @@ vi.mock('../lib/api/approvals', () => ({ approveTicket: vi.fn(), rejectTicket: v
 
 vi.mock('../lib/api/files', () => ({
   downloadAttachment: vi.fn(),
+  openAttachment: vi.fn(() => Promise.resolve()),
   fetchAttachmentObjectUrl: vi.fn(() => Promise.resolve('blob:attachment-preview')),
 }))
 
 describe('MessageBubble', () => {
-  it('shows a single question without working text or a misleading progress announcement', () => {
+  it('leaves an open question to the composer, without working text or a misleading progress announcement', () => {
     const message: Message = {
       id: 'input', role: 'assistant', content: '', streaming: true,
       activityItems: [{ id: 'progress', type: 'progress', content: 'Reading documents' }],
       inputRequest: { request_id: 'q', kind: 'answer', question: 'Which month?' },
     }
     const { rerender } = render(<MessageBubble message={message} />)
-    const prompt = screen.getByRole('status', { name: 'Needs your input' })
-    expect(prompt).toHaveTextContent('Which month?')
-    expect(prompt).toHaveTextContent('Reply to continue')
+    expect(screen.getByText('Waiting for your reply')).toBeInTheDocument()
+    expect(screen.queryByText('Which month?')).not.toBeInTheDocument()
     expect(screen.queryByText(/Working|Thinking|Reading documents/)).not.toBeInTheDocument()
     rerender(<MessageBubble message={{ ...message,
       inputRequest: { request_id: 'q2', kind: 'handoff', question: 'Sign in to continue.' },
     }} />)
-    expect(prompt).toHaveTextContent('Complete this step in Chrome.')
-    expect(prompt).toHaveTextContent('Keep passwords and verification codes out of chat.')
+    expect(screen.getByText('Waiting for you to finish a step in Chrome')).toBeInTheDocument()
+  })
+
+  it('names the running tool instead of also saying it is thinking', () => {
+    const message: Message = { id: 'tool', role: 'assistant', content: '', streaming: true,
+      toolCalls: [{ id: 't', tool: 'exec', input: '{"command":"python make_slides.py"}', pending: true }] }
+    const { rerender } = render(<MessageBubble message={message} />)
+    expect(screen.getByRole('button', { name: /Running python make_slides\.py/ })).toBeInTheDocument()
+    expect(screen.queryByText('Thinking…')).not.toBeInTheDocument()
+    rerender(<MessageBubble message={{ ...message, toolCalls: [{ ...message.toolCalls![0], pending: false, status: 'ok', output: '{}' }] }} />)
+    expect(screen.getByText('Thinking…')).toBeInTheDocument()
+  })
+
+  it('keeps a limit on the reply visible after the answer finishes', () => {
+    render(<MessageBubble message={{ id: 'limited', role: 'assistant', content: 'Hello', notice: 'Chat only: no tools.' }} />)
+    expect(screen.getByRole('note')).toHaveTextContent('Chat only: no tools.')
   })
 
   it('renders the live response before the final answer arrives', () => {
@@ -138,6 +152,25 @@ describe('MessageBubble', () => {
     expect(screen.getByText('The target is unclear.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled()
+  })
+
+  it.each([
+    ['timed_out', /Timed out waiting for approval/],
+    ['withdrawn', /No longer waiting for approval/],
+    ['unavailable', /Nobody could approve it here/],
+  ] as const)('says how a request ended without an answer: %s', (decision, label) => {
+    render(<MessageBubble message={{ id: 'ended', role: 'assistant', content: '', streaming: true, approvals: [
+      { ticket_id: 't', action: 'Delete old files', reason: '', type: 'resolved', decision }] }} />)
+    expect(screen.getByText(label)).toBeInTheDocument()
+    expect(screen.queryByText('Approved')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  })
+
+  it('offers no approval buttons once the reply was stopped', () => {
+    render(<MessageBubble message={{ id: 'stopped', role: 'assistant', content: '', streaming: false, runStatus: 'paused', approvals: [
+      { ticket_id: 't', action: 'Delete old files', reason: '', type: 'required' }] }} />)
+    expect(screen.getByText('No longer waiting for approval')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   })
 
   it('shows the trusted file diff before the user approves a write', () => {
@@ -418,8 +451,13 @@ const answer = 42
     )
     expect(screen.queryByText('chart.png')).not.toBeInTheDocument()
     expect(screen.queryByText('3 B')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /report.pdf/i }))
-    expect(downloadAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+    const openReport = screen.getByRole('button', { name: 'Open report.pdf' })
+    fireEvent.click(openReport)
+    expect(openAttachment).toHaveBeenCalledWith(expect.objectContaining({ id: 'file-1' }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    vi.mocked(openAttachment).mockRejectedValueOnce(new Error('The file was moved, renamed or deleted.'))
+    fireEvent.click(openReport)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not open report.pdf. The file was moved, renamed or deleted.')
     expect(fetchAttachmentObjectUrl).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'image-1' }),
       true,

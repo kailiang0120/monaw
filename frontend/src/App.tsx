@@ -9,7 +9,17 @@ import { ApprovalToast } from './components/ApprovalToast'
 import { AccessGrantCard } from './components/AccessGrantCard'
 import { RecoveryPanel } from './components/RecoveryPanel'
 import { ChangesReview } from './components/ChangesReview'
-import { BookOpen } from 'lucide-react'
+import { Icon } from './components/ui/Icon'
+import {
+  applyTheme,
+  readThemePreference,
+  resolveTheme,
+  subscribeThemeSync,
+  type ResolvedTheme,
+  type ThemePreference,
+} from './lib/theme'
+import type { Version } from './lib/api/reports'
+import { ReportsDialog } from './features/playbooks/ReportsDialog'
 import { PlaybooksDialog } from './features/playbooks/PlaybooksDialog'
 import { ExecutionDetails, type RunAction } from './components/ExecutionTimeline'
 import { CompletedRunContext } from './components/CompilePlaybookAction'
@@ -25,6 +35,7 @@ import {
   updateScheduledTask,
 } from './lib/api/scheduledTasks'
 import { fetchSettings, updateSettings } from './lib/api/settings'
+import { CloseWindowDialog } from './components/CloseWindowDialog'
 import { selectModel } from './lib/modelSelection'
 import { useModelCatalogState, refreshModelCatalog } from './hooks/useModelCatalog'
 import type { SettingsPageId } from './features/settings/settingsCopy'
@@ -42,10 +53,8 @@ import { DEFAULT_AGENT_NAME, resolveAgentName } from './lib/identity'
 import type { AgentSettings, Conversation, ScheduledTask, UploadedAttachment } from './lib/api/types'
 
 type ApprovalMode = AgentSettings['permissions']['mode']
-type ThemeMode = 'dark' | 'light'
 type ModelSelection = Pick<AgentSettings['llm'], 'provider' | 'model_name' | 'reasoning_effort'>
 
-const THEME_STORAGE_KEY = 'agent_theme'
 const STARTUP_REFRESH_RETRIES = 80
 const STARTUP_REFRESH_DELAY_MS = 250
 const RECOVERY_POLL_MS = 60_000
@@ -69,13 +78,9 @@ const ScheduledTaskDialog = lazy(() =>
   })),
 )
 
-function initialTheme(): ThemeMode {
+function initialThemePreference(): ThemePreference {
   if (typeof window === 'undefined') return 'dark'
-  try {
-    return window.localStorage?.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
-  } catch {
-    return 'dark'
-  }
+  return readThemePreference()
 }
 
 function sameConversations(a: Conversation[], b: Conversation[]): boolean {
@@ -115,6 +120,8 @@ export default function App() {
   const workspaceGenerationRef = useRef(0)
   const [showSettings, setShowSettings] = useState(false)
   const [showPlaybooks, setShowPlaybooks] = useState(false)
+  const [showReports, setShowReports] = useState(false)
+  const [scheduledReport, setScheduledReport] = useState<Version>()
   const [settingsPage, setSettingsPage] = useState<SettingsPageId | undefined>(undefined)
   const [conversationsLoaded, setConversationsLoaded] = useState(false)
   const [scheduledTasksLoaded, setScheduledTasksLoaded] = useState(false)
@@ -125,12 +132,14 @@ export default function App() {
   const [guideRefreshKey, setGuideRefreshKey] = useState(0)
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false)
   const [isBackendReady, setIsBackendReady] = useState(() => typeof window === 'undefined' || !window.electronAPI?.isElectron)
-  const [theme, setTheme] = useState<ThemeMode>(() => initialTheme())
+  const [themePreference, setThemePreference] = useState<ThemePreference>(() => initialThemePreference())
+  const [resolvedTheme, setResolvedTheme] = useState<ResolvedTheme>(() => resolveTheme(initialThemePreference()))
+  const theme = resolvedTheme
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('default')
   const [executionDetail, setExecutionDetail] = useState<AgentSettings['execution_detail']>('simple')
   const [draftFill, setDraftFill] = useState<{ text: string; key: number } | null>(null)
   const [modelSelection, setModelSelection] = useState<ModelSelection>({
-    provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
+    provider: 'openai', model_name: 'gpt-luna-latest', reasoning_effort: 'medium',
   })
   const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
   const [savingModelSelection, setSavingModelSelection] = useState(false)
@@ -397,6 +406,8 @@ export default function App() {
         if (affectsActiveConversation) void loadPendingAccessGrant()
         return
       }
+      // A turn learned what a local model can do now.
+      if (event.event === 'model_catalog.changed') window.dispatchEvent(new Event('monaw:model-catalog-changed'))
       if (event.event === 'usage.changed') {
         if (affectsActiveConversation) setUsageRefreshKey((value) => value + 1)
         return
@@ -447,14 +458,15 @@ export default function App() {
   }, [eventChannelConnected, loadConversations, loadScheduledTasks, loadVisibleSettings])
 
   useEffect(() => {
-    try {
-      window.localStorage?.setItem(THEME_STORAGE_KEY, theme)
-    } catch {
-      // Ignore storage errors in restricted environments.
-    }
-    document.documentElement.style.colorScheme = theme
-    void window.electronAPI?.setTheme?.(theme)
-  }, [theme])
+    setResolvedTheme(applyTheme(themePreference, { persist: true }))
+  }, [themePreference])
+
+  useEffect(() => subscribeThemeSync({
+    onTheme: (pref, resolved) => {
+      setThemePreference(pref)
+      setResolvedTheme(resolved)
+    },
+  }), [])
 
   const handleApprovalModeChange = async (mode: ApprovalMode) => {
     if (mode === approvalMode || savingApprovalMode) return
@@ -526,6 +538,10 @@ export default function App() {
     }
   }
 
+  const selectedRun = runController.snapshot?.conversation_id === runConversationId ? runController.snapshot : null
+  // The backend takes no new turn in a chat until its user has checked an unconfirmed action.
+  const chatNeedsReview = Boolean(selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status))
+
   const handleSend = (text: string, attachments: UploadedAttachment[] = [], playbookId?: string, playbookParameters?: Record<string, unknown>) => {
     if (savingWorkspace) return
     const generation = workspaceGenerationRef.current
@@ -543,7 +559,7 @@ export default function App() {
     || item.conversationId === steeringConversationId)
   const sendQueuedNow = (id: string) => {
     const item = chatQueue.find((entry) => entry.id === id)
-    if (!item || isStreaming) return
+    if (!item || isStreaming || chatNeedsReview) return
     removeQueued(id)
     handleSend(item.text, item.attachments)
   }
@@ -551,11 +567,11 @@ export default function App() {
   // Queued messages run one at a time, each once the turn before it ends.
   const nextQueuedId = chatQueue[0]?.id
   useEffect(() => {
-    if (!nextQueuedId || isStreaming || queuePaused || savingWorkspace || !isBackendReady) return
+    if (!nextQueuedId || isStreaming || queuePaused || savingWorkspace || !isBackendReady || chatNeedsReview) return
     sendQueuedNow(nextQueuedId)
     // sendQueuedNow is rebuilt each render; the guards above are what matter.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nextQueuedId, isStreaming, queuePaused, savingWorkspace, isBackendReady])
+  }, [nextQueuedId, isStreaming, queuePaused, savingWorkspace, isBackendReady, chatNeedsReview])
 
   // Only a new chat can change folders; ignore responses after navigation.
   const handleWorkspaceChange = async (path: string) => {
@@ -623,12 +639,26 @@ export default function App() {
     setShowScheduledTaskDialog(true)
   }
 
-  const handleSelectScheduledRun = (conversationId: string) => {
-    workspaceGenerationRef.current += 1
-    activeConvIdRef.current = conversationId
-    setActiveConvId(conversationId)
-    loadConversations()
+  const openRunConversation = (conversationId: string) => {
+    handleSelectConversation(conversationId)
+    if (conversationId === activeConvId) {
+      refreshMessages()
+      void runController.refresh()
+    }
+    void loadConversations()
   }
+
+  const companionHandoffRef = useRef(openRunConversation)
+  companionHandoffRef.current = openRunConversation
+  useEffect(() => {
+    let live = true
+    const receive = () => { void window.electronAPI?.takeCompanionHandoff?.().then(id => {
+      if (live && id) { companionHandoffRef.current(id); void window.electronAPI?.ackCompanionHandoff?.(id).catch(() => {}) }
+    }).catch(() => {}) }
+    const unsubscribe = window.electronAPI?.onCompanionHandoff?.(receive)
+    receive()
+    return () => { live = false; unsubscribe?.() }
+  }, [])
 
   const handleToggleScheduledTaskEnabled = async (id: string, enabled: boolean) => {
     await perform(`task:${id}`, 'Saving schedule', () => updateScheduledTask(id, { enabled }), (updated) => {
@@ -657,7 +687,6 @@ export default function App() {
   }
 
   const activeConversation = conversations.find((conversation) => conversation.id === activeConvId)
-  const selectedRun = runController.snapshot?.conversation_id === runConversationId ? runController.snapshot : null
   // Keep the selector available while the newly selected run's full snapshot loads.
   const displayedRun = selectedRun ?? (runController.run?.conversation_id === runConversationId ? runController.run : null)
   const lastMessage = messages[messages.length - 1]
@@ -688,18 +717,19 @@ export default function App() {
         + (settingsLoaded ? 25 : 0),
     )
     return (
-      <div className={`app-surface theme-${theme} flex h-screen w-screen flex-col overflow-hidden`}>
+      <div className={`app-surface theme-${theme} app-shell`}>
         <AppBar startup sidebarCollapsed={false} onToggleSidebar={() => {}}
           agentName={agentName} status="starting" approvalMode={approvalMode} />
         <StartupScreen key={startupAttempt} status={startupStatus} progress={startupProgress}
           onRetry={() => setStartupAttempt((attempt) => attempt + 1)}
           onContinue={() => setStartupDismissed(true)} />
+        <CloseWindowDialog />
       </div>
     )
   }
 
   return (
-    <div className={`app-surface ${theme === 'light' ? 'theme-light' : 'theme-dark'} flex h-screen w-screen flex-col overflow-hidden`}>
+    <div className={`app-surface ${theme === 'light' ? 'theme-light' : 'theme-dark'} app-shell`}>
       <AppBar
         sidebarCollapsed={isSidebarCollapsed}
         onToggleSidebar={() => setIsSidebarCollapsed((value) => !value)}
@@ -712,19 +742,19 @@ export default function App() {
         approvalMode={approvalMode}
         onOpenPermissions={() => openSettings('permissions')}
         actions={<>
-          <button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost st-btn-sm mr-1" aria-label="Open playbook library" title="Playbook library"><BookOpen size={14} aria-hidden="true" /><span className="hidden min-[900px]:inline">Playbooks</span></button>
+          <button type="button" onClick={() => setShowPlaybooks(true)} className="no-drag st-btn st-btn-ghost" aria-label="Open playbook library" title="Playbook library"><Icon name="book" size={14} /><span className="app-bar-playbooks-label">Playbooks</span></button>
           {activeConvId && <ChangesReview key={activeConvId} conversationId={activeConvId} runs={runController.runs} snapshot={selectedRun}
             legacyUndo={completedRun && hasUndo && (
-              <details className="mb-4 text-xs text-st-text-muted">
-                <summary className="inline-flex cursor-pointer rounded-md border border-st-border px-2 py-1 hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review individual file changes</summary>
-                <p className="mt-2 text-[11px] text-st-text-faint">These controls undo individual supported file operations. They do not restore the entire Run.</p>
-                <div className="mt-2"><RecoveryPanel snapshot={completedRun} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
+              <details className="ui-mb-4 ui-text-s ui-ink-2">
+                <summary className="st-btn st-btn-ghost">Review individual file changes</summary>
+                <p className="ui-mt-2 ui-text-s ui-ink-2">These controls undo individual supported file operations. They do not restore the entire Run.</p>
+                <div className="ui-mt-2"><RecoveryPanel snapshot={completedRun} operations={runController.operations} onUndo={handleUndoOperation} onRefresh={runController.refreshRun} /></div>
               </details>
             )}
           />}
         </>}
       />
-      <div className="chat-interface relative flex min-h-0 flex-1 overflow-hidden">
+      <div className="chat-interface app-body">
         <Sidebar
           conversations={conversations}
           activeId={activeConvId}
@@ -745,16 +775,16 @@ export default function App() {
           actionFeedback={actionFeedback}
           onOpenScheduledTaskCreate={openScheduledTaskCreate}
           onOpenScheduledTaskEdit={openScheduledTaskEdit}
-          onSelectScheduledRun={handleSelectScheduledRun}
+          onSelectScheduledRun={openRunConversation}
           onToggleScheduledTaskEnabled={handleToggleScheduledTaskEnabled}
           onDeleteScheduledTask={handleDeleteScheduledTask}
           onRunScheduledTask={handleRunScheduledTask}
           theme={theme}
-          onToggleTheme={() => setTheme((value) => (value === 'light' ? 'dark' : 'light'))}
+          onToggleTheme={() => setThemePreference((current) => (resolveTheme(current) === 'light' ? 'dark' : 'light'))}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <main className="chat-surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="app-main-col">
+          <main className="chat-surface">
             <BrowserControls.Provider value={{ run: selectedRun, onAction: handleRunAction }}>
               <CompletedRunContext.Provider value={completedRun && sourcePrompt ? {
                 run: completedRun, messageId: lastMessage.id, prompt: sourcePrompt, onSaved: () => setShowPlaybooks(true),
@@ -777,7 +807,7 @@ export default function App() {
                       onAction={handleRunAction} onRefresh={runController.refreshRun}
                     />
                   )}
-                  emptyState={showGuide ? (
+                  emptyState={showGuide ? (<>
                     <FirstRunGuide
                       required={readiness.required}
                       optional={readiness.optional}
@@ -787,24 +817,24 @@ export default function App() {
                       onRunExample={(prompt) => handleSend(prompt)}
                       onDismiss={readiness.modelReady ? dismissGuide : undefined}
                     />
-                  ) : undefined}
-                  starterPrompts={!showGuide ? (
+                    <ReportStarter disabled={!isBackendReady} onOpen={() => setShowReports(true)} />
+                  </>) : undefined}
+                  starterPrompts={!showGuide ? (<>
                     <StarterPrompts
                       disabled={!isBackendReady || isStreaming || savingWorkspace}
                       onPickPrompt={(text) => setDraftFill({ text, key: Date.now() })}
                     />
-                  ) : undefined}
+                    <ReportStarter disabled={!isBackendReady} onOpen={() => setShowReports(true)} />
+                  </>) : undefined}
                 />
               </CompletedRunContext.Provider>
             </BrowserControls.Provider>
-            {selectedRun && ['interrupted', 'needs_review'].includes(selectedRun.status) && (
-              <details className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-2 text-xs text-st-warn">
-                <summary className="cursor-pointer rounded-xl border border-st-warn-border bg-st-warn-soft px-3 py-2 font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">Review interrupted action</summary>
-                <div className="max-h-48 overflow-y-auto pt-2">
-                  <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
-                    onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun} />
-                </div>
-              </details>
+            {selectedRun && chatNeedsReview && (
+              <div className="recovery-notice">
+                <RecoveryPanel snapshot={selectedRun} operations={runController.operations} recovery={runController.recovery}
+                  onResolveOperation={handleOperationResolution} onRefresh={runController.refreshRun}
+                  onAcknowledge={runController.acknowledge} />
+              </div>
             )}
             {pendingAccessGrant && (
               <AccessGrantCard
@@ -838,6 +868,7 @@ export default function App() {
               contextRefreshKey={messages.length}
               usageRefreshKey={usageRefreshKey}
               disabled={!isBackendReady || savingWorkspace}
+              sendBlockedReason={chatNeedsReview ? 'Check the stopped action above first, then choose “I’ve checked it”.' : undefined}
               disabledReason={!isBackendReady ? 'Waiting for the local backend to finish starting…' : undefined}
               approvalMode={approvalMode}
               modelSelection={modelSelection}
@@ -877,16 +908,24 @@ export default function App() {
         </Suspense>
       )}
 
-      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)} onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      {showPlaybooks && <PlaybooksDialog onClose={() => setShowPlaybooks(false)}
+        onReports={() => { setShowPlaybooks(false); setShowReports(true) }}
+        onRunPlaybook={(playbook, parameters) => { setShowPlaybooks(false); void handleSend(playbook.trigger_intent, [], playbook.id, parameters) }} />}
+      {showReports && <ReportsDialog workspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
+        onClose={() => setShowReports(false)}
+        onOpenExportChat={conversationId => { setShowReports(false); openRunConversation(conversationId) }}
+        onSchedule={version => { setShowReports(false); setScheduledReport(version); openScheduledTaskCreate() }} />}
 
       {showScheduledTaskDialog && (
         <Suspense fallback={null}>
           <ScheduledTaskDialog
             task={editingScheduledTask}
+            defaultWorkflow={scheduledReport}
             defaultWorkspace={activeConversation?.workspace_dir ?? draftWorkspaceDir}
             defaultModel={modelSelection}
             onClose={() => {
               setShowScheduledTaskDialog(false)
+              setScheduledReport(undefined)
               setEditingScheduledTaskId(null)
             }}
             onSaved={() => {
@@ -895,12 +934,20 @@ export default function App() {
             }}
             onRunConversation={(conversationId) => {
               if (navigationGeneration !== workspaceGenerationRef.current) return
-              handleSelectScheduledRun(conversationId)
-              void loadConversations()
+              openRunConversation(conversationId)
             }}
           />
         </Suspense>
       )}
+      <CloseWindowDialog />
     </div>
+  )
+}
+
+function ReportStarter({ disabled, onOpen }: { disabled: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" className="st-btn st-btn-secondary chat-report-starter" disabled={disabled} onClick={onOpen}>
+      <Icon name="spreadsheet" size={14} />Compare reports
+    </button>
   )
 }

@@ -369,10 +369,9 @@ def _render_fetch_response(
         css = getattr(page, "css", None)
         if callable(css):
             selected_text = _fetch_selection_to_text(css(selector))
-        if not selected_text:
-            selected_text = _fetch_html_to_text(markup)
 
-    text_content = selected_text if selector else _fetch_html_to_text(markup)
+    selector_matched = bool(selected_text)
+    text_content = selected_text or _fetch_html_to_text(markup)
     links = _extract_fetch_links(markup, final_url)
 
     normalized_output = output if output in {"text", "markdown", "html", "links", "metadata"} else "text"
@@ -396,6 +395,7 @@ def _render_fetch_response(
         "links": links if normalized_output in {"links", "metadata"} else links[:20],
         "metadata": {
             "selector": selector,
+            **({"selector_matched": selector_matched} if selector else {}),
             "output": normalized_output,
             "content_type": headers.get("content-type", "") if isinstance(headers, dict) else "",
             "content_length": len(content),
@@ -496,6 +496,15 @@ def _browser_fetch_sync(
                 reason="http_content_empty_blocked_or_javascript_dependent",
                 partial=result,
             )
+        if result["metadata"].get("selector_matched") is False and result["metadata"]["output"] in {"text", "markdown"}:
+            return {
+                "status": "error",
+                "reason_code": "selector_not_found",
+                "url": normalized_url,
+                "final_url": result["final_url"],
+                "title": result["title"],
+                "error": f"No text on the page matches the selector '{selector}'. Retry without it to read the whole page.",
+            }
         return result
     except _RedirectBlocked as exc:
         return exc.error

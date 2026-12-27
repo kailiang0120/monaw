@@ -211,6 +211,7 @@ def enforce_runtime_retention() -> dict[str, int]:
     counts.update(approval_broker.enforce_retention(max_age_days=RETENTION_DAYS))
     counts.update(access_grant_broker.enforce_retention(max_age_days=RETENTION_DAYS))
     counts.update(get_db().enforce_scheduled_task_run_retention(max_age_days=RETENTION_DAYS))
+    counts.update(get_db().prune_report_results(max_age_days=RETENTION_DAYS))
     try:
         from app.agent.durable.journal import Journal
         from app.agent.durable.recovery import _cleanup_file_mutation_snapshots
@@ -232,6 +233,7 @@ def delete_runtime_data() -> dict[str, object]:
     deleted.update(access_grant_broker.clear_all_grants())
     deleted.update(clear_attachment_registry(delete_registered_files=True))
     deleted.update(get_db().clear_scheduled_task_outputs())
+    deleted.update(get_db().prune_report_results())
     deleted.update(_delete_memory_root())
     deleted.update(_delete_stale_database_backups())
     from app.agent.git_changes import reclaim_checkpoints

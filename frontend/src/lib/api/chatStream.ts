@@ -52,7 +52,8 @@ interface ChatStreamHandlers {
   onHeartbeat?: () => void
   onActivity?: () => void
   onThinking?: (content: string) => void
-  onProgress?: (content: string) => void
+  /** `notice` marks a limit on the whole reply rather than a passing step. */
+  onProgress?: (content: string, notice?: boolean) => void
   onPlan?: (plan: PlanEvent) => void
   onStepStart?: (data: StepEvent) => void
   onStepComplete?: (data: StepEvent) => void
@@ -162,7 +163,7 @@ function dispatchSseEvent(
       handlers.onThinking?.(json.content)
     } else if (eventType === 'progress') {
       bumpEvt(state, 'progress')
-      handlers.onProgress?.(json.content)
+      handlers.onProgress?.(json.content, json.notice === true)
     } else if (eventType === 'plan') {
       bumpEvt(state, 'plan')
       handlers.onPlan?.(json)
@@ -277,7 +278,7 @@ export function chatStream(
   onApprovalResolved?: (data: ApprovalEvent) => void,
   onExecutionResumed?: (data: ApprovalEvent) => void,
   onThinking?: (content: string) => void,
-  onProgress?: (content: string) => void,
+  onProgress?: (content: string, notice?: boolean) => void,
   onPlan?: (plan: PlanEvent) => void,
   onStepStart?: (data: StepEvent) => void,
   onStepComplete?: (data: StepEvent) => void,
@@ -416,4 +417,18 @@ export function chatStream(
   })()
 
   return () => controller.abort()
+}
+
+/** Named callbacks for small chat surfaces; shares the desktop stream protocol. */
+export function startChatStream(request: {
+  message: string; conversationId: string | null; attachments: UploadedAttachment[]; runId: string
+}, handlers: ChatStreamHandlers): () => void {
+  return chatStream(request.message, request.conversationId, request.attachments,
+    handlers.onToken, handlers.onToolStart, handlers.onToolEnd, handlers.onDone, handlers.onError,
+    handlers.onApprovalRequired, handlers.onApprovalResolved, handlers.onExecutionResumed,
+    handlers.onThinking, handlers.onProgress, handlers.onPlan, handlers.onStepStart,
+    handlers.onStepComplete, handlers.onObservation, handlers.onRetry, handlers.onAccessGrantRequired,
+    handlers.onToolResumed, handlers.onPing, handlers.onHeartbeat, handlers.onActivity,
+    handlers.onTurnStarted, handlers.onSteeringApplied, undefined, request.runId, undefined,
+    handlers.onResponsePreview, undefined, handlers.onPlaybookEvent, handlers.onUserInputRequired)
 }

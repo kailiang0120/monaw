@@ -35,8 +35,16 @@ _POLICY_DIR.mkdir(parents=True, exist_ok=True)
 _POLICY_FILE = _POLICY_DIR / "controller_policy.md"
 _ALLOWLIST_FILE = _POLICY_DIR / "allowlisted_apps.md"
 
-BLOCKED_PROCESSES = frozenset({
-    "keepass.exe", "1password.exe", "lastpass.exe",
+# Apps that show stored passwords or ask for one. The list covers common names only:
+# it cannot recognize a password inside a browser page or any other window.
+CREDENTIAL_PROCESSES = frozenset({
+    "keepass.exe", "keepassxc.exe", "1password.exe", "lastpass.exe", "bitwarden.exe",
+    "dashlane.exe", "nordpass.exe", "enpass.exe", "keeperpasswordmanager.exe",
+    "proton pass.exe", "protonpass.exe", "roboform.exe",
+    # The Windows Security prompt for a password or PIN.
+    "credentialuibroker.exe",
+})
+BLOCKED_PROCESSES = CREDENTIAL_PROCESSES | frozenset({
     "mmc.exe", "secpol.msc", "gpedit.msc",
     "regedit.exe", "taskmgr.exe", "procexp.exe",
     "cmd.exe", "powershell.exe", "pwsh.exe",

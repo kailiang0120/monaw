@@ -1,0 +1,255 @@
+/* ============================================================================
+   Monaw — Dialogs, Playbooks, Reports, Scheduling & History (Living Ink)
+   ========================================================================== */
+
+.dialog-surface {
+  display: flex;
+  flex-direction: column;
+  width: min(42rem, calc(100vw - 2 * var(--space-4)));
+  max-height: min(86vh, 48rem);
+  overflow: hidden;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+.dialog-surface--wide {
+  width: min(56rem, calc(100vw - 2 * var(--space-4)));
+}
+
+.dialog-surface--narrow {
+  width: min(28rem, calc(100vw - 2 * var(--space-4)));
+}
+
+.dialog-surface--fullscreen {
+  width: min(64rem, calc(100vw - 2 * var(--space-4)));
+  height: min(88vh, 52rem);
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+
+.dialog-title {
+  font-size: var(--text-l);
+  font-weight: var(--weight-strong);
+  color: var(--ink);
+  margin: 0;
+}
+
+.dialog-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+
+.dialog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--sunken);
+  flex-shrink: 0;
+}
+
+/* List items inside Playbooks / Reports / History dialogs */
+.dialog-list-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  transition: border-color var(--fast), background-color var(--fast);
+}
+
+.dialog-list-item:hover {
+  border-color: var(--line-strong);
+}
+
+.dialog-list-item--active {
+  border-color: var(--live);
+  background: var(--accent-soft);
+}
+
+/* Scheduled tasks sidebar list */
+.schedule-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  padding: var(--space-1);
+}
+
+.schedule-toggle {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-s);
+  font-weight: var(--weight-strong);
+  text-align: left;
+}
+
+.schedule-toggle:hover {
+  color: var(--ink);
+}
+
+.schedule-item {
+  border-radius: var(--radius);
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  color: var(--ink-2);
+}
+
+.schedule-item:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* Date/time picker grid */
+.dtp-popover {
+  z-index: 220;
+  width: 18rem;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+}
+
+.dtp-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.dtp-day {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-s);
+  font-variant-numeric: tabular-nums;
+}
+
+.dtp-day:hover {
+  background: var(--accent-soft);
+}
+
+.dtp-day--selected {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--weight-medium);
+}
+
+.dtp-day--muted {
+  color: var(--ink-2);
+  opacity: 0.55;
+}
+
+/* Image preview lightbox */
+.image-preview-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sunken);
+  border-radius: var(--radius);
+  overflow: auto;
+  min-height: 12rem;
+  max-height: 68vh;
+}
+
+.image-preview-frame img {
+  display: block;
+  max-width: 100%;
+  max-height: 68vh;
+  object-fit: contain;
+}
+
+/* Inline confirmation bar */
+.inline-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+  color: var(--ink);
+  font-size: var(--text-s);
+}
+
+/* Connector catalog grid */
+.connector-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--space-3);
+}
+
+/* Table helpers */
+.ui-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--raised);
+}
+
+.ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-s);
+}
+
+.ui-table th,
+.ui-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ui-table th {
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-weight: var(--weight-strong);
+}
+
+.ui-table tr:last-child td {
+  border-bottom: 0;
+}
+
+/* Report findings & tabs */
+.report-tab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: var(--space-2);
+}

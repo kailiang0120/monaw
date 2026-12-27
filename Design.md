@@ -1,5 +1,7 @@
 # Monaw UI Design Guide (`Design.md`)
 
+> **Since v1.3, Monaw is built on [Living Ink](https://living-ink.kailiang.dev/).** Its rules and tokens (`--ground`, `--ink`, `--line`, `--live`, `--accent`) come first; `frontend/src/styles/ink-monaw.css` holds Monaw's own ink. The parts below about Tailwind, `lucide-react`, Google Fonts and fixed color values describe the earlier design and no longer apply. The component list and the sections on wording, dialogs and focus still do.
+
 > **Authoritative UI & Frontend Engineering Reference for Agents and Contributors**
 >
 > Every new screen, dialog, settings panel, card, row, button, or interactive control in Monaw must follow this guide. Reuse existing design tokens (`--st-*`), stylesheets, and primitives instead of inventing ad-hoc colors, heights, or layout patterns.

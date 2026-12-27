@@ -35,7 +35,7 @@ export function DialogShell({
   as = 'div',
   onSubmit,
   className = '',
-  overlayClassName = 'p-4',
+  overlayClassName = '',
   portal = true,
   children,
 }: DialogShellProps) {
@@ -46,7 +46,7 @@ export function DialogShell({
     remountKey,
   })
 
-  const surfaceClassName = `settings-shell rounded-2xl ${className}`.trim()
+  const surfaceClassName = `settings-shell ${className}`.trim()
   const surfaceProps = {
     role: 'dialog' as const,
     'aria-modal': true as const,
@@ -58,7 +58,7 @@ export function DialogShell({
 
   const content = (
     <div
-      className={`st-overlay fixed inset-0 below-app-bar z-50 flex items-center justify-center ${overlayClassName}`.trim()}
+      className={`st-overlay below-app-bar ${overlayClassName}`.trim()}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && onBackdropClose !== null) {
           ;(onBackdropClose ?? onClose)()
@@ -107,7 +107,7 @@ export function DiscardConfirmBar({
   return (
     <>
       <p role="alert" className="st-desc">{message}</p>
-      <div className="flex items-center gap-2">
+      <div className="ui-flex ui-center ui-gap-2">
         <button ref={keepEditingRef} type="button" onClick={onKeepEditing} className="st-btn st-btn-ghost">
           {keepLabel}
         </button>

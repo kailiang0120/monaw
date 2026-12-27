@@ -10,8 +10,10 @@ import {
   resolveRunOperation,
   resumeRun,
   stopRun,
+  acknowledgeRun,
 } from '../lib/api/runs'
 import type {
+  RunCommand,
   OperationResolution,
   RecoveryReport,
   RunCommandResponse,
@@ -102,6 +104,7 @@ export interface UseRunControllerResult {
   pause: () => Promise<RunCommandResponse>
   resume: () => Promise<RunCommandResponse>
   stop: () => Promise<RunCommandResponse>
+  acknowledge: () => Promise<RunCommandResponse>
   verifyOperation: (operationId: string) => Promise<unknown>
   skipOperation: (operationId: string) => Promise<unknown>
 }
@@ -448,18 +451,30 @@ export function useRunController(conversationId: string | null): UseRunControlle
     return () => window.clearTimeout(timer)
   }, [events, loadRunDetails, selectedRunId, startSeq])
 
-  const runCommand = useCallback(async (action: 'pause' | 'resume' | 'stop'): Promise<RunCommandResponse> => {
-    const current = snapshotRef.current
+  const runCommand = useCallback(async (action: RunCommand): Promise<RunCommandResponse> => {
     const currentRunId = selectedRunIdRef.current
-    if (!currentRunId || !current) throw new RunActionUnavailableError(action)
-    if ((revisionFenceByRunRef.current.get(currentRunId) ?? current.revision) > current.revision) {
-      throw new RunActionUnavailableError('refresh')
+    if (!currentRunId) throw new RunActionUnavailableError(action)
+    const outdated = (snapshot: RunSnapshot) => (
+      (revisionFenceByRunRef.current.get(currentRunId) ?? snapshot.revision) > snapshot.revision
+    )
+    let current = snapshotRef.current
+    if (action !== 'resume' && (!current || outdated(current))) {
+      // An event just announced a newer revision whose status is still loading.
+      // Pause and Stop must not be lost to that, so read the Run and go on.
+      const latest = mergeRunIndex([await fetchRun(currentRunId)])[0]
+      if (selectedRunIdRef.current !== currentRunId) throw new RunActionUnavailableError(action)
+      setCurrentSnapshot(latest)
+      current = latest
     }
+    if (!current) throw new RunActionUnavailableError(action)
+    if (action === 'resume' && outdated(current)) throw new RunActionUnavailableError('refresh')
     if (!current.available_actions.includes(action)) throw new RunActionUnavailableError(action)
     const send = (snapshot: RunSnapshot) => action === 'pause'
       ? pauseRun(currentRunId, snapshot)
       : action === 'resume'
         ? resumeRun(currentRunId, snapshot)
+        : action === 'acknowledge'
+          ? acknowledgeRun(currentRunId, snapshot)
         : stopRun(currentRunId, snapshot)
     try {
       let response: RunCommandResponse
@@ -468,9 +483,9 @@ export function useRunController(conversationId: string | null): UseRunControlle
       } catch (caught) {
         // A running Run advances its revision with every event, so a Pause or
         // Stop pressed just before the UI caught up would otherwise fail. Both
-        // mean the same thing at any revision; Continue is never retried
-        // because it acts on the state the user saw.
-        if (action === 'resume' || !(caught instanceof ApiError) || caught.code !== 'revision_conflict') throw caught
+        // mean the same thing at any revision; Continue and a finished
+        // review are never retried because they act on the state the user saw.
+        if (action === 'resume' || action === 'acknowledge' || !(caught instanceof ApiError) || caught.code !== 'revision_conflict') throw caught
         await refresh()
         const fresh = snapshotRef.current
         if (selectedRunIdRef.current !== currentRunId || !fresh || fresh.run_id !== currentRunId
@@ -485,7 +500,7 @@ export function useRunController(conversationId: string | null): UseRunControlle
       setError(asError(caught))
       throw caught
     }
-  }, [refresh, setCurrentSnapshot])
+  }, [mergeRunIndex, refresh, setCurrentSnapshot])
 
   const resolveOperation = useCallback(async (
     operationId: string,
@@ -533,6 +548,7 @@ export function useRunController(conversationId: string | null): UseRunControlle
     pause: () => runCommand('pause'),
     resume: () => runCommand('resume'),
     stop: () => runCommand('stop'),
+    acknowledge: () => runCommand('acknowledge'),
     verifyOperation: (operationId) => resolveOperation(operationId, 'verify'),
     skipOperation: (operationId) => resolveOperation(operationId, 'skip'),
   }

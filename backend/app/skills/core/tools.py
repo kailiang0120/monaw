@@ -15,10 +15,23 @@ _BIN_OPS = {
     ast.Div: operator.truediv,
     ast.FloorDiv: operator.floordiv,
     ast.Mod: operator.mod,
-    ast.Pow: operator.pow,
+    ast.Pow: lambda base, exponent: _bounded_pow(base, exponent),
 }
 _UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
 _MATH_NAMES = {key: value for key, value in math.__dict__.items() if not key.startswith("_")}
+
+
+# Python integers grow without bound, so one short expression could otherwise
+# occupy the whole process.
+_MAX_POWER_BITS = 100_000
+_MAX_COMBINATORIC = 10_000
+
+
+def _bounded_pow(base, exponent):
+    if isinstance(base, int) and isinstance(exponent, int) and exponent > 0:
+        if base.bit_length() * exponent > _MAX_POWER_BITS and abs(base) > 1:
+            raise ValueError("The result is too large to calculate exactly. Use a float, for example 9.0**9.")
+    return base ** exponent
 
 
 def _eval_math_node(node: ast.AST):
@@ -36,7 +49,13 @@ def _eval_math_node(node: ast.AST):
         fn = _MATH_NAMES[node.func.id]
         if not callable(fn):
             raise ValueError(f"'{node.func.id}' is not callable")
-        return fn(*[_eval_math_node(arg) for arg in node.args])
+        if node.keywords:
+            raise ValueError(f"Keyword arguments are not supported; pass {node.func.id}() arguments by position.")
+        args = [_eval_math_node(arg) for arg in node.args]
+        # The last argument sets the work: factorial(n), comb(n, k), perm(n, k).
+        if node.func.id in {"factorial", "comb", "perm"} and args and args[-1] > _MAX_COMBINATORIC:
+            raise ValueError(f"{node.func.id}() is limited to {_MAX_COMBINATORIC}.")
+        return fn(*args)
     raise ValueError(f"Unsupported expression: {ast.dump(node, include_attributes=False)}")
 
 
@@ -45,16 +64,19 @@ def _calculator(expression: str) -> str:
         result = _eval_math_node(ast.parse(expression, mode="eval"))
         return str(result)
     except Exception as exc:
-        return f"Error: {exc}"
+        return json.dumps({"status": "error", "error": f"Could not evaluate the expression: {exc}"}, ensure_ascii=False)
 
 
 def _datetime_tool() -> str:
+    from app.agent.scheduler import local_timezone_name
+
     local_now = datetime.now().astimezone()
     utc_now = datetime.now(timezone.utc)
     return json.dumps(
         {
             "local": local_now.isoformat(),
-            "timezone": local_now.tzname(),
+            # Scheduled tasks take an IANA name; Windows itself reports its own names.
+            "timezone": local_timezone_name() or local_now.tzname(),
             "utc": utc_now.isoformat(),
             "epoch_seconds": int(local_now.timestamp()),
         }

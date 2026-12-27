@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 ToolStatus = Literal[
     "ok",
@@ -16,6 +16,24 @@ ToolStatus = Literal[
     "pending_approval",
     "pending_access_grant",
 ]
+
+
+_TOOL_STATUSES = frozenset(get_args(ToolStatus))
+
+
+def payload_status(payload: Any) -> str:
+    """The status a tool result states, or "" when it states none.
+
+    MCP results say it with ``is_error`` or ``ok`` rather than ``status``.
+    """
+    if not isinstance(payload, dict):
+        return ""
+    status = str(payload.get("status") or "").lower()
+    if status in _TOOL_STATUSES and status != "ok":
+        return status
+    if payload.get("is_error") is True or payload.get("ok") is False:
+        return "error"
+    return status if status in _TOOL_STATUSES else ""
 
 
 @dataclass(frozen=True)
@@ -61,9 +79,7 @@ class ToolCallResult:
             payload = None
         if isinstance(payload, dict):
             normalized = payload
-            raw_status = str(payload.get("status") or "").lower()
-            if raw_status in {"ok", "error", "blocked", "denied", "failed", "cancelled", "pending_approval", "pending_access_grant"}:
-                status = raw_status  # type: ignore[assignment]
+            status = payload_status(payload) or status  # type: ignore[assignment]
         error = None
         if normalized and status != "ok":
             error = str(normalized.get("error") or normalized.get("reason") or "") or None

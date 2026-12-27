@@ -38,7 +38,7 @@ describe('ChangesReview', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Workspace changes' })
     expect(dialog.parentElement).toBe(themeRoot)
     expect(appBar).not.toContainElement(dialog)
-    expect(dialog).toHaveClass('chat-surface', 'bg-st-nav', 'below-app-bar')
+    expect(dialog).toHaveClass('chat-surface', 'ui-bg-sunken', 'below-app-bar')
 
     fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }))
     expect(screen.queryByRole('dialog', { name: 'Workspace changes' })).not.toBeInTheDocument()

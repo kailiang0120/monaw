@@ -18,8 +18,18 @@ export async function fetchAttachmentObjectUrl(
   return URL.createObjectURL(await response.blob())
 }
 
+/** Open the file itself in its default app. Outside the desktop app, download a copy instead. */
+export async function openAttachment(
+  attachment: Pick<UploadedAttachment, 'id' | 'name' | 'conversation_id'>,
+): Promise<void> {
+  const open = window.electronAPI?.openAttachment
+  if (!open) return downloadAttachment(attachment)
+  const problem = await open(attachment.id, attachment.conversation_id)
+  if (problem) throw new Error(problem)
+}
+
 export async function downloadAttachment(
-  attachment: Pick<UploadedAttachment, 'id' | 'name'>,
+  attachment: Pick<UploadedAttachment, 'id' | 'name' | 'conversation_id'>,
 ): Promise<void> {
   const objectUrl = await fetchAttachmentObjectUrl(attachment)
   try {

@@ -1,15 +1,19 @@
 const { installStdioErrorHandlers } = require('./stdio-errors.cjs')
 installStdioErrorHandlers()
 
-const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification, screen, desktopCapturer, Tray, Menu } = require('electron')
+const { createCompanion } = require('./companion.cjs')
+const { createCloseBehavior } = require('./close-behavior.cjs')
+const { endAfterSaving } = require('./final-exit.cjs')
 const path = require('path')
 const os = require('os')
-const { spawn, spawnSync } = require('child_process')
+const { spawn } = require('child_process')
 const http = require('http')
 const fs = require('fs')
 const { fileURLToPath } = require('url')
 const runtimeConfig = require('../config/runtime.json')
 const { backendLaunch } = require('./backend-launch.cjs')
+const { stopBackendGroup, stopBackendTree } = require('./backend-process.cjs')
 const { createUpdateController } = require('./updates.cjs')
 const { portInUse, startupFailureMessage } = require('./backend-startup.cjs')
 const { showStartupMessage } = require('./message-window.cjs')
@@ -21,10 +25,9 @@ const {
   mintControlSession,
   normalizeBackendHost,
 } = require('./control-auth')
-const { SECRET_FIELDS, createCredentialVault } = require('./credential-vault')
+const { backendUpdate, createCredentialVault, isCredentialId } = require('./credential-vault')
 const { createMcpCredentialVault, createMcpCredentialService } = require('./mcp-credential-vault.cjs')
 const { isExternalOpenableUrl, windowOpenTarget } = require('./navigation-policy')
-const CREDENTIAL_IDS = new Set(Object.keys(SECRET_FIELDS))
 const MAX_IPC_STRING_LENGTH = 20_000
 
 const BACKEND_HOST = normalizeBackendHost(
@@ -47,6 +50,9 @@ const APP_THEME_COLORS = {
 }
 const WINDOW_ACTIONS = new Set(['minimize', 'toggle-maximize', 'close'])
 
+let companion = null
+let closeBehavior = null
+let companionHandoff = ''
 let mainWindow = null
 let backendProcess = null
 let backendUvCommand = null
@@ -167,6 +173,8 @@ function spawnBackend() {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
+      // Keep uv and its child in a group owned exclusively by this app.
+      detached: process.platform !== 'win32',
     }
   )
   backendProcess = proc
@@ -250,23 +258,18 @@ function killBackend() {
   const proc = backendProcess
   backendProcess = null
   if (process.platform === 'win32') {
-    const result = spawnSync(
-      'taskkill',
-      ['/pid', String(proc.pid), '/t', '/f'],
-      {
-        windowsHide: true,
-        stdio: 'ignore',
-      },
-    )
-    if (result.error || result.status !== 0) {
+    const { timedOut, ms } = stopBackendTree(proc)
+    if (timedOut || ms > 2000) {
+      // Quitting was slow. Leave the reason where support looks first.
       try {
-        proc.kill()
-      } catch {
-        // The backend may have exited between the check and taskkill.
+        fs.appendFileSync(path.join(getBackendRuntimeDir(), 'backend.log'),
+          `[${new Date().toISOString()}] [shutdown] stopping the backend took ${ms} ms${timedOut ? '; left to finish in the background' : ''}\n`)
+      } catch (err) {
+        console.warn('[main] Failed to record a slow shutdown', err.message)
       }
     }
   } else {
-    proc.kill('SIGTERM')
+    stopBackendGroup(proc)
   }
 }
 
@@ -311,8 +314,8 @@ function buildContentSecurityPolicy() {
       `script-src 'self' 'unsafe-inline' 'unsafe-eval' ${viteHttp} ${viteLoopbackHttp}`,
       `connect-src 'self' ${backendHttp} ${viteHttp} ${viteLoopbackHttp} ${viteWs} ${viteLoopbackWs}`,
       `img-src 'self' data: blob: ${backendHttp}`,
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'",
       "object-src 'none'",
       "base-uri 'none'",
       "frame-ancestors 'none'",
@@ -359,7 +362,7 @@ function isTrustedRendererUrl(value) {
 }
 
 function isTrustedRenderer(webContents, value) {
-  if (!mainWindow || webContents.id !== mainWindow.webContents.id) return false
+  if (webContents.id !== mainWindow?.webContents.id && !companion?.owns(webContents)) return false
   return isTrustedRendererUrl(value || webContents.getURL())
 }
 
@@ -417,7 +420,7 @@ function assertOptionalIpcString(value, name, maxLength = MAX_IPC_STRING_LENGTH)
 
 function assertCredentialId(id) {
   const value = assertIpcString(id, 'credential id', 80)
-  if (!CREDENTIAL_IDS.has(value)) {
+  if (!isCredentialId(value)) {
     throw new Error('IPC request rejected: unsupported credential id')
   }
   return value
@@ -447,15 +450,18 @@ function handleUntrustedNavigation(event, url) {
   event.preventDefault()
 }
 
-function installMediaPermissionHandler() {
+// Voice input, and a notification when an action waits for approval.
+const RENDERER_PERMISSIONS = new Set(['media', 'notifications'])
+
+function installPermissionHandler() {
   session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
-    const allowed = permission === 'media' && isTrustedRenderer(webContents, requestingOrigin)
+    const allowed = RENDERER_PERMISSIONS.has(permission) && isTrustedRenderer(webContents, requestingOrigin)
     console.log('[main] Permission check', { permission, requestingOrigin, allowed })
     return allowed
   })
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const requestingUrl = (details && details.requestingUrl) || webContents.getURL()
-    const allowed = permission === 'media' && isTrustedRenderer(webContents, requestingUrl)
+    const allowed = RENDERER_PERMISSIONS.has(permission) && isTrustedRenderer(webContents, requestingUrl)
     console.log('[main] Permission request', { permission, requestingUrl, allowed })
     callback(allowed)
   })
@@ -527,6 +533,7 @@ function createWindow() {
   const sendMaximized = () => mainWindow?.webContents.send('window:maximized', mainWindow.isMaximized())
   mainWindow.on('maximize', sendMaximized)
   mainWindow.on('unmaximize', sendMaximized)
+  mainWindow.on('close', event => closeBehavior.onClose(event, mainWindow))
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
@@ -546,14 +553,50 @@ app.whenReady().then(async () => {
     console.error('[main] Profile-bound recovery is unavailable:', err.message)
   }
   installContentSecurityPolicy()
-  installMediaPermissionHandler()
+  installPermissionHandler()
   if (await portInUse(BACKEND_HOST, BACKEND_PORT)) {
     reportStartupFailure({ kind: 'port_in_use' })
     return
   }
   if (!currentBackendLaunch().frozen) backendUvCommand = await pickBackendUv()
   spawnBackend()
+  closeBehavior = createCloseBehavior({
+    store: await getStore().catch((err) => {
+      console.error('[main] Window settings are unavailable:', err.message)
+      return null
+    }),
+    ipcMain, assertTrusted: assertTrustedIpcSender, mainWindow: () => mainWindow,
+    trayInUse: () => Boolean(companion?.enabled()), quitting: () => appQuitting, quit: () => app.quit(),
+  })
   createWindow()
+
+  ipcMain.handle('companion:take-handoff', event => {
+    assertTrustedIpcSender(event)
+    if (event.sender.id !== mainWindow?.webContents.id) throw new Error('Main window required')
+    const id = companionHandoff
+    return id
+  })
+  ipcMain.handle('companion:ack-handoff', (event, id) => {
+    assertTrustedIpcSender(event)
+    if (event.sender.id !== mainWindow?.webContents.id) throw new Error('Main window required')
+    if (id === companionHandoff) companionHandoff = ''
+  })
+  // The tray and window are created only when the user chooses companion mode.
+  companion = createCompanion({ BrowserWindow, screen, desktopCapturer, ipcMain, Tray, Menu,
+    icon: getAppIconPath(), preload: path.join(__dirname, 'preload.js'), backendBaseUrl: BACKEND_BASE_URL,
+    useDevServer, assertTrusted: assertTrustedIpcSender, trustedUrl: isTrustedRendererUrl,
+    openExternal: openExternalUrl, quitting: () => appQuitting, quit: () => app.quit(),
+    hideMain: () => mainWindow?.hide(),
+    // The backend applies the same hidden-window list as the agent's screenshots. It finds windows only on Windows.
+    captureDisplay: process.platform === 'win32' ? captureDisplayWithoutPrivateWindows : null,
+    showMain: conversationId => {
+      // Without a conversation, keep any handoff the main window has not acknowledged yet.
+      if (conversationId) companionHandoff = conversationId
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show(); mainWindow.focus()
+      if (conversationId) mainWindow.webContents.send('companion:handoff')
+    } })
 
   const updatesEnabled = app.isPackaged && process.platform === 'win32'
   const updater = updatesEnabled ? require('electron-updater').autoUpdater : null
@@ -595,8 +638,11 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   appQuitting = true
+  companion?.dispose()
   killBackend()
 })
+
+endAfterSaving({ app, getSession: () => session.defaultSession })
 
 let store = null
 function readLegacyStoreData() {
@@ -657,6 +703,61 @@ async function getMcpCredentialService() {
     }))
   }
   return mcpCredentialService
+}
+
+function captureDisplayWithoutPrivateWindows(displayId) {
+  const display = screen.getAllDisplays().find((item) => String(item.id) === displayId)
+  if (!display) return Promise.reject(new Error('Choose an available display'))
+  const bounds = screen.dipToScreenRect(null, display.bounds)
+  return new Promise((resolve, reject) => {
+    const body = Buffer.from(JSON.stringify(bounds), 'utf8')
+    // This scope never appears in control:get-session, so a page cannot take a picture by itself.
+    const session = mintControlSession(CONTROL_SECRET, CONTROL_SESSION_ID, undefined, ['screen:capture'])
+    const request = http.request(`${BACKEND_BASE_URL}/api/screen/snapshot`, {
+      method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json',
+        'Content-Length': String(body.length) },
+    }, (response) => {
+      const chunks = []
+      let size = 0
+      response.on('data', (chunk) => {
+        size += chunk.length
+        if (size > 96 * 1024 * 1024) request.destroy(new Error('The snapshot is too large'))
+        else chunks.push(chunk)
+      })
+      response.on('end', () => {
+        try {
+          const result = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          if (response.statusCode !== 200) throw new Error(result.message || 'Screen capture failed. Try again.')
+          resolve({ dataUrl: result.data_url, hiddenWindows: result.hidden_windows })
+        } catch (error) { reject(error instanceof SyntaxError ? new Error('Screen capture failed. Try again.') : error) }
+      })
+    })
+    request.setTimeout(20_000, () => request.destroy(new Error('Screen capture took too long. Try again.')))
+    request.on('error', reject)
+    request.end(body)
+  })
+}
+
+/** Resolves to the file's path. The page never receives this scope, so it can only name a file by its ID. */
+function locateAttachment(id, conversationId) {
+  const session = mintControlSession(CONTROL_SECRET, CONTROL_SESSION_ID, undefined, ['files:locate'])
+  const query = conversationId ? `?conversation_id=${encodeURIComponent(conversationId)}` : ''
+  return new Promise((resolve, reject) => {
+    const request = http.get(`${BACKEND_BASE_URL}/api/files/${encodeURIComponent(id)}/location${query}`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    }, (response) => {
+      const chunks = []
+      response.on('data', (chunk) => chunks.push(chunk))
+      response.on('end', () => {
+        if (response.statusCode === 404) return reject(new Error('The file was moved, renamed or deleted.'))
+        if (response.statusCode === 415) return reject(new Error('Monaw does not open this type of file.'))
+        try { resolve(assertIpcString(JSON.parse(Buffer.concat(chunks).toString('utf8')).path, 'file path', 32768)) }
+        catch { reject(new Error('Monaw could not find the file. Try again.')) }
+      })
+    })
+    request.setTimeout(10_000, () => request.destroy())
+    request.on('error', () => reject(new Error('Monaw could not find the file. Try again.')))
+  })
 }
 
 function requestMcpBackend(method, suffix, payload) {
@@ -781,7 +882,7 @@ ipcMain.handle('credentials:set', async (event, id, value) => {
   const credentialValue = assertIpcString(value, 'credential value')
   const vault = await getCredentialVault()
   vault.setCredential(credentialId, credentialValue)
-  await updateBackendSettings({ [SECRET_FIELDS[credentialId].backendField]: credentialValue })
+  await updateBackendSettings(backendUpdate(credentialId, credentialValue))
   return vault.status()
 })
 
@@ -790,7 +891,7 @@ ipcMain.handle('credentials:delete', async (event, id) => {
   const credentialId = assertCredentialId(id)
   const vault = await getCredentialVault()
   vault.deleteCredential(credentialId)
-  await updateBackendSettings({ [SECRET_FIELDS[credentialId].backendField]: '' })
+  await updateBackendSettings(backendUpdate(credentialId, ''))
   return vault.status()
 })
 
@@ -844,6 +945,26 @@ ipcMain.handle('window:is-maximized', async (event) => {
 ipcMain.handle('clipboard:write-text', async (event, text) => {
   assertTrustedIpcSender(event)
   clipboard.writeText(assertIpcString(text, 'clipboard text'))
+})
+
+ipcMain.handle('files:open', async (event, id, conversationId) => {
+  assertTrustedIpcSender(event)
+  const fileId = assertIpcString(id, 'file id', 128)
+  const conversation = assertOptionalIpcString(conversationId, 'conversation id', 128)
+  try {
+    return await shell.openPath(await locateAttachment(fileId, conversation))
+  } catch (error) { return error.message }
+})
+
+ipcMain.handle('dialog:select-report', async (event, defaultPath) => {
+  assertTrustedIpcSender(event)
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Choose inventory report',
+    defaultPath: assertOptionalIpcString(defaultPath, 'default path', 4096) || undefined,
+    filters: [{ name: 'Reports', extensions: ['csv', 'xlsx'] }],
+    properties: ['openFile'],
+  })
+  return result.canceled ? '' : result.filePaths[0] || ''
 })
 
 ipcMain.handle('dialog:select-directory', async (event, defaultPath) => {

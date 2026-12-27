@@ -3,6 +3,10 @@
 import json
 
 PROTECTED_CONTEXT = "_context_protected"
+# Restored steps that worked, inside a turn that did not finish. They come back exact while
+# they fit; the value is the shorter text to use when they do not. Failures never carry it.
+SHORTER_CONTEXT = "_context_shorter"
+INTERNAL_CONTEXT_KEYS = frozenset({PROTECTED_CONTEXT, SHORTER_CONTEXT})
 MAX_RESTORED_TASK_MESSAGES = 1000
 
 

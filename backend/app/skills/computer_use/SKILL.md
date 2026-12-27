@@ -1,7 +1,7 @@
 ---
 name: computer-use
 description: "Windows computer use through computer_functions tools. Inspect UI Automation controls first, with window screenshots as a fallback. Also supports clipboard, processes and diagnostics."
-display_name: Windows computer use
+display_name: Computer use
 summary: Inspect and control native Windows applications with focused, verified actions.
 version: 2.1.0
 enabled_by_default: true
@@ -29,7 +29,8 @@ Use these tools for Windows computer-use tasks.
 - Use browser tools for websites. Do not use desktop control for normal browser automation.
 - Pointer and UIA actions require a fresh `state_id`. It belongs to this chat, control session and turn, expires after 10 minutes, and is consumed by one batch. Every snapshot of an interacted window is invalidated, including other chats' snapshots.
 - Monaw activates the window immediately before the first coordinate, keyboard, scroll or drag action. Avoid changing focus for UIA actions.
-- Coordinates use physical pixels, including negative coordinates on secondary monitors. Window-relative coordinates are the default. If the window, scaling or observed UI changes, capture a new state before acting.
+- Coordinates are pixels of the state's screenshot, which is often smaller than the window; Monaw converts them. Without a screenshot they are window pixels. `coordinate_mode=absolute` uses physical screen pixels, like control bounds, and can be negative on secondary monitors. If the window, scaling or observed UI changes, capture a new state before acting.
+- Screenshots are made smaller to save tokens. If small text in one is unreadable, use the UIA text. If that lacks it, say so and offer a sharper picture; set `sharp=true` only when the user asks for it.
 - Batch only inputs that remain valid in the same observed UI. A later coordinate action stops if earlier input changes that UI. Refresh after opening menus, dialogs or another work surface.
 - `status=ok` can mean input was delivered. Claim an outcome only when `verification.verified=true` or fresh observation proves it. Use an action's `expect` for `window_title` (exact `equals`), `element_value` or `selected_option` (`element_index` and `equals`), or `file_exists` (`path`). File existence does not prove file contents or that an existing file was saved again.
 - A partial error, unknown outcome or cancellation requires inspection. Earlier actions may have completed. Never replay the batch or repeat input blindly. Stop is checked between actions and within keyboard, drag and wait loops, but cannot undo inputs already delivered or interrupt an in-flight native provider call.

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import threading
 import uuid
 from types import SimpleNamespace
@@ -10,6 +11,7 @@ from app.agent.access_grant_broker import create_grant_ticket
 from app.agent.approval_broker import create_ticket
 from app.agent.audit import AuditLogger
 from app.agent.controller_policy import ActionType, resolve_permission
+from app.agent.durable.operation_execution import current_operation_execution, without_effect
 from app.agent.execution_resume import register_executor
 from app.agent.runtime_paths import WORKSPACE_DIR
 from app.agent.conversation_workspace import selected_workspace_dir, workspace_path
@@ -322,6 +324,17 @@ def _session_unsupported_result(decision: SandboxDecision, sandbox: dict[str, An
     )
 
 
+def _missing_workdir_result(workdir: str) -> str:
+    return without_effect(json.dumps({"status": "error", "reason_code": "workdir_not_found",
+        "error": f"Working directory does not exist: {workdir}"}, ensure_ascii=False))
+
+
+def _note_command_outcome(exit_code: int | None) -> None:
+    operation = current_operation_execution()
+    if operation is not None and exit_code is not None:
+        operation.attest_builtin_outcome("command_finished")
+
+
 def exec_tool(
     command: str,
     shell: str = "auto",
@@ -349,7 +362,7 @@ def exec_tool(
     )
     sandbox_meta = _sandbox_metadata(decision, effective_workdir)
     if not decision.allowed:
-        return _blocked_sandbox_result(decision, sandbox_meta)
+        return without_effect(_blocked_sandbox_result(decision, sandbox_meta))
 
     effective_shell = decision.effective_shell
     sanitized_env, sandbox_meta = _build_sanitized_env(
@@ -359,7 +372,7 @@ def exec_tool(
         sandbox_meta=sandbox_meta,
     )
     if sanitized_env.blocked:
-        return _blocked_env_result(sanitized_env, sandbox_meta)
+        return without_effect(_blocked_env_result(sanitized_env, sandbox_meta))
 
     pending = _permission_check(
         command=command,
@@ -374,9 +387,14 @@ def exec_tool(
         tool_name="exec",
         bypass_confirmation=_bypass_gate,
         approved_sandbox=_approved_sandbox,
+        extra_payload={"max_stdout": max_stdout, "max_stderr": max_stderr,
+                       "tail_lines": tail_lines, "return_mode": return_mode},
     )
     if pending:
-        return pending
+        return without_effect(pending)
+
+    if not os.path.isdir(effective_workdir):
+        return _missing_workdir_result(effective_workdir)
 
     request = SandboxExecutionRequest(
         command=command,
@@ -405,6 +423,12 @@ def exec_tool(
         result = SandboxManager(getattr(_ACTIVE_SETTINGS, "sandbox", None)).run(request, decision=decision)
     finally:
         unregister_cancellation(call_id)
+    if result.status == "blocked":
+        without_effect("")
+    elif not result.timed_out and not result.cancelled:
+        _note_command_outcome(result.exit_code)
+        if result.exit_code and not result.error:
+            result.error = f"Command exited with code {result.exit_code}."
     _audit.log(
         "exec",
         data={
@@ -457,11 +481,11 @@ def exec_start(
     )
     sandbox_meta = _sandbox_metadata(decision, effective_workdir)
     if not decision.allowed and decision.reason_code in {"command_blocked", "elevated_blocked"}:
-        return _blocked_sandbox_result(decision, sandbox_meta)
+        return without_effect(_blocked_sandbox_result(decision, sandbox_meta))
     if decision.mode in {"docker", "enforce"} or decision.backend == "docker":
-        return _session_unsupported_result(decision, sandbox_meta)
+        return without_effect(_session_unsupported_result(decision, sandbox_meta))
     if not decision.allowed:
-        return _blocked_sandbox_result(decision, sandbox_meta)
+        return without_effect(_blocked_sandbox_result(decision, sandbox_meta))
 
     effective_shell = decision.effective_shell
     sanitized_env, sandbox_meta = _build_sanitized_env(
@@ -471,7 +495,7 @@ def exec_start(
         sandbox_meta=sandbox_meta,
     )
     if sanitized_env.blocked:
-        return _blocked_env_result(sanitized_env, sandbox_meta)
+        return without_effect(_blocked_env_result(sanitized_env, sandbox_meta))
 
     pending = _permission_check(
         command=command,
@@ -488,7 +512,10 @@ def exec_start(
         approved_sandbox=_approved_sandbox,
     )
     if pending:
-        return pending
+        return without_effect(pending)
+
+    if not os.path.isdir(effective_workdir):
+        return _missing_workdir_result(effective_workdir)
 
     try:
         _SESSION_REGISTRY.cleanup_stale(
@@ -576,16 +603,16 @@ def exec_write_stdin(command_id: str, text: str, _bypass_gate: bool = False,
                      _approved_sandbox: dict[str, Any] | None = None) -> str:
     session = _SESSION_REGISTRY.describe(command_id)
     if session is None:
-        return json.dumps(
+        return without_effect(json.dumps(
             {
                 "status": "error",
                 "error": f"Unknown command_id '{command_id}'",
                 "reason_code": "unknown_command",
             },
             ensure_ascii=False,
-        )
+        ))
     if session.get("expired"):
-        return json.dumps(
+        return without_effect(json.dumps(
             {
                 "status": "error",
                 "error": "The exec session exceeded its maximum lifetime.",
@@ -593,7 +620,7 @@ def exec_write_stdin(command_id: str, text: str, _bypass_gate: bool = False,
                 "sandbox": session.get("sandbox", {}),
             },
             ensure_ascii=False,
-        )
+        ))
 
     profile = classify_command(text)
     decision = SandboxPolicy(
@@ -615,10 +642,10 @@ def exec_write_stdin(command_id: str, text: str, _bypass_gate: bool = False,
         "stdin_policy_reason_code": decision.reason_code,
     }
     if not decision.allowed:
-        return _blocked_sandbox_result(decision, sandbox)
+        return without_effect(_blocked_sandbox_result(decision, sandbox))
     session_backend = str(session.get("backend") or session.get("sandbox", {}).get("backend") or "")
     if decision.backend != session_backend:
-        return json.dumps(
+        return without_effect(json.dumps(
             {
                 "status": "blocked",
                 "reason": (
@@ -634,7 +661,7 @@ def exec_write_stdin(command_id: str, text: str, _bypass_gate: bool = False,
                 },
             },
             ensure_ascii=False,
-        )
+        ))
     pending = _permission_check(
         command=text,
         shell=session["shell"],
@@ -650,13 +677,23 @@ def exec_write_stdin(command_id: str, text: str, _bypass_gate: bool = False,
         extra_payload={"command_id": command_id, "text": text},
     )
     if pending:
-        return pending
-    return json.dumps(_SESSION_REGISTRY.write_stdin(command_id, text), ensure_ascii=False)
+        return without_effect(pending)
+    result = _SESSION_REGISTRY.write_stdin(command_id, text)
+    if result["status"] != "ok":
+        # The registry refuses before writing; a failed write raises instead.
+        without_effect("")
+    return json.dumps(result, ensure_ascii=False)
 
 
 def exec_stop(command_id: str, signal: str = "terminate") -> str:
     payload = _SESSION_REGISTRY.stop(command_id, signal)
-    return json.dumps(payload.model_dump(), ensure_ascii=False)
+    if payload.reason_code == "unknown_command":
+        without_effect("")
+    elif payload.reason_code != "stop_incomplete":
+        _note_command_outcome(payload.exit_code)
+    return json.dumps(
+        {**payload.model_dump(), "stopped": payload.reason_code == "stopped"}, ensure_ascii=False
+    )
 
 
 def _parse_json_object(input_str: str) -> dict[str, Any]:
@@ -673,8 +710,8 @@ def _resume_exec(input_str: str) -> str:
         with _REPLAY_ENV_LOCK:
             environment = _REPLAY_ENVIRONMENTS.pop(args["_environment_token"], None)
         if environment is None:
-            return json.dumps({"status": "denied", "reason_code": "exec_environment_expired",
-                "reason": "The approved environment is no longer available; create a fresh action."})
+            return without_effect(json.dumps({"status": "denied", "reason_code": "exec_environment_expired",
+                "reason": "The approved environment is no longer available; create a fresh action."}))
         args["env"] = environment
     return exec_tool(
         command=str(args.get("command", "")),
@@ -684,6 +721,10 @@ def _resume_exec(input_str: str) -> str:
         timeout=int(args.get("timeout", 60) or 60),
         host=str(args.get("host", "local")),
         elevated=bool(args.get("elevated", False)),
+        max_stdout=int(args.get("max_stdout", _MAX_STDOUT)),
+        max_stderr=int(args.get("max_stderr", _MAX_STDERR)),
+        tail_lines=int(args.get("tail_lines", 0)),
+        return_mode=str(args.get("return_mode", "full")),
         _bypass_gate=True,
         _approved_sandbox=args.get("sandbox") or {},
     )
@@ -698,8 +739,8 @@ def _resume_exec_start(input_str: str) -> str:
         with _REPLAY_ENV_LOCK:
             environment = _REPLAY_ENVIRONMENTS.pop(args["_environment_token"], None)
         if environment is None:
-            return json.dumps({"status": "denied", "reason_code": "exec_environment_expired",
-                "reason": "The approved environment is no longer available; create a fresh action."})
+            return without_effect(json.dumps({"status": "denied", "reason_code": "exec_environment_expired",
+                "reason": "The approved environment is no longer available; create a fresh action."}))
         args["env"] = environment
     return exec_start(
         command=str(args.get("command", "")),
@@ -736,7 +777,7 @@ def register_tools(registry, _settings=None) -> None:
         [
         {
             "name": "exec",
-            "description": "Execute a local shell command with policy checks.",
+            "description": "Execute a local shell command with policy checks. A non-zero exit_code is an error.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -789,7 +830,7 @@ def register_tools(registry, _settings=None) -> None:
         },
         {
             "name": "exec_poll",
-            "description": "Poll a long-running exec session and return recent output plus artifact paths.",
+            "description": "Poll a long-running exec session and return its latest output plus artifact paths.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -822,7 +863,7 @@ def register_tools(registry, _settings=None) -> None:
         },
         {
             "name": "exec_stop",
-            "description": "Stop a running exec session.",
+            "description": "Stop a running exec session and the processes it started.",
             "parameters": {
                 "type": "object",
                 "properties": {

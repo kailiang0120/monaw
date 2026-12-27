@@ -46,6 +46,9 @@ describe('legacy chat messages', () => {
           output: 'Project notes',
           status: 'complete',
         }],
+      }, {
+        id: 42, role: 'assistant', content: 'Hello', thinking: '', notice: 'Chat only: no tools.',
+        created_at: '2026-12-25T03:04:05Z', tool_calls: [],
       }],
       has_more: false,
       next_before_id: null,
@@ -54,7 +57,9 @@ describe('legacy chat messages', () => {
     const { result } = renderHook(() => useChat('legacy-chat'))
     await waitFor(() => expect(result.current.isLoadingHistory).toBe(false))
 
-    const [message] = result.current.messages
+    const [message, limited] = result.current.messages
+    expect(message.notice).toBeUndefined()
+    expect(limited.notice).toBe('Chat only: no tools.')
     expect(message).toMatchObject({
       id: '41',
       role: 'assistant',
@@ -67,7 +72,8 @@ describe('legacy chat messages', () => {
     expect(screen.getByText('I checked the project files.')).toBeInTheDocument()
     expect(screen.queryByText('Project notes')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '1 tool call' }))
-    fireEvent.click(screen.getByRole('button', { name: /fs_read/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Read file/ }))
+    fireEvent.click(screen.getByText('Technical details'))
     expect(screen.getByText('Project notes')).toBeVisible()
   })
 })

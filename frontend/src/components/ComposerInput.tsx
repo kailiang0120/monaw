@@ -1,10 +1,12 @@
 import { forwardRef, type TextareaHTMLAttributes } from 'react'
-import { X } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import { ConnectorIcon } from './ConnectorIcon'
 
 export interface ComposerConnector {
   providerId: string
   label: string
+  /** Set when this is a skill instead of a connected app. */
+  skill?: string
 }
 
 interface Props extends TextareaHTMLAttributes<HTMLTextAreaElement> {
@@ -12,28 +14,29 @@ interface Props extends TextareaHTMLAttributes<HTMLTextAreaElement> {
   onRemoveConnector: (providerId: string) => void
 }
 
-/** Keep connector selections as removable tokens alongside the editable task. */
+/** Keep app and skill selections as removable tokens alongside the editable task. */
 export const ComposerInput = forwardRef<HTMLTextAreaElement, Props>(function ComposerInput(
   { connectors, onRemoveConnector, disabled, className = '', ...textareaProps },
   ref,
 ) {
   return (
-    <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1.5">
+    <div className="ui-flex ui-min-w-0 ui-wrap ui-start ui-gap-2">
       {connectors.map((connector) => (
-        <span key={connector.providerId} className="inline-flex h-7 max-w-full shrink-0 items-center gap-1.5 rounded-lg border border-accent-border bg-accent-soft pl-2 pr-1 text-xs font-medium text-accent-light">
-          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center [&>*]:h-4 [&>*]:w-4">
-            <ConnectorIcon providerId={connector.providerId} />
+        <span key={connector.providerId} className="composer-connector-chip ui-max-w-full ui-shrink-0">
+          <span className="ui-inline-flex ui-shrink-0 ui-center ui-justify-center" style={{ width: 16, height: 16 }}>
+            {connector.skill ? <Icon name="plugin" size={13} /> : <ConnectorIcon providerId={connector.providerId} />}
           </span>
-          <span className="min-w-0 truncate">{connector.label}</span>
+          <span className="ui-min-w-0 ui-truncate">{connector.label}</span>
           <button
             type="button"
-            aria-label={`Remove ${connector.label} connector`}
+            aria-label={`Remove ${connector.label} ${connector.skill ? 'skill' : 'connector'}`}
             title={`Remove ${connector.label}`}
             disabled={disabled}
             onClick={() => onRemoveConnector(connector.providerId)}
-            className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-muted hover:bg-st-hover hover:text-st-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-border disabled:opacity-50"
+            className="icon-btn ui-shrink-0"
+            style={{ width: 18, height: 18, border: 0 }}
           >
-            <X size={12} aria-hidden="true" />
+            <Icon name="close" size={11} />
           </button>
         </span>
       ))}
@@ -41,7 +44,8 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, Props>(function Com
         {...textareaProps}
         ref={ref}
         disabled={disabled}
-        className={`chat-composer-input min-h-9 max-h-44 min-w-0 flex-1 basis-40 resize-none bg-transparent py-1 text-[14.5px] leading-relaxed outline-none disabled:opacity-50 ${className}`}
+        className={className ? `chat-composer-input ui-min-w-0 ui-flex-1 ${className}` : 'chat-composer-input ui-min-w-0 ui-flex-1'}
+        style={{ flexBasis: '10rem' }}
       />
     </div>
   )

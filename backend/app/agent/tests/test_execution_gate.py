@@ -272,7 +272,7 @@ def test_auto_review_only_runs_exact_validated_approved_actions(monkeypatch, res
         assert ticket.status == TicketStatus.APPLIED
         assert json.loads(result)["status"] == "ok"
     else:
-        assert ticket.status == TicketStatus.PENDING
+        assert ticket.resolved_by == "system:no_longer_waiting"  # It waited for the user; nothing else decided it.
     assert events[0]["data"]["review_reason"]
     assert events[0]["event"] == ("approval_resolved" if should_run else "approval_required")
 
@@ -319,7 +319,7 @@ def test_auto_review_cannot_approve_a_changed_payload(monkeypatch):
         tool_output=json.dumps({"status":"pending_approval", "ticket_id":ticket.id}),
         tool_dict={"name":"write_report"}, arguments={}, budget=IterationBudget(max_iterations=1),
         execute_tool=_fake_execute_tool, emit=lambda _event: None, review_client=Reviewer(), user_request="Create a report."))
-    assert ticket.status == TicketStatus.PENDING
+    assert ticket.resolved_by == "system:no_longer_waiting"  # It waited for the user; nothing else decided it.
     assert json.loads(result)["status"] == "error"
 
 
@@ -698,7 +698,7 @@ def test_await_ticket_resolution_replays_approved_ticket_payload(timeout):
     resumed = json.loads(events[-1]["_result"])
     assert ticket.status == TicketStatus.APPLIED
     assert resumed == {"status": "ok", "input": {"path": "C:/tmp/file.txt"}}
-    assert events[0]["event"] == "tool_resumed"
+    assert [event.get("event") for event in events[:2]] == ["approval_resolved", "tool_resumed"]
 
 
 def test_await_ticket_resolution_reruns_tool_after_access_grant():
@@ -762,3 +762,63 @@ def test_pending_grants_only_lists_live_tickets_for_the_requesting_session():
 
     assert [ticket.id for ticket in get_pending_grants(control_session_id="session-a")] == [mine.id]
     assert stale.status == "expired"
+
+
+def _resolution(service, ticket, **kwargs):
+    return asyncio.run(_collect_events(service.await_ticket_resolution(
+        budget=IterationBudget(max_iterations=1), ticket_id=ticket.id, event_kind="approval_required",
+        tool_dict={"name": "danger_tool"}, arguments={}, execute_tool=_fake_execute_tool, **kwargs)))
+
+
+@pytest.mark.parametrize("case, decision, reason_code", [
+    ("rejected", "deny", "user_denied"),
+    ("timeout", "timed_out", "approval_timed_out"),
+    ("pausing", "withdrawn", "pause_requested"),
+    ("nobody", "unavailable", "approval_unavailable"),
+])
+def test_every_way_an_approval_can_end_is_announced_and_leaves_no_open_ticket(case, decision, reason_code):
+    ticket = create_ticket(tool_name="danger_tool", interactive=case != "nobody", payload={"input_str": "{}"})
+    if case == "rejected":
+        signal_approval_resume(ticket.id, "rejected")
+    events = _resolution(ExecutionGateService(), ticket,
+                         timeout=0.01 if case == "timeout" else 5,
+                         **({"pause_requested": lambda: True} if case == "pausing" else {}))
+    announced = [event["data"] for event in events if event.get("event") == "approval_resolved"]
+    assert [(item["ticket_id"], item["decision"]) for item in announced] == [(ticket.id, decision)]
+    assert json.loads(events[-1]["_result"])["reason_code"] == reason_code
+    assert ticket.status == TicketStatus.REJECTED
+
+
+def test_stop_withdraws_the_request_nobody_waits_for():
+    ticket = create_ticket(tool_name="danger_tool", payload={"input_str": "{}"})
+
+    async def stopped():
+        waiting = asyncio.create_task(_collect_events(ExecutionGateService().await_ticket_resolution(
+            budget=IterationBudget(max_iterations=1), ticket_id=ticket.id, event_kind="approval_required",
+            tool_dict={"name": "danger_tool"}, arguments={}, execute_tool=_fake_execute_tool)))
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+
+    asyncio.run(stopped())
+    assert ticket.status == TicketStatus.REJECTED
+
+
+@pytest.mark.parametrize("payload, status", [
+    ({"is_error": True, "content": []}, "error"),
+    ({"ok": False, "error": "offline"}, "error"),
+    ({"status": "ok", "is_error": True}, "error"),
+    ({"status": "denied", "is_error": True}, "denied"),
+    ({"status": "ok"}, "ok"),
+    ({"status": "pending_approval"}, "pending_approval"),
+    ({"is_error": False}, "ok"),
+    ({"status": "running"}, "ok"),
+])
+def test_a_failed_result_is_never_reported_as_a_success(payload, status):
+    from app.agent.harness.tool_protocol import ToolCallResult
+    from app.agent.harness.tool_runner import ToolBatchRunner
+
+    output = json.dumps(payload)
+    assert ToolCallResult.from_output(call_id="1", name="t", output=output).status == status
+    assert ToolBatchRunner._tool_output_status(output) == ("error" if status in {"error", "denied"} else "ok")

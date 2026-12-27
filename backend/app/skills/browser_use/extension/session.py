@@ -15,7 +15,15 @@ CONSOLE_NAVIGATIONS_KEPT = 3
 
 
 class ToolError(RuntimeError):
-    """A tool failure the model can act on; the message is shown as is."""
+    """A tool failure the model can act on; the message is shown as is.
+
+    ``reason_code`` marks a known failure category. The parent process maps it
+    to its own fixed wording, because messages can contain page text.
+    """
+
+    def __init__(self, message: str = "", *, reason_code: str = "") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
 
 
 @dataclass
@@ -80,8 +88,11 @@ class TabSession:
         if (method in {"Input.dispatchKeyEvent", "Input.insertText", "DOM.setFileInputFiles",
                        "Page.navigate", "Page.reload", "Page.navigateToHistoryEntry", "Page.handleJavaScriptDialog"}
                 or method == "Input.dispatchMouseEvent" and (params or {}).get("type") != "mouseMoved"):
-            from .action_executor import before_dispatch
+            from .action_executor import before_dispatch, current_attempt
             await before_dispatch(method, params)
+            attempt = current_attempt.get()
+        else:
+            attempt = None
         try:
             result = await self.bridge.request(
                 "cdp", {"tabId": self.tab_id, "method": method, "params": params or {}}, timeout=timeout,
@@ -90,6 +101,9 @@ class TabSession:
             if exc.code == "chrome_error":
                 raise ToolError(_friendly_chrome_error(str(exc))) from exc
             raise
+        finally:
+            if attempt is not None:
+                attempt.sent(method, params or {})
         return result if isinstance(result, dict) else {}
 
     async def prepare(self) -> None:
@@ -144,7 +158,11 @@ class TabSession:
                 return True
             if time.monotonic() > deadline:
                 break
-            await asyncio.sleep(0.03)
+            try:
+                await asyncio.sleep(0.03)
+            except asyncio.CancelledError:
+                task.add_done_callback(_ignore_result)
+                raise
         await task
         return self.dialog is not None
 

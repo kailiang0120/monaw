@@ -24,6 +24,7 @@ from app.agent.settings_store import (
     merge_agent_settings,
     save_agent_settings,
     settings_version,
+    telegram_allowlists,
 )
 from app.agent.skill_loader import default_skill_flags
 from app.agent.runtime_paths import MONAW_HOME_DIR
@@ -286,7 +287,7 @@ def test_retired_provider_in_stored_settings_migrates_to_openai_default(tmp_path
     loaded = load_agent_settings(settings_path=settings_path)
 
     assert loaded.llm.provider == "openai"
-    assert loaded.llm.model_name == "gpt-6-luna"
+    assert loaded.llm.model_name == "gpt-luna-latest"
     assert loaded.llm.reasoning_effort == "high"
     assert not hasattr(loaded.llm, "vision_fallback_enabled")
 
@@ -345,7 +346,7 @@ def test_gemini_provider_migrates_to_matching_latest_family():
 @pytest.mark.parametrize("old_model,new_model", [
     ("gemini-3.1-pro-preview", "gemini-pro-latest"),
     ("gemini-3.8-flash", "gemini-flash-latest"),
-    ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"),
+    ("gemini-3.1-flash-lite", "gemini-flash-lite-latest"),
 ])
 def test_gemini_latest_aliases_preserve_family_and_supported_reasoning(old_model, new_model):
     migrated = LLMSettings(provider="gemini", model_name=old_model, reasoning_effort="minimal")
@@ -360,7 +361,7 @@ def test_default_skills_use_recommended_profile():
     settings_data = AgentSettings()
 
     assert settings_data.llm.provider == "openai"
-    assert settings_data.llm.model_name == "gpt-6-luna"
+    assert settings_data.llm.model_name == "gpt-luna-latest"
     assert settings_data.tools.skills == default_skill_flags()
     assert settings_data.mcp.enabled is True
 
@@ -748,7 +749,7 @@ def test_settings_keep_any_valid_model_name_and_clean_custom_models():
     assert LLMSettings(provider="openai", model_name="gpt-6-sol").model_name == "gpt-6.1-sol"
     assert LLMSettings(provider="codex", model_name="gpt-6-sol").model_name == "gpt-6-sol"
     assert LLMSettings(provider="gemini", model_name="gemini-2.5-pro").model_name == "gemini-pro-latest"
-    assert LLMSettings(provider="openai", model_name="bad name; rm").model_name == "gpt-6-luna"
+    assert LLMSettings(provider="openai", model_name="bad name; rm").model_name == "gpt-luna-latest"
 
     cleaned = LLMSettings(custom_models={
         "openai": [" gpt-6-mini ", "gpt-6-mini", "bad name", ""], "gemini": ["models/gemini-exp"], "other": ["x"],
@@ -778,7 +779,7 @@ def test_model_registry_exposes_readiness_without_credentials_or_guessed_capabil
         assert openai_reasoning_effort("none", model) == "low"
     assert providers["openai"]["reasoning_efforts"]["gpt-6.1-terra"] == ["none", "low", "medium", "high", "xhigh", "max"]
     assert providers["openai"]["labels"]["gpt-6.2-sol"] == "GPT-6.2 Sol"
-    for model in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"):
+    for model in ("gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"):
         levels = ["low", "medium", "high"]
         if model in {"gemini-4-neon", "gemini-4-hydrogen"}:
             levels.append("xhigh")
@@ -791,6 +792,72 @@ def test_model_registry_exposes_readiness_without_credentials_or_guessed_capabil
     assert get_connection("openai").api_key(settings) == "secret-openai-key"
     with pytest.raises(ValueError, match="Unsupported model connection"):
         get_connection("missing-provider")
+
+
+def test_fixed_openai_choices_always_send_the_newest_version_of_their_family():
+    from app.agent.llm_client import LLMClient
+    from app.agent.model_registry import OPENAI_LATEST, reasoning_efforts
+
+    newest = {
+        "gpt-sol-latest": "gpt-6.2-sol", "gpt-terra-latest": "gpt-6.1-terra",
+        "gpt-luna-latest": "gpt-6-luna", "gpt-astra-latest": "gpt-6.3-astra",
+    }
+    assert OPENAI_LATEST == newest
+    for choice, version in newest.items():
+        client = LLMClient("openai", choice, "key")
+        assert client.model_name == version and client.supports_vision
+        assert reasoning_efforts("openai", choice) == reasoning_efforts("openai", version) != []
+        # Saved as the family, so a later version is used without choosing again.
+        assert LLMSettings(provider="openai", model_name=version).model_name == choice
+        # Added by name means this version only.
+        assert LLMSettings(provider="openai", model_name=version, custom_models={"openai": [version]}).model_name == version
+    assert LLMSettings().model_name == "gpt-luna-latest"
+    assert LLMSettings(provider="codex", model_name="").model_name == "gpt-6-luna"
+
+
+def test_a_saved_model_that_is_no_longer_offered_keeps_working(monkeypatch):
+    from app.agent.llm_client import LLMClient
+    from app.agent.model_catalog import model_options_payload
+
+    monkeypatch.setattr("app.agent.model_catalog.account_models", lambda: [])
+    providers = {item["id"]: item for item in model_options_payload()["providers"]}
+    for provider, model, label in (
+        ("openai", "gpt-6.1-sol", "GPT-6.1 Sol"), ("openai", "gpt-6-astra", "GPT-6 Astra"),
+        ("codex", "gpt-6.1-sol", "GPT-6.1 Sol"), ("gemini", "gemini-flash-latest", "Gemini Flash Latest"),
+    ):
+        assert LLMSettings(provider=provider, model_name=model).model_name == model
+        assert LLMClient(provider, model, "").model_name == model
+        assert model not in providers[provider]["models"]
+        assert providers[provider]["labels"][model] == label
+        assert providers[provider]["reasoning_efforts"][model]
+    # Google ended Argon and names Carbon in its place. The choice stays, and says what it uses.
+    assert LLMSettings(provider="gemini", model_name="gemini-4-argon").model_name == "gemini-4-argon"
+    assert providers["gemini"]["labels"]["gemini-4-argon"] == "Gemini 4 Argon (now Carbon)"
+    assert providers["gemini"]["reasoning_efforts"]["gemini-4-argon"] == providers["gemini"]["reasoning_efforts"]["gemini-4-carbon"]
+    assert LLMClient("gemini", "gemini-4-argon", "").model_name == "gemini-4-carbon"
+
+
+def test_an_account_offers_every_chat_model_it_lists(monkeypatch):
+    from app.agent import model_catalog as catalog
+    from app.agent.llm_provider_requests import openai_reasoning_effort
+
+    listed = catalog.parse_account_models({"data": [{"id": model} for model in (
+        "o3", "gpt-5.6-sol", "gpt-6-luna", "gpt-6.1-sol", "gpt-6.10-sol", "gpt-6.2-astra", "gpt-6-mini", "gpt-6.1-sol",
+        "gpt-6.1-sol-2026-09-01", "gpt-5.5-2026-02-03",
+        "gpt-image-1", "gpt-realtime-2", "gpt-4o-mini-tts", "gpt-transcribe", "gpt-4o-search-preview",
+        "text-embedding-3-small", "omni-moderation-latest", "whisper-1", "sora-2",
+    )]})
+    monkeypatch.setattr(catalog, "account_models", lambda: listed)
+    account = next(item for item in catalog.model_options_payload()["providers"] if item["id"] == "codex")
+
+    # Newest version first; a dated copy is listed only when the model itself is not.
+    assert account["models"] == [
+        "gpt-6.10-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6-luna", "gpt-6-mini", "gpt-5.6-sol", "gpt-5.5-2026-02-03", "o3",
+    ]
+    assert list(account["labels"]) == account["models"]
+    assert account["labels"]["gpt-6.1-sol"] == "GPT-6.1 Sol"
+    # "None" carried over from another model is sent as a level these accept.
+    assert [openai_reasoning_effort("none", model) for model in ("gpt-5.6-sol", "o3", "gpt-5")] == ["low", "low", "minimal"]
 
 
 def test_account_catalog_cache_is_scoped_to_identity_and_preserves_empty_capabilities(monkeypatch):
@@ -817,3 +884,60 @@ def test_account_catalog_cache_is_scoped_to_identity_and_preserves_empty_capabil
     identity[0] = "first"
     monkeypatch.setattr(catalog, "_fetch_account_models", fetch_during_account_switch)
     assert catalog.account_models() == []
+
+
+def test_saved_telegram_allowlist_survives_restart_and_wins_over_the_environment(tmp_path, monkeypatch):
+    """Saving in Settings outlives the process, and clearing a list does not bring the .env one back."""
+    from fastapi.testclient import TestClient
+
+    from app.agent import settings_store
+    from app.config import settings
+    from app.integrations.telegram import bridge, service
+    from app.main import app
+
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"identity": {"agent_name": "Monaw"}}), encoding="utf-8")
+    restarts = []
+
+    async def restart(token):
+        restarts.append(token)
+
+    monkeypatch.setattr(settings_store, "_SETTINGS_FILE", path)
+    monkeypatch.setattr(service, "restart_telegram_bot", restart)
+    monkeypatch.setattr(settings, "telegram_allowed_user_ids", "111")
+    monkeypatch.setattr(settings, "telegram_allowed_chat_ids", "-100")
+    monkeypatch.setattr(settings, "telegram_allow_all", False)
+    client = TestClient(app)
+
+    # An unrelated save sends the lists back unchanged; they keep following the environment.
+    body = {"execution_detail": "detailed", "telegram_allowed_user_ids": "111", "telegram_allowed_chat_ids": "-100"}
+    assert client.put("/api/settings", json=body).status_code == 200
+    assert load_agent_settings().telegram_allowed_user_ids is None
+    assert restarts == []
+
+    response = client.put("/api/settings", json={"telegram_allowed_user_ids": "222, 333", "telegram_allowed_chat_ids": ""})
+    assert response.json()["telegram_allowed_user_ids"] == "222, 333"
+    assert response.json()["telegram_allowed_chat_ids"] == ""
+    assert len(restarts) == 1
+
+    # The environment's own values are untouched, as they would be in a new process.
+    assert settings.telegram_allowed_user_ids == "111"
+    authorization = bridge.telegram_authorization_from_settings()
+    assert authorization.allowed_user_ids == {222, 333}
+    assert authorization.allowed_chat_ids == frozenset()
+
+    response = client.put("/api/settings", json={"telegram_allowed_user_ids": ""})
+    assert response.json()["api_keys"]["has_telegram_allowlist"] is False
+    with pytest.raises(RuntimeError, match="TELEGRAM_ALLOWED_USER_IDS"):
+        bridge.build_application("123:abc")
+
+    refused = client.put("/api/settings", json={"telegram_allowed_user_ids": "222, kai"})
+    assert refused.status_code == 400
+    assert load_agent_settings().telegram_allowed_user_ids == ""
+
+
+def test_telegram_allowlists_use_the_environment_until_saved():
+    base = SimpleNamespace(telegram_allowed_user_ids="111", telegram_allowed_chat_ids="-100")
+
+    assert telegram_allowlists(base, AgentSettings()) == ("111", "-100")
+    assert telegram_allowlists(base, AgentSettings(telegram_allowed_user_ids="")) == ("", "-100")

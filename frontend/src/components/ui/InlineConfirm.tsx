@@ -24,7 +24,7 @@ export function InlineConfirm({ label, confirmLabel = 'Delete', onConfirm, onCan
     <div
       role="group"
       aria-label={label}
-      className={`flex shrink-0 items-center gap-0.5 ${className}`}
+      className={`ui-flex ui-shrink-0 ui-center ui-gap-1 ${className}`.trim()}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') return
@@ -36,7 +36,7 @@ export function InlineConfirm({ label, confirmLabel = 'Delete', onConfirm, onCan
       <button
         type="button"
         onClick={onConfirm}
-        className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-st-danger transition-colors hover:bg-st-danger-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border"
+        className="st-btn st-btn-danger"
       >
         {confirmLabel}
       </button>
@@ -44,7 +44,7 @@ export function InlineConfirm({ label, confirmLabel = 'Delete', onConfirm, onCan
         ref={cancelRef}
         type="button"
         onClick={onCancel}
-        className="rounded-md px-1.5 py-0.5 text-[10px] text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+        className="st-btn st-btn-ghost"
       >
         Cancel
       </button>

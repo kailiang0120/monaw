@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Globe2, Pause, RefreshCw } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import type { Message } from '../hooks/useChat'
 import type { BrowserPreview } from '../lib/api/chatStream'
 import { apiFetch, BASE } from '../lib/api/client'
@@ -68,26 +68,30 @@ function LiveFrame({ runId, page: { page_id, origin } }: Target) {
   }, [runId, page_id, origin, failed])
 
   return (
-    <div className="mt-2 overflow-hidden rounded-xl border border-st-border bg-st-sunken">
+    <div className="phantom-preview">
       {failed ? (
-        <div className="flex flex-wrap items-center justify-center gap-2 p-4 text-xs text-st-text-muted">
+        <div className="ui-flex ui-wrap ui-center ui-justify-center ui-gap-2 ui-p-4 ui-text-s ui-ink-2">
           <span role="status">Preview unavailable</span>
-          <button type="button" className="flex items-center gap-1 rounded-md px-2 py-1 font-medium text-accent-light hover:bg-accent-soft"
-            onClick={() => setFailed(false)}>
-            <RefreshCw size={12} aria-hidden /> Retry
+          <button type="button" className="st-btn st-btn-secondary" onClick={() => setFailed(false)}>
+            <Icon name="refresh" size={12} /> Retry
           </button>
         </div>
       ) : frame ? (
         <>
-          <img src={frame.src} alt="Read-only browser preview" draggable={false} onError={() => setFailed(true)}
-            className="mx-auto block max-h-[min(300px,34vh)] max-w-full object-contain" />
-          <div className="flex items-center gap-2 border-t border-st-border bg-st-surface px-3 py-2 text-[11px] text-st-text-muted">
-            <span className="h-1.5 w-1.5 rounded-full bg-st-ok" aria-hidden />
+          <img
+            src={frame.src}
+            alt="Read-only browser preview"
+            draggable={false}
+            onError={() => setFailed(true)}
+            style={{ width: 'auto', maxWidth: '100%', maxHeight: 'min(300px, 34vh)', objectFit: 'contain', marginInline: 'auto' }}
+          />
+          <div className="ui-flex ui-center ui-gap-2 ui-border-t ui-bg-raised ui-px-3 ui-py-2 ui-text-s ui-ink-2">
+            <span className="st-dot st-dot-ok" aria-hidden />
             Live · Read-only
-            <span className="ml-auto tabular-nums">{frame.time}</span>
+            <span className="ui-ml-auto ui-tabular">{frame.time}</span>
           </div>
         </>
-      ) : <p className="p-5 text-center text-xs text-st-text-muted" role="status">Loading preview…</p>}
+      ) : <p className="ui-p-5 ui-text-center ui-text-s ui-ink-2" role="status">Loading preview…</p>}
     </div>
   )
 }
@@ -117,43 +121,66 @@ function BrowserRow({ message, activity, target, onPause, paused, live }: {
   }
 
   return (
-    <div className="w-full max-w-[482px] text-xs text-st-text-muted" onKeyDown={event => {
-      if (expanded && event.key === 'Escape') {
-        event.stopPropagation()
-        setExpanded(false)
-        button.current?.focus()
-      }
-    }}>
-      <div className="flex min-w-0 items-center gap-2">
-        <span className={live ? 'flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent-light' : 'shrink-0'}>
-          <Globe2 size={14} aria-hidden />
+    <div
+      className="ui-w-full ui-text-s ui-ink-2"
+      onKeyDown={event => {
+        if (expanded && event.key === 'Escape') {
+          event.stopPropagation()
+          setExpanded(false)
+          button.current?.focus()
+        }
+      }}
+    >
+      <div className="ui-flex ui-min-w-0 ui-center ui-gap-2">
+        <span
+          className={live ? 'ui-inline-flex ui-center ui-justify-center ui-shrink-0 ui-radius ui-accent-text' : 'ui-shrink-0 ui-inline-flex ui-center'}
+          style={live ? { width: '24px', height: '24px', background: 'var(--accent-soft)' } : undefined}
+        >
+          <Icon name="globe" size={14} />
         </span>
-        <span role={live ? 'status' : undefined} className={live ? 'shrink-0 text-[13px] font-medium text-st-text' : 'shrink-0'}>{label}</span>
-        {site && <span className="truncate" title={site}>{site}</span>}
-        {failed > 0 && <span className="shrink-0 text-st-warn">{failed} failed</span>}
-        {!live && verified > 0 && !warning && !failed && <span className="shrink-0 text-st-ok">{verified} verified</span>}
-        <button type="button" ref={button} aria-expanded={expanded} aria-controls={expanded ? id : undefined}
-          aria-label={target ? 'Browser preview' : 'Browser details'} disabled={pausing}
+        <span
+          role={live ? 'status' : undefined}
+          className={live ? 'ui-shrink-0 ui-text-control ui-font-medium ui-ink' : 'ui-shrink-0'}
+        >
+          {label}
+        </span>
+        {site && <span className="ui-truncate" title={site}>{site}</span>}
+        {failed > 0 && <span className="ui-shrink-0 ui-warn-text">{failed} failed</span>}
+        {!live && verified > 0 && !warning && !failed && <span className="ui-shrink-0 ui-ok-text">{verified} verified</span>}
+        <button
+          type="button"
+          ref={button}
+          aria-expanded={expanded}
+          aria-controls={expanded ? id : undefined}
+          aria-label={target ? 'Browser preview' : 'Browser details'}
+          disabled={pausing}
           onClick={() => setExpanded(open => !open)}
-          className="ml-auto flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 font-medium hover:bg-st-hover hover:text-st-text">
+          className="ghost-button ui-ml-auto ui-shrink-0"
+        >
           {target ? 'Preview' : 'Details'}
-          <ChevronDown size={13} className={expanded ? 'rotate-180' : ''} aria-hidden />
+          <Icon name="chevron-down" size={13} style={expanded ? { transform: 'rotate(180deg)' } : undefined} />
         </button>
         {onPause && (
-          <button type="button" onClick={pause} disabled={pausing} title="Pause to take over in Chrome"
-            aria-label="Pause to take over in Chrome" className="shrink-0 rounded-md p-1.5 hover:bg-st-hover hover:text-st-text">
-            <Pause size={14} aria-hidden />
+          <button
+            type="button"
+            onClick={pause}
+            disabled={pausing}
+            title="Pause to take over in Chrome"
+            aria-label="Pause to take over in Chrome"
+            className="icon-btn"
+          >
+            <Icon name="pause" size={14} />
           </button>
         )}
       </div>
-      {pauseFailed && <p role="alert" className="mt-1 text-st-warn">Could not pause. Check the task before taking over.</p>}
-      {paused && <p className="mt-1">Check the page in Chrome. When ready, choose Continue execution.</p>}
-      {warning && <div className="mt-1"><BrowserVerificationStatus outcome={warning} detail={warning.status !== 'executed'} /></div>}
+      {pauseFailed && <p role="alert" className="ui-mt-1 ui-warn-text">Could not pause. Check the task before taking over.</p>}
+      {paused && <p className="ui-mt-1">Check the page in Chrome. When ready, choose Continue execution.</p>}
+      {warning && <div className="ui-mt-1"><BrowserVerificationStatus outcome={warning} detail={warning.status !== 'executed'} /></div>}
       {expanded && (
         <div id={id}>
           {target ? <LiveFrame {...target} /> : (
-            <div className="mt-1">
-              {sites.length > 1 && <p className="mb-1 break-words">{sites.join(' · ')}</p>}
+            <div className="ui-mt-1">
+              {sites.length > 1 && <p className="ui-mb-1 ui-break-words">{sites.join(' · ')}</p>}
               <ToolCallScroller key={message.id} messageId={message.id} toolCalls={calls} active={message.streaming && !paused} />
             </div>
           )}

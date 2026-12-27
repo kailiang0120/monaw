@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Any
 
 from app.agent.api_key_providers import resolve_key_provider, saved_api_keys
+from app.agent.model_registry import is_local_provider
 
 logger = logging.getLogger(__name__)
 
-OPENAI_STT_MODEL = "gpt-4o-mini-transcribe"
-GEMINI_STT_MODEL = "gemini-2.5-flash"
+OPENAI_STT_MODEL = "gpt-transcribe"
+GEMINI_STT_MODEL = "gemini-3.5-flash-lite"
 STT_REQUEST_TIMEOUT_SECONDS = 120
 MAX_TRANSCRIPTION_BYTES = 25 * 1024 * 1024
 VOICE_INPUT_NOT_CONFIGURED_MESSAGE = (
@@ -85,6 +86,11 @@ async def transcribe_audio_file(path: str | Path) -> str:
             raise SpeechToTextNotConfigured("Voice input is set to OpenAI. Add an OpenAI API key in Settings > Connections.")
         if preference == "gemini":
             raise SpeechToTextNotConfigured("Voice input is set to Google. Add a Google API key in Settings > Connections.")
+        if is_local_provider(chat_provider):
+            raise SpeechToTextNotConfigured(
+                "Your chat model is local, so recordings are not sent to a cloud service automatically. "
+                "To use voice input, choose OpenAI or Google for it in Settings."
+            )
         raise SpeechToTextNotConfigured(VOICE_INPUT_NOT_CONFIGURED_MESSAGE)
 
     data = audio_path.read_bytes()
@@ -144,11 +150,10 @@ async def _transcribe_gemini(data: bytes, mime_type: str, *, api_key: str) -> st
         ],
         config=types.GenerateContentConfig(
             response_mime_type="text/plain",
-            temperature=0,
             # A 25 MB recording can run past ten minutes, and thinking would
             # spend the output budget before the transcript.
             max_output_tokens=8192,
-            thinking_config=types.ThinkingConfig(thinking_budget=0),
+            thinking_config=types.ThinkingConfig(thinking_level="minimal"),
         ),
     )
     return str(getattr(response, "text", "") or "").strip()

@@ -1,6 +1,5 @@
 import { useId } from 'react'
-import { Check, Eye, EyeOff, Minus } from 'lucide-react'
-
+import { Icon } from '../../../components/ui/Icon'
 import { Dropdown } from '../../../components/Dropdown'
 import {
   CONNECTION_PORTAL_OPTIONS,
@@ -40,9 +39,9 @@ export function ConnectionPortalPanel({
   const portal = CONNECTION_PORTALS.find((item) => item.id === selectedPortal) ?? CONNECTION_PORTALS[0]
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-1.5">
-        <span className="st-group-label">Service</span>
+    <div className="ui-stack-4">
+      <div className="ui-stack-1">
+        <span className="st-group-label" style={{ paddingInline: 0 }}>Service</span>
         <Dropdown<ConnectionPortalId>
           value={portal.id}
           options={CONNECTION_PORTAL_OPTIONS}
@@ -80,7 +79,8 @@ export function ConnectionPortalPanel({
   )
 }
 
-function SecretField({
+/** Edit one stored credential without ever showing its saved value. */
+export function SecretField({
   label,
   statusLabel,
   placeholder,
@@ -107,17 +107,17 @@ function SecretField({
 }) {
   const inputId = useId()
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center gap-1.5">
+    <div className="ui-stack-2">
+      <div className="ui-flex ui-center ui-gap-1">
         <label className="st-label" htmlFor={inputId}>{label}</label>
         {saved && !pendingClear ? (
-          <Check size={11} style={{ color: 'var(--st-ok)' }} strokeWidth={3} aria-hidden="true" />
+          <Icon name="check" size={13} className="ui-ok-text" />
         ) : (
-          <Minus size={11} style={{ color: 'var(--st-text-faint)' }} strokeWidth={3} aria-hidden="true" />
+          <Icon name="minus" size={13} className="ui-ink-2" />
         )}
         <span className="sr-only">{statusLabel}: {saved && !pendingClear ? 'yes' : 'no'}</span>
       </div>
-      <div className="relative">
+      <div className="ui-relative">
         <input
           id={inputId}
           name={inputId}
@@ -133,37 +133,34 @@ function SecretField({
         <button
           type="button"
           onClick={onToggle}
-          className="st-btn st-btn-ghost st-btn-icon st-input-action"
+          className="st-btn st-btn-icon st-input-action"
+          style={{ border: 0, background: 'transparent' }}
           aria-label={show ? 'Hide secret' : 'Show secret'}
           aria-pressed={show}
         >
-          {show ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+          <Icon name={show ? 'eye-off' : 'eye'} size={15} />
         </button>
       </div>
       {pendingClear ? (
-        <div className="flex items-center gap-2 text-[11px]" style={{ color: 'var(--st-warn)' }}>
+        <div className="ui-flex ui-center ui-gap-2 ui-text-s ui-warn-text">
           <span>Will clear on save</span>
           {onUndoDelete && (
-            <button
-              type="button"
-              onClick={onUndoDelete}
-              className="hover:underline focus:outline-none focus-visible:underline"
-              style={{ color: 'var(--st-accent-text)' }}
-            >
+            <button type="button" onClick={onUndoDelete} className="model-picker-retry">
               Undo
             </button>
           )}
         </div>
       ) : saved && !value && (
-        <button
-          type="button"
-          onClick={onDelete}
-          className="text-[11px] hover:underline focus:outline-none focus-visible:underline"
-          style={{ color: 'var(--st-danger)' }}
-          aria-label={`Remove stored ${label}`}
-        >
-          Clear saved credential
-        </button>
+        <div>
+          <button
+            type="button"
+            onClick={onDelete}
+            className="st-btn st-btn-ghost ui-danger-text"
+            aria-label={`Remove stored ${label}`}
+          >
+            Clear saved credential
+          </button>
+        </div>
       )}
     </div>
   )

@@ -17,10 +17,10 @@ from .chrome import ensure_extension_connected
 from .dom_inspection import ACTION_TARGET, LOCATOR_FACTS, READ_ELEMENT
 from .form_policy import form_submission_blocked, protect_form_submission
 from .keys import key_events
-from .session import PageRegistry, SnapshotNode, TabSession, ToolError
+from .session import PageRegistry, SnapshotNode, TabSession, ToolError, _ignore_result
 from .snapshot import take_snapshot
 from .tools_schema import TOOL_NAMES
-from .action_executor import ActionAttempt, before_dispatch, current_attempt
+from .action_executor import STOPPED, ActionAttempt, before_dispatch, current_attempt
 from .action_verifier import auto_verify, validate_expectation, verify_effect
 from .browser_recovery import recovery_reason
 from .locator import validate_identity
@@ -47,8 +47,7 @@ class ActionPreflightError(ToolError):
     """A semantic target failed before authorization or input dispatch."""
 
     def __init__(self, reason_code: str, message: str):
-        super().__init__(message)
-        self.reason_code = reason_code
+        super().__init__(message, reason_code=reason_code)
 
 
 _MUTATING = {"click", "scroll", "hover", "drag", "fill", "fill_form", "type_text", "press_key", "upload_file",
@@ -187,8 +186,40 @@ _SELECT_OPTION = r"""function() {
 }"""
 
 
+def _fit_screenshot(data: str, mime_type: str, arguments: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """Shrink a capture to the picture budget, and say what size it is now."""
+    import base64
+    import io
+
+    from PIL import Image, UnidentifiedImageError
+
+    from app.agent.image_budget import SHARP_PIXELS, WINDOW_PIXELS, encode, shrink, size_facts
+
+    try:
+        opened = Image.open(io.BytesIO(base64.b64decode(data)))
+    except UnidentifiedImageError:
+        return data, {}  # Its size is unknown, so it cannot authorize coordinates either.
+    with opened as captured:
+        smaller = shrink(captured, SHARP_PIXELS if arguments.get("sharp") is True else WINDOW_PIXELS)
+        facts = size_facts(captured.size, smaller.size)
+        if smaller.size != captured.size:
+            quality = arguments.get("quality")
+            data = base64.b64encode(encode(smaller, mime_type, 90 if quality is None else int(quality))).decode("ascii")
+    return data, facts
+
+
 class ElementNotVisible(ToolError):
     """The element has no box on screen (for example a visually hidden input)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, reason_code="browser_element_not_ready")
+
+
+@dataclass
+class _RunningCall:
+    task: asyncio.Task
+    attempt: ActionAttempt | None = None
+    stopped: bool = False
 
 
 @dataclass
@@ -197,6 +228,8 @@ class ToolOutput:
     images: list[dict[str, str]] = field(default_factory=list)
     is_error: bool = False
     action_outcome: dict[str, Any] | None = None
+    # Set by handlers whose own evidence already settles what happened.
+    verification: dict[str, Any] | None = None
     structured_content: dict[str, Any] = field(default_factory=dict)
 
     def add(self, line: str) -> None:
@@ -229,14 +262,50 @@ class BrowserTools:
         self.require_authorization = require_authorization
         self._contexts: dict[str, tuple[float, str]] = {}
         self._call_lock = asyncio.Lock()
+        self._running: dict[str, _RunningCall] = {}
+        self._stopped_calls: dict[str, None] = {}
 
-    async def call(self, name: str, arguments: dict[str, Any]) -> ToolOutput:
+    async def call(self, name: str, arguments: dict[str, Any], *, call_id: str = "") -> ToolOutput:
         # The MCP server owns this lock. A preflight never authorizes; only the
         # parent policy supplies its opaque one-use binding on the real call.
         async with self._call_lock:
-            return await self._call(name, arguments)
+            if self._stopped_calls.pop(call_id, self) is None:
+                raise ToolError(STOPPED, reason_code="browser_call_stopped")
+            running = _RunningCall(asyncio.current_task())
+            if call_id:
+                self._running[call_id] = running
+            try:
+                return await self._call(name, arguments, running)
+            except asyncio.CancelledError:
+                if not running.stopped:
+                    raise
+                running.task.uncancel()
+                raise ToolError(STOPPED, reason_code="browser_call_stopped") from None
+            finally:
+                self._running.pop(call_id, None)
 
-    async def _call(self, name: str, arguments: dict[str, Any]) -> ToolOutput:
+    async def stop(self, call_id: str) -> None:
+        """Stop one call: nothing more is sent except releasing what it holds down."""
+        if not call_id:
+            return
+        running = self._running.get(call_id)
+        if running is None:
+            # Stop can overtake a call that is still waiting for its turn.
+            self._stopped_calls[call_id] = None
+            if len(self._stopped_calls) > 128:
+                self._stopped_calls.pop(next(iter(self._stopped_calls)))
+            return
+        if running.stopped:
+            return
+        running.stopped = True
+        if running.attempt is not None:
+            running.attempt.stopped = True
+            while running.attempt.held and self._running.get(call_id) is running:
+                await asyncio.sleep(0.02)
+        if self._running.get(call_id) is running:
+            running.task.cancel()
+
+    async def _call(self, name: str, arguments: dict[str, Any], running: _RunningCall) -> ToolOutput:
         if name == "__monaw_action_context":
             await ensure_extension_connected(self.bridge)
             target_name = str(arguments.get("tool_name") or "")
@@ -263,6 +332,8 @@ class BrowserTools:
         attempt = ActionAttempt(name, material_args, str(binding.get("action_id") or "browser_" + secrets.token_hex(12)),
                                 guard=self._guard_dispatch, started=time.monotonic())
         attempt.binding = binding
+        attempt.stopped = running.stopped
+        running.attempt = attempt
         context_token = current_attempt.set(attempt)
         try:
             if name not in _MUTATING and self.require_authorization:
@@ -289,12 +360,16 @@ class BrowserTools:
                         verification = {"type": "form_destination", "passed": False,
                                         "reason": "Chrome blocked a form submission outside the approved destination policy."}
                         output.is_error = True
+                    elif output.verification is not None:
+                        verification = output.verification
                     elif material_args.get("expected_effect") is None and not output.is_error:
                         verification = await auto_verify(self, attempt.session, name, handler_args)
                     else:
                         verification = await verify_effect(self, attempt.session, material_args.get("expected_effect"), attempt.before)
                     status = "verified" if verification["passed"] is True else "failed" if verification["passed"] is False else "executed"
-                    if output.is_error and verification.get("type") != "form_destination":
+                    if output.verification is not None and verification is output.verification:
+                        status = "executed"
+                    elif output.is_error and verification.get("type") != "form_destination":
                         status = "uncertain"
                 except (ToolError, ExtensionError, TimeoutError):
                     verification = {"type":(material_args.get("expected_effect") or {}).get("type", "not_requested"),
@@ -302,7 +377,14 @@ class BrowserTools:
                     status = "uncertain"
                 output.action_outcome = self._outcome(attempt, status, verification)
             return output
+        except asyncio.CancelledError:
+            if not running.stopped or not attempt.dispatched:
+                raise
+            running.task.uncancel()
+            return self._stopped_output(attempt)
         except (ExtensionError, ToolError, TimeoutError) as exc:
+            if attempt.dispatched and running.stopped:
+                return self._stopped_output(attempt)
             if attempt.dispatched:
                 # A lost response is reconciled by read-only observations;
                 # the input itself is never replayed to obtain proof.
@@ -322,6 +404,10 @@ class BrowserTools:
         finally:
             current_attempt.reset(context_token)
 
+    def _stopped_output(self, attempt: ActionAttempt) -> ToolOutput:
+        return ToolOutput(["Stopped by the user. Input already sent to the page may have taken effect; no further input was sent. Observe the page before continuing."],
+            is_error=True, action_outcome=self._outcome(attempt, "uncertain", {"type":"unavailable", "passed":None}))
+
     @staticmethod
     def _outcome(attempt, status, verification, error=None):
         outcome = {"status":status, "action_id":attempt.action_id, "action_executed":attempt.dispatched,
@@ -332,12 +418,17 @@ class BrowserTools:
             outcome["recovery"] = recovery_reason(error or RuntimeError("verification_failed" if status == "failed" else "action_effect_uncertain"), dispatched=True)
         return outcome
 
-    async def _guard_dispatch(self, attempt, *, continuation=False):
+    async def _guard_dispatch(self, attempt, *, continuation=False, release=False):
         binding = attempt.binding
         if not binding and not self.require_authorization:
             return  # Direct in-process test adapter; production stdio is strict.
         if continuation:
-            await self._validate_continuation(attempt)
+            try:
+                await self._validate_continuation(attempt)
+            except ToolError:
+                if release and await self._target_removed(attempt):
+                    return  # Nothing is left to click, so only the button is released.
+                raise
             await self._validate_input_boundary(attempt)
             await protect_form_submission(attempt)
             return
@@ -351,6 +442,16 @@ class BrowserTools:
             raise ToolError("Browser action context changed after authorization. No action was dispatched; obtain a fresh review.")
         await self._validate_input_boundary(attempt)
         await protect_form_submission(attempt)
+
+    async def _target_removed(self, attempt) -> bool:
+        target = attempt.binding.get("target") or {}
+        try:
+            node = (self._node(attempt.session, str(target["uid"])) if target.get("uid")
+                    else SnapshotNode("pressed", attempt.session.loader_id, int(target["backend_node_id"]), "", ""))
+            facts = await self._call_on(attempt.session, node, _TARGET_FACTS, attempt.name)
+        except (ToolError, KeyError):
+            return False
+        return isinstance(facts, dict) and facts.get("attached") is False
 
     async def _validate_input_boundary(self, attempt):
         method, params = getattr(attempt, "boundary", (None, {}))
@@ -525,7 +626,8 @@ class BrowserTools:
                 if not isinstance(facts, dict) or not facts.get("attached"):
                     raise ToolError("The focused target is no longer attached.")
                 if facts.get("tag") in {"iframe", "frame"}:
-                    raise ToolError("Focused-frame keyboard actions cannot be bound reliably. Use an explicit accessible field uid instead.")
+                    raise ToolError("Focused-frame keyboard actions cannot be bound reliably. Use an explicit accessible field uid instead.",
+                                    reason_code="browser_frame_inaccessible")
                 if isinstance(raw_facts.get("current_value"), str) and isinstance(raw_facts.get("selection_start"), int) and isinstance(raw_facts.get("selection_end"), int):
                     insertion = str(arguments.get("text", "")) if name == "type_text" else str(arguments.get("key", "")) if len(str(arguments.get("key", ""))) == 1 else None
                     if insertion is not None:
@@ -569,7 +671,7 @@ class BrowserTools:
             except (ValueError, OSError) as exc:
                 raise ToolError("Upload file scope could not be validated.") from exc
             if target.get("tag") != "input" or target.get("type") != "file":
-                raise ToolError("Upload requires a verified input type=file target.")
+                raise ToolError("Upload requires a verified input type=file target.", reason_code="browser_upload_target_invalid")
         url = str(state.get("url") or session.current_url)
         destination = str(target.get("form_action") or target.get("href") or url)
         sensitive_autocomplete = {"cc-name", "cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc",
@@ -624,7 +726,7 @@ class BrowserTools:
                 matches = [tab for tab in await self.pages.list_tabs() if frame_origin({"url":tab.url}) == expected_origin]
                 if len(matches) != 1:
                     reason = "No open page matched pageOrigin." if not matches else "pageOrigin matched multiple open pages. Supply a pageId from this run to disambiguate."
-                    raise ToolError(reason)
+                    raise ToolError(reason, reason_code="browser_page_origin_mismatch")
                 requested_page = self.pages.page_id_for(matches[0].tab_id)
         page_id, session = await self.pages.resolve(requested_page)
         await session.prepare()
@@ -633,9 +735,9 @@ class BrowserTools:
             await session.refresh_frames()
             actual_origin = frame_origin(session.frames.get(session.main_frame_id) or {"url":session.current_url})
             if actual_origin != canonical_origin(str(page_origin)):
-                raise ToolError("pageId does not match the expected pageOrigin.")
+                raise ToolError("pageId does not match the expected pageOrigin.", reason_code="browser_page_origin_mismatch")
         if tool in _DIALOG_BLOCKED and session.dialog is not None:
-            raise ToolError(self._dialog_message(session))
+            raise self._dialog_error(session)
         attempt = current_attempt.get()
         if attempt is not None and attempt.session is None:
             attempt.session = session
@@ -653,14 +755,17 @@ class BrowserTools:
             "Use handle_dialog to accept or dismiss it."
         )
 
+    def _dialog_error(self, session: TabSession) -> ToolError:
+        return ToolError(self._dialog_message(session), reason_code="browser_dialog_open")
+
     def _node(self, session: TabSession, uid: str) -> SnapshotNode:
         if not session.nodes:
-            raise ToolError("No snapshot found for this page. Use take_snapshot to capture one.")
+            raise ToolError("No snapshot found for this page. Use take_snapshot to capture one.", reason_code="browser_snapshot_required")
         node = session.nodes.get(str(uid))
         if node is None:
-            raise ToolError(f"Element uid {uid} was not found in the latest snapshot. Take a new snapshot.")
+            raise ToolError(f"Element uid {uid} was not found in the latest snapshot. Take a new snapshot.", reason_code="browser_stale_element")
         if node.loader_id != session.loader_id and node.frame_id in {"", session.main_frame_id}:
-            raise ToolError(f"Element uid {uid} is from before the page navigated. Take a new snapshot.")
+            raise ToolError(f"Element uid {uid} is from before the page navigated. Take a new snapshot.", reason_code="browser_stale_element")
         if node.connection_epoch != session.connection_epoch:
             raise ToolError("page_disconnected: the target predates reconnection. Take a fresh snapshot.")
         if node.frame_id and (node.frame_id not in session.frames or session.frames[node.frame_id].get("loaderId", "") != node.document_id):
@@ -674,10 +779,10 @@ class BrowserTools:
                 params["executionContextId"] = await isolated_dom_context(session, node.frame_id or None)
             result = await session.send("DOM.resolveNode", params)
         except ToolError as exc:
-            raise ToolError(f"Element uid {node.uid} no longer exists on the page. Take a new snapshot.") from exc
+            raise ToolError(f"Element uid {node.uid} no longer exists on the page. Take a new snapshot.", reason_code="browser_stale_element") from exc
         object_id = (result.get("object") or {}).get("objectId")
         if not object_id:
-            raise ToolError(f"Element uid {node.uid} no longer exists on the page. Take a new snapshot.")
+            raise ToolError(f"Element uid {node.uid} no longer exists on the page. Take a new snapshot.", reason_code="browser_stale_element")
         return str(object_id)
 
     async def _call_on(self, session: TabSession, node: SnapshotNode, function: str, *args: Any) -> Any:
@@ -736,19 +841,48 @@ class BrowserTools:
     async def _click_point(self, session: TabSession, x: float, y: float, count: int) -> bool:
         await self._mouse(session, "mouseMoved", x, y)
         for click in range(1, count + 1):
-            if await self._mouse(session, "mousePressed", x, y, button="left", buttons=1, clickCount=click):
-                return True
-            if await self._mouse(session, "mouseReleased", x, y, button="left", buttons=0, clickCount=click):
-                return True
+            try:
+                if await self._mouse(session, "mousePressed", x, y, button="left", buttons=1, clickCount=click):
+                    return True
+                if await self._mouse(session, "mouseReleased", x, y, button="left", buttons=0, clickCount=click):
+                    return True
+            except (ToolError, ExtensionError):
+                await self._abandon_mouse(session)
+                raise
         return False
 
     async def _press(self, session: TabSession, combo: str) -> bool:
-        for event in key_events(combo):
-            if event["type"] == "keyUp":
-                await session.send("Input.dispatchKeyEvent", event)
-            elif await session.send_until_dialog("Input.dispatchKeyEvent", event):
-                return True
+        events = key_events(combo)
+        try:
+            for event in events:
+                if event["type"] == "keyUp":
+                    await session.send("Input.dispatchKeyEvent", event)
+                elif await session.send_until_dialog("Input.dispatchKeyEvent", event):
+                    return True
+        except (ToolError, ExtensionError):
+            # A modifier can be down when the next key is refused.
+            attempt = current_attempt.get()
+            held = {code for kind, code in (attempt.held if attempt else {}) if kind == "key"}
+            for event in events:
+                if event["type"] == "keyUp" and event["code"] in held:
+                    await self._release(session, "Input.dispatchKeyEvent", event)
+            raise
         return False
+
+    async def _abandon_mouse(self, session: TabSession) -> None:
+        """Let go of a held button in the page corner, which completes no click or drop."""
+        attempt = current_attempt.get()
+        if attempt is not None and attempt.held:
+            attempt.abandoning = True
+            await self._release(session, "Input.dispatchMouseEvent", {
+                "type": "mouseReleased", "x": 0, "y": 0, "button": "left", "buttons": 0, "clickCount": 1})
+
+    @staticmethod
+    async def _release(session: TabSession, method: str, params: dict[str, Any]) -> None:
+        try:
+            await session.send(method, params, timeout=2.0)
+        except (ToolError, ExtensionError):
+            pass  # The refused or lost input is the error worth reporting.
 
     async def _insert_text(self, session: TabSession, text: str) -> bool:
         if not text:
@@ -811,12 +945,12 @@ class BrowserTools:
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
                 while True:
                     if session.dialog is not None:
-                        raise ToolError(self._dialog_message(session))
+                        raise self._dialog_error(session)
                     self._node(session, node.uid)
                     observed = await self._call_on(session, node, ACTION_TARGET, action) or {}
                     self._node(session, node.uid)
                     if not observed.get("attached"):
-                        raise ToolError(f"Element uid {node.uid} was replaced or removed. Take a new snapshot and choose its current uid; the action was not dispatched.")
+                        raise ToolError(f"Element uid {node.uid} was replaced or removed. Take a new snapshot and choose its current uid; the action was not dispatched.", reason_code="browser_stale_element")
                     bounds = observed.get("bounds")
                     if observed.get("ready") and previous_ready and bounds == previous_bounds:
                         await self._capture_target_locator(session, node)
@@ -826,7 +960,8 @@ class BrowserTools:
                     await asyncio.sleep(0.1)
         except TimeoutError as exc:
             safe_state = {key:observed.get(key) for key in ("attached", "visible", "enabled", "covered", "busy", "readonly")}
-            raise ToolError(f"Element uid {node.uid} was not ready for {action}; the action was not dispatched. Last state: {json.dumps(safe_state)}. Inspect the element or wait for the blocking condition before trying again.") from exc
+            raise ToolError(f"Element uid {node.uid} was not ready for {action}; the action was not dispatched. Last state: {json.dumps(safe_state)}. Inspect the element or wait for the blocking condition before trying again.",
+                            reason_code="browser_element_not_ready") from exc
 
     @staticmethod
     def _action_deadline(arguments: dict[str, Any]) -> float:
@@ -868,7 +1003,11 @@ class BrowserTools:
                 await session.send("Page.handleJavaScriptDialog", {"accept": before_unload != "dismiss"})
                 session.dialog = None
                 handled = True
-            await asyncio.sleep(0.03)
+            try:
+                await asyncio.sleep(0.03)
+            except asyncio.CancelledError:
+                task.add_done_callback(_ignore_result)
+                raise
         result = await task
         if result.get("errorText"):
             return result, False, handled
@@ -936,15 +1075,14 @@ class BrowserTools:
             await self._settle_new_phantom_viewport(session)
         output = ToolOutput()
         if result.get("errorText"):
-            output.add(f"Unable to load {url}: {result['errorText']}.")
-        elif not loaded:
+            return _load_failure(f"Unable to load the page: {result['errorText']}. The new tab is still open as page {page_id}.")
+        if not loaded:
             output.add(f"Opened {url}; the page is still loading.")
-        if not result.get("errorText"):
-            output.structured_content.update({
-                "page_id":page_id,
-                "page_origin":frame_origin(session.frames.get(session.main_frame_id) or {}),
-                "page_phantom":bool(session.phantom),
-            })
+        output.structured_content.update({
+            "page_id":page_id,
+            "page_origin":frame_origin(session.frames.get(session.main_frame_id) or {}),
+            "page_phantom":bool(session.phantom),
+        })
         output.add(await self.pages.format_pages())
         return await self._with_snapshot(output, session, arguments.get("includeSnapshot", True) is not False)
 
@@ -982,9 +1120,8 @@ class BrowserTools:
                 raise ToolError("A URL is required for navigation of type=url.")
             result, loaded, handled = await self._run_navigation(session, "Page.navigate", {"url": url}, timeout, before_unload)
             if result.get("errorText"):
-                output.add(f"Unable to navigate in the selected page: {result['errorText']}.")
-            else:
-                output.add(f"Successfully navigated to {url}." + ("" if loaded else " The page is still loading."))
+                return _load_failure(f"Unable to navigate in the selected page: {result['errorText']}.")
+            output.add(f"Successfully navigated to {url}." + ("" if loaded else " The page is still loading."))
         elif kind == "reload":
             _result, loaded, handled = await self._run_navigation(
                 session, "Page.reload", {"ignoreCache": bool(arguments.get("ignoreCache"))}, timeout, before_unload,
@@ -995,14 +1132,12 @@ class BrowserTools:
             entries = history.get("entries") or []
             index = int(history.get("currentIndex") or 0) + (-1 if kind == "back" else 1)
             if not 0 <= index < len(entries):
-                output.add(f"Unable to navigate {kind} in the selected page: there is no {'previous' if kind == 'back' else 'next'} page.")
-                handled = False
-            else:
-                _result, loaded, handled = await self._run_navigation(
-                    session, "Page.navigateToHistoryEntry", {"entryId": entries[index]["id"]}, timeout, before_unload,
-                )
-                output.add(f"Successfully navigated {kind} to {entries[index].get('url', '')}."
-                           + ("" if loaded else " The page is still loading."))
+                raise ToolError(f"Unable to navigate {kind} in the selected page: there is no {'previous' if kind == 'back' else 'next'} page.")
+            _result, loaded, handled = await self._run_navigation(
+                session, "Page.navigateToHistoryEntry", {"entryId": entries[index]["id"]}, timeout, before_unload,
+            )
+            output.add(f"Successfully navigated {kind} to {entries[index].get('url', '')}."
+                       + ("" if loaded else " The page is still loading."))
         else:
             raise ToolError(f"Unknown navigation type {kind}.")
         if handled:
@@ -1018,14 +1153,11 @@ class BrowserTools:
         tab_id = self.pages.tab_for_page(page_id) if page_id is not None else None
         if tab_id is None:
             raise ToolError(f"No page with id {page_id}. Call list_pages to see open pages.")
-        output = ToolOutput()
         if len(tabs) <= 1:
-            output.add(CLOSE_PAGE_ERROR)
-        else:
-            await before_dispatch()
-            await self.bridge.request("tabs.close", {"tabId": tab_id})
-        output.add(await self.pages.format_pages())
-        return output
+            raise ToolError(CLOSE_PAGE_ERROR)
+        await before_dispatch()
+        await self.bridge.request("tabs.close", {"tabId": tab_id})
+        return ToolOutput([await self.pages.format_pages()])
 
     # -- reading -------------------------------------------------------------
 
@@ -1187,22 +1319,22 @@ class BrowserTools:
         if not data:
             raise ToolError("Chrome returned an empty screenshot.")
         label = "the element" if arguments.get("uid") else ("the full page" if arguments.get("fullPage") else "the current page viewport")
+        data, size = await asyncio.to_thread(_fit_screenshot, data, f"image/{image_format}", arguments)
         output = ToolOutput([f"Took a screenshot of {label}."], [{"data": data, "mimeType": f"image/{image_format}"}])
+        if size.get("note"):
+            output.add(size["note"])
         if before_state:
             after_state = await read_page_state(session)
-            if after_state == before_state:
-                import base64
-                import io
-                from PIL import Image
-                with Image.open(io.BytesIO(base64.b64decode(data))) as captured:
-                    image_width, image_height = captured.size
+            if after_state == before_state and size:
+                image_width, image_height = size["image_width"], size["image_height"]
                 screenshot_id = secrets.token_urlsafe(24)
                 session.visual_targets.clear()  # One active viewport, bounded memory.
-                session.visual_targets[screenshot_id] = VisualTarget(screenshot_id, _page_id_value, after_state, time.monotonic())
+                session.visual_targets[screenshot_id] = VisualTarget(
+                    screenshot_id, _page_id_value, after_state, time.monotonic(), (image_width, image_height))
                 output.structured_content["visual_binding"] = {"screenshot_id":screenshot_id, "page_id":_page_id_value,
                     "image_width":image_width, "image_height":image_height, "viewport_width":after_state["width"],
                     "viewport_height":after_state["height"], "device_scale":after_state["scale"],
-                    "context_version":context_version(session, after_state), "coordinate_space":"viewport_css_pixels",
+                    "context_version":context_version(session, after_state), "coordinate_space":"screenshot_pixels",
                     "expires_in_seconds":30}
                 output.add("Visual fallback binding: " + json.dumps(output.structured_content["visual_binding"]))
             else:
@@ -1232,7 +1364,7 @@ class BrowserTools:
 
     async def _visual_context(self, page_id, session, proposal):
         if not isinstance(proposal, dict) or set(proposal) != {"screenshot_id", "x", "y"}:
-            raise ToolError("unsafe_visual_fallback: provide screenshot_id and viewport CSS x/y coordinates.")
+            raise ToolError("unsafe_visual_fallback: provide screenshot_id and the x/y of a pixel in that screenshot.")
         if not session.nodes:
             raise ToolError("unsafe_visual_fallback: attempt a fresh accessibility snapshot before visual targeting.")
         record = session.visual_targets.get(proposal["screenshot_id"])
@@ -1242,6 +1374,7 @@ class BrowserTools:
         if any(not isinstance(v, (float, int)) or isinstance(v, bool) or not math.isfinite(v) for v in (x, y)):
             raise ToolError("unsafe_visual_fallback: coordinates must be finite numbers.")
         state = await read_page_state(session)
+        x, y = record.viewport_point(x, y)
         record.validate(page_id, state, x, y)
         global_object = await evaluate_fixed(session, "globalThis", return_by_value=False)
         root = (global_object.get("result") or {}).get("objectId")
@@ -1270,12 +1403,12 @@ class BrowserTools:
         if arguments.get("uid"):
             raise ToolError("Provide a uid OR a visual_target, not both.")
         proposal = arguments["visual_target"]
-        await self._visual_context(page_id, session, proposal)
+        point = await self._visual_context(page_id, session, proposal)
         # The central action policy gate runs at before_dispatch exactly as for
         # DOM clicks. The one-use screenshot is consumed before any input.
         await before_dispatch()
         session.visual_targets[proposal["screenshot_id"]].consumed = True
-        opened = await self._click_point(session, float(proposal["x"]), float(proposal["y"]), 1)
+        opened = await self._click_point(session, float(point["x"]), float(point["y"]), 1)
         output = ToolOutput(["Dispatched one click at the freshly hit-tested visual target."])
         if opened:
             output.add(self._dialog_message(session))
@@ -1436,14 +1569,23 @@ class BrowserTools:
         target = self._node(session, str(arguments.get("to_uid")))
         start, end = await self._prepare_drag(session, source, target, arguments)
         await self._mouse(session, "mouseMoved", *start)
-        await self._mouse(session, "mousePressed", *start, button="left", buttons=1, clickCount=1)
         steps = 8
-        for step in range(1, steps + 1):
-            x = start[0] + (end[0] - start[0]) * step / steps
-            y = start[1] + (end[1] - start[1]) * step / steps
-            await session.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y, "buttons": 1})
-            await asyncio.sleep(0.02)
-        await self._mouse(session, "mouseReleased", *end, button="left", buttons=0, clickCount=1)
+        attempt = current_attempt.get()
+        try:
+            await self._mouse(session, "mousePressed", *start, button="left", buttons=1, clickCount=1)
+            for step in range(1, steps + 1):
+                if attempt is not None and attempt.stopped:
+                    raise ToolError(STOPPED, reason_code="browser_call_stopped")
+                x = start[0] + (end[0] - start[0]) * step / steps
+                y = start[1] + (end[1] - start[1]) * step / steps
+                await session.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y, "buttons": 1})
+                await asyncio.sleep(0.02)
+            await self._mouse(session, "mouseReleased", *end, button="left", buttons=0, clickCount=1)
+        except (ToolError, ExtensionError):
+            if attempt is not None and attempt.held:
+                await self._release(session, "Input.dispatchMouseEvent", {"type": "mouseMoved", "x": 0, "y": 0, "buttons": 1})
+            await self._abandon_mouse(session)
+            raise
         await session.settle_after_action()
         output = ToolOutput(["Successfully dragged an element"])
         return await self._with_snapshot(output, session, arguments.get("includeSnapshot", True) is not False)
@@ -1456,7 +1598,8 @@ class BrowserTools:
         for node in (source, target):
             state = await self._call_on(session, node, READ_ELEMENT, None, False)
             if not isinstance(state, dict) or not state.get("ready"):
-                raise ToolError("Both drag targets must be visible and unobstructed in the same viewport. No input was dispatched.")
+                raise ToolError("Both drag targets must be visible and unobstructed in the same viewport. No input was dispatched.",
+                                reason_code="browser_element_not_ready")
         boxes = [await self._box(session, node) for node in (source, target)]
         return tuple((box[0] + box[2] / 2, box[1] + box[3] / 2) for box in boxes)
 
@@ -1548,11 +1691,20 @@ class BrowserTools:
         params: dict[str, Any] = {"accept": accept}
         if accept and arguments.get("promptText") is not None:
             params["promptText"] = str(arguments["promptText"])
+        handled = session.dialog
         try:
             await session.send("Page.handleJavaScriptDialog", params)
-        except ToolError:
-            pass  # Already closed by the user.
-        session.dialog = None
+        except ToolError as exc:
+            if "no dialog is showing" not in str(exc).lower():
+                raise
+            attempt = current_attempt.get()
+            if attempt is not None:
+                attempt.dispatched = False  # Chrome confirmed there was nothing to answer.
+            if session.dialog is handled:
+                session.dialog = None
+            raise ToolError("The dialog was already closed; nothing was accepted or dismissed. Take a new snapshot to see the page.") from exc
+        if session.dialog is handled:  # Answering one dialog can open the next.
+            session.dialog = None
         output = ToolOutput(["Successfully accepted the dialog" if accept else "Successfully dismissed the dialog"])
         output.add(await self.pages.format_pages())
         return await self._with_snapshot(output, session, arguments.get("includeSnapshot", True) is not False)
@@ -1597,7 +1749,10 @@ class BrowserTools:
             "userGesture": True,
         }, timeout=60.0)
         if result.get("exceptionDetails"):
-            raise ToolError(f"Script failed: {_exception_text(result['exceptionDetails'])}")
+            # The page chooses this text, so it stays out of the error message.
+            return ToolOutput(["The script threw an exception; see script_exception. It may have changed the page before failing."],
+                              is_error=True, structured_content={
+                                  "script_exception": _exception_text(result["exceptionDetails"])[:MAX_SCRIPT_RESULT_CHARS]})
         value = result.get("result") or {}
         if "value" in value:
             text = json.dumps(value["value"], ensure_ascii=False, indent=2)
@@ -1606,6 +1761,15 @@ class BrowserTools:
         if len(text) > MAX_SCRIPT_RESULT_CHARS:
             text = text[:MAX_SCRIPT_RESULT_CHARS] + "\n... (truncated)"
         return ToolOutput([f"Script ran on page and returned:\n```json\n{text}\n```"])
+
+
+def _load_failure(message: str) -> ToolOutput:
+    """Chrome reported the outcome itself: the request was sent and no page loaded.
+
+    Page titles and snapshots stay out, because error text is read as Monaw's own.
+    """
+    return ToolOutput([message], is_error=True, verification={
+        "type": "page_load", "passed": False, "reason": "Chrome could not load the page."})
 
 
 def _exception_text(details: dict[str, Any]) -> str:

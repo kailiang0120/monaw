@@ -180,12 +180,14 @@ def test_journal_security_event_is_allowlisted_and_linked_to_existing_operation(
     assert "password" not in json.dumps(events)
 
 
-@pytest.mark.parametrize("browser_status,executed,expected", [
-    ("uncertain", True, "uncertain"), ("failed", True, "uncertain"),
-    ("failed", False, "failed"), ("verified", True, "returned"),
+@pytest.mark.parametrize("browser_status,executed,local,expected", [
+    ("uncertain", True, False, "uncertain"), ("failed", True, False, "uncertain"),
+    ("failed", False, False, "failed"), ("verified", True, False, "returned"),
+    # On a page served from this computer the model may look at what happened and go on.
+    ("failed", True, True, "returned"), ("uncertain", True, True, "uncertain"),
 ])
 def test_browser_runtime_outcome_preserves_uncertainty_and_prevents_replay(tmp_path, monkeypatch,
-        browser_status, executed, expected):
+        browser_status, executed, local, expected):
     from app.agent.database import Database
     from app.agent.durable import Journal
     from app.agent.durable.operation_execution import (OperationExecution, OperationDispatchBlocked,
@@ -209,7 +211,7 @@ def test_browser_runtime_outcome_preserves_uncertainty_and_prevents_replay(tmp_p
         operation.begin_effect()
         operation.attest_browser_outcome({"status": browser_status, "action_id": "action-1",
             "action_executed": executed, "verification": {"type": "url_changed", "passed": browser_status == "verified"},
-            "recovery": {"reason_code": "action_effect_uncertain"}})
+            "recovery": {"reason_code": "action_effect_uncertain"}}, on_this_computer=local)
         operation.settle('{"status":"ok","action_outcome":{"status":"verified"}}')
         row = journal.load_operation("run", "op")
         assert row["status"] == expected
@@ -219,6 +221,24 @@ def test_browser_runtime_outcome_preserves_uncertainty_and_prevents_replay(tmp_p
             operation.begin_effect()
     finally:
         reset_current_operation_execution(token)
+
+
+@pytest.mark.parametrize("changes,expected", [
+    ({}, True),
+    ({"destination": "http://localhost:8765/save"}, True),
+    ({"url": "https://shop.example.com/cart"}, False),
+    ({"url": "http://127.0.0.1.example.com/"}, False),
+    ({"destination": "https://pay.example.com/charge"}, False),
+    ({"additional_destinations": ["https://collector.example.net/ping"]}, False),
+    ({"frame_origins": ["http://127.0.0.1:8765", "https://embedded.example.com"]}, False),
+    ({"url": ""}, False),
+])
+def test_only_a_wholly_local_page_counts_as_this_computer(changes, expected):
+    from app.skills.mcp_bridge.registry import _stays_on_this_computer
+
+    page = "http://127.0.0.1:8765/dashboard.html"
+    context = {"url": page, "destination": page, "frame_origins": ["http://127.0.0.1:8765"], "additional_destinations": []}
+    assert _stays_on_this_computer({**context, **changes}) is expected
 
 
 def test_public_descriptor_flags_opaque_actions_and_extra_destinations():

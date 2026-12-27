@@ -10,7 +10,7 @@ from app.agent.response_attachments import (
     register_attachment_path,
 )
 from app.agent.runtime_paths import runtime_path
-from app.schemas import AttachmentUploadRequest, AttachmentUploadResponse
+from app.schemas import AttachmentUploadRequest, AttachmentUploadResponse, OkResponse
 
 router = APIRouter()
 
@@ -50,9 +50,21 @@ async def upload_attachment(body: AttachmentUploadRequest, request: Request):
         principal_id=control_session_id,
         conversation_id=body.conversation_id or "pending",
         mime_type=body.mime_type or "",
+        kind=body.kind, shared_with=body.shared_with, allow_tools=body.allow_tools,
     )
     if record is None:
         raise HTTPException(status_code=500, detail="Unable to register uploaded file")
 
     payload = public_attachment_payload(record)
     return AttachmentUploadResponse(**payload)
+
+
+@router.delete("/uploads/{upload_id}", response_model=OkResponse)
+async def discard_unsent_upload(upload_id: str, request: Request):
+    """Remove a file whose message was never sent. ``ok`` is false when a message already uses it."""
+    from app.agent.database import get_db
+    from app.agent.upload_files import discard_upload
+
+    return {"ok": discard_upload(
+        get_db(), upload_id, control_session_id=request.state.control_session.session_id,
+    )}

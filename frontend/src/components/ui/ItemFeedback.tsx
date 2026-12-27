@@ -9,27 +9,31 @@ export function ItemFeedback({
   className?: string
 }) {
   if (!feedback?.pending && !feedback?.error && !feedback?.success) return null
-  const spacing = className ? `${className} ` : ''
+  const cls = className ? `${className} ` : ''
 
   return (
     <>
       {feedback.pending && (
-        <div role="status" className={`${spacing}text-[10px] text-st-text-muted`}>
+        <div role="status" className={`${cls}ui-text-s ui-ink-2`}>
           {feedback.pending}…
         </div>
       )}
       {feedback.error && (
-        <div role="alert" className={`${spacing}py-1 text-[10px] text-st-danger`}>
+        <div role="alert" className={`${cls}ui-py-1 ui-text-s ui-danger-text`}>
           {feedback.error}
           {feedback.retry && (
-            <button type="button" onClick={() => feedback.retry?.()} className="ml-1 underline">
+            <button
+              type="button"
+              onClick={() => feedback.retry?.()}
+              className="model-picker-retry"
+            >
               {feedback.retryLabel || 'Retry'}
             </button>
           )}
         </div>
       )}
       {feedback.success && (
-        <div role="status" className={`${spacing}text-[10px] text-st-text-faint`}>
+        <div role="status" className={`${cls}ui-text-s ui-ink-2`}>
           {feedback.success}
         </div>
       )}

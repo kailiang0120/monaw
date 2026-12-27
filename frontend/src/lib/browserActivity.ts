@@ -55,7 +55,7 @@ export function browserActivity(tools: ToolCall[]) {
       page = undefined
     }
     action = call.pending ? ACTIONS[name] ?? 'Using the browser' : ''
-    const outcome = browserActionOutcome(call.tool, call.output)
+    const outcome = call.browserOutcome ?? browserActionOutcome(call.tool, call.output)
     if (!outcome && ['error', 'failed', 'rejected', 'blocked', 'denied'].includes(call.status ?? '')) failed++
     if (outcome?.status === 'verified') verified++
     else if (outcome && (!warning || warning.status === 'executed')) warning = outcome

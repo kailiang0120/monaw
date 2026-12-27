@@ -1,5 +1,6 @@
 """Core import behavior, source containment, and portable skill activation."""
 
+import json
 import base64
 import io
 import os
@@ -51,10 +52,16 @@ def test_install_zip_activates_instructions_and_keeps_files_without_loading_code
     root = skill_import.USER_SKILLS_DIR / "sample-skill"
     assert (root / "references/guide.md").read_text() == "Use concise prose."
     runtime = build_runtime_namespace(settings, load_agent_settings(settings))
-    skills, _ = load_tools(runtime)
+    skills, registry = load_tools(runtime)
     imported = next(skill for skill in skills if skill.name == "sample-skill")
     assert imported.available
-    assert str(root.resolve()) in build_skill_prompt([imported])
+    # Every request names the skill; its instructions come from skill_search.
+    prompt = build_skill_prompt(skills)
+    assert "- `sample-skill`: Summarize a document." in prompt
+    assert "Read references/guide.md" not in prompt
+    found = json.loads(registry.dispatch("skill_search", {"query": "sample-skill"})["tool"]["callable"]("sample-skill"))
+    assert "Read references/guide.md" in found["skill"]["instructions"]
+    assert str(root.resolve()) in found["skill"]["instructions"]
 
 
 def test_local_folder_is_snapshotted_and_duplicate_import_does_not_replace_it(tmp_path):

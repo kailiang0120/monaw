@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Loader2, X } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import { approveTicket, rejectTicket } from '../lib/api/approvals'
 
 export type ApprovalDecisionStatus = 'idle' | 'approving' | 'rejecting'
@@ -86,16 +86,16 @@ export function ApprovalActions({
   className?: string
 }) {
   const busy = status !== 'idle'
-  const buttonFlex = fullWidth ? 'flex-1' : ''
+  const buttonFlex = fullWidth ? 'ui-flex-1' : ''
 
   return (
     <div className={className || undefined}>
       {error && (
-        <p role="alert" className="mb-3 text-xs text-st-danger">
+        <p role="alert" className="ui-mb-3 ui-text-s ui-danger-text">
           {error}
         </p>
       )}
-      <div className="flex items-center gap-2">
+      <div className="ui-flex ui-center ui-gap-2">
         <button
           type="button"
           onClick={onReject}
@@ -103,9 +103,9 @@ export function ApprovalActions({
           className={`st-btn st-btn-ghost ${buttonFlex}`.trim()}
         >
           {status === 'rejecting' ? (
-            <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            <Spinner size={12} />
           ) : (
-            <X size={12} aria-hidden="true" />
+            <Icon name="close" size={12} />
           )}
           {status === 'rejecting' ? 'Rejecting' : 'Reject'}
         </button>
@@ -116,9 +116,9 @@ export function ApprovalActions({
           className={`st-btn st-btn-primary ${buttonFlex}`.trim()}
         >
           {status === 'approving' ? (
-            <Loader2 size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            <Spinner size={12} />
           ) : (
-            <Check size={12} aria-hidden="true" />
+            <Icon name="check" size={12} />
           )}
           {status === 'approving' ? 'Approving' : approveLabel}
         </button>

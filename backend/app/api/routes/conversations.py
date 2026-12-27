@@ -6,13 +6,14 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from app.agent.database import ConversationHasUnresolvedRunError, get_db
-from app.agent.conversation_workspace import validate_workspace_dir
+from app.agent.conversation_workspace import set_workspace_dir, validate_workspace_dir
 from app.agent.context_usage import (
     build_context_usage_report,
     infer_context_query,
     model_compaction_threshold,
     model_context_token_limit,
 )
+from app.agent.message_attachments import displayed_message
 from app.agent.memory_manager import (
     create_conversation_file,
     delete_conversation_file,
@@ -21,10 +22,12 @@ from app.agent.memory_manager import (
 )
 from app.agent.response_attachments import (
     ATTACHMENT_HANDLE_PREFIX,
+    attachment_is_available,
     collect_response_attachments,
     new_attachment_id,
     public_attachment_payload,
     register_attachment_path,
+    reissue_attachment,
 )
 from app.agent.settings_store import build_runtime_namespace, load_agent_settings
 from app.agent.ui_events import publish_ui_event
@@ -39,6 +42,8 @@ from app.schemas import (
     MessagesResponse,
     OkResponse,
     ToolCallOut,
+    WorkspaceFileQuery,
+    WorkspaceFiles,
 )
 
 router = APIRouter()
@@ -67,10 +72,10 @@ def build_identity_prompt(runtime_settings) -> str:
     return runtime_build_identity_prompt(runtime_settings)
 
 
-def build_skill_prompt_sections(skills, visible_tool_names: set[str]) -> dict[str, str]:
+def build_skill_prompt_sections(skills, visible_tool_names: set[str], switched_off=None) -> dict[str, str]:
     from app.agent.skill_prompt import build_skill_prompt_sections as skill_build_prompt_sections
 
-    return skill_build_prompt_sections(skills, visible_tool_names)
+    return skill_build_prompt_sections(skills, visible_tool_names, switched_off)
 
 
 def _stored_response_attachments(
@@ -168,6 +173,24 @@ def _output_ran_on_host(output: str) -> bool:
         return False
 
 
+def _browser_outcome(tool_name: str, outcome) -> dict | None:
+    """What the bundled browser adapter recorded, without anything another tool may claim."""
+    if not tool_name.startswith("mcp__chrome-devtools__") or not outcome:
+        return None
+    try:
+        value = json.loads(outcome) if isinstance(outcome, str) else outcome
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    if "status" not in value:
+        structured = value.get("structured_content")
+        value = value.get("action_outcome") or (structured.get("action_outcome") if isinstance(structured, dict) else None)
+    if not isinstance(value, dict):
+        return None
+    return {key: value[key] for key in ("status", "action_executed", "action_id", "verification", "recovery") if key in value}
+
+
 def _full_tool_calls(rows, *, limit: int | None) -> list[ToolCallOut]:
     tool_calls: list[ToolCallOut] = []
     for tc in rows:
@@ -186,6 +209,7 @@ def _full_tool_calls(rows, *, limit: int | None) -> list[ToolCallOut]:
                 has_full_input=not input_truncated,
                 has_full_output=not output_truncated,
                 on_host=_output_ran_on_host(output_text),
+                browser_outcome=_browser_outcome(str(tc["tool_name"]), output_text),
             )
         )
     return tool_calls
@@ -215,7 +239,12 @@ def _summary_tool_calls(db, *, message_id: int, limit: int) -> list[ToolCallOut]
             CASE
                 WHEN instr(output, '"execution_environment"') > 0 AND json_valid(output)
                 THEN json_extract(output, '$.sandbox.execution_environment.backend')
-            END AS host_backend
+            END AS host_backend,
+            CASE
+                WHEN tool_name LIKE 'mcp__chrome-devtools__%' AND instr(output, '"action_outcome"') > 0 AND json_valid(output)
+                THEN COALESCE(json_extract(output, '$.structured_content.action_outcome'),
+                              json_extract(output, '$.action_outcome'))
+            END AS browser_outcome
         FROM tool_calls
         WHERE message_id = ?
         ORDER BY id
@@ -233,6 +262,7 @@ def _summary_tool_calls(db, *, message_id: int, limit: int) -> list[ToolCallOut]
             has_full_input=int(row["input_length"] or 0) > len(str(row["input_preview"] or "")),
             has_full_output=int(row["output_length"] or 0) > len(str(row["output_preview"] or "")),
             on_host=_ran_on_host(row["on_host"], row["host_backend"]),
+            browser_outcome=_browser_outcome(str(row["tool_name"]), row["browser_outcome"]),
         )
         for row in rows
     ]
@@ -269,6 +299,17 @@ async def validate_conversation_workspace(body: ConversationWorkspace):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@router.post("/conversations/workspace-files", response_model=WorkspaceFiles)
+def list_workspace_files(body: WorkspaceFileQuery):
+    """Name the working folder's files for the message box; contents are never read."""
+    from app.agent.workspace_files import search_workspace_files
+
+    try:
+        return search_workspace_files(validate_workspace_dir(body.workspace_dir), body.query)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/conversations", response_model=ConversationOut)
 async def create_conversation(body: ConversationCreate):
     conv_id = str(uuid.uuid4())
@@ -283,6 +324,8 @@ async def create_conversation(body: ConversationCreate):
 
 @router.get("/conversations/{conv_id}/context-usage", response_model=ContextUsagePayload)
 async def get_context_usage(conv_id: str):
+    from app.agent.harness.essential_tools import ESSENTIAL_TOOLS_PROMPT, EssentialToolRegistry
+    from app.agent.harness.tool_modes import CHAT_ONLY_PROMPT, turn_tool_mode
     from app.agent.turn_text import completion_protocol_prompt
     from app.agent.workspace_instructions import build_workspace_instruction_prompt
 
@@ -299,6 +342,14 @@ async def get_context_usage(conv_id: str):
     from app.agent.runtime import current_autonomy_prompt
     # Estimate the next interactive desktop request, including its turn-local control.
     model_tools = [*visible_tools, USER_INPUT_TOOL]
+    # Uses what the last turn or check learned; showing usage never contacts a local server.
+    tool_mode = "full"
+    if getattr(runtime.llm_client, "provider", "") == "local":
+        tool_mode, _ = turn_tool_mode(runtime.llm_client, runtime.current_system_prompt, runtime.tool_registry)
+    if tool_mode != "full":
+        model_tools = visible_tools = EssentialToolRegistry(
+            runtime.tool_registry, runtime.llm_client.context_token_limit,
+        ).get_all_tools() if tool_mode == "essential" else []
     all_tools = runtime.tool_registry.get_all_tools(visible_only=False)
     visible_names = {str(tool.get("name", "")) for tool in visible_tools}
     hidden_tools = [tool for tool in all_tools if str(tool.get("name", "")) not in visible_names]
@@ -306,8 +357,9 @@ async def get_context_usage(conv_id: str):
     skill_sections = build_skill_prompt_sections(
         runtime.skills,
         {str(tool.get("name", "")) for tool in visible_tools},
+        getattr(runtime, "switched_off_skills", None),
     )
-    from app.agent.conversation_workspace import set_workspace_dir, reset_workspace_dir
+    from app.agent.conversation_workspace import reset_workspace_dir
     token = set_workspace_dir(conversation.get("workspace_dir", ""))
     try:
         workspace_prompt = build_workspace_instruction_prompt()
@@ -334,6 +386,12 @@ async def get_context_usage(conv_id: str):
         ]
         if part
     )
+    if tool_mode != "full":
+        skill_prompt_text = ""
+        mode_prompt = ESSENTIAL_TOOLS_PROMPT if tool_mode == "essential" else CHAT_ONLY_PROMPT
+        runtime_prompt_text = "\n\n".join(
+            part for part in (build_identity_prompt(runtime_settings), workspace_prompt, mode_prompt) if part
+        )
     long_term_query = infer_context_query(runtime.memory, conv_id)
     long_term_context = runtime.memory.build_long_term_memory_context(
         long_term_query,
@@ -434,6 +492,8 @@ async def get_conversation_messages(
     conv = db.get_conversation(conv_id)
     if conv is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
+    # Replies may link to files relative to the chat's folder. This lasts for this request only.
+    set_workspace_dir(conv.get("workspace_dir") or "")
     resolved_tool_call_mode = _tool_call_mode(
         include_tool_calls=include_tool_calls,
         tool_call_mode=tool_call_mode,
@@ -470,7 +530,19 @@ async def get_conversation_messages(
             conversation_id=conv_id,
         )
         attachments = stored_attachments
-        if attachments is None:
+        # IDs saved before a restart no longer open anything, so give the reply's files new ones.
+        scope = {"control_session_id": control_session_id, "conversation_id": conv_id}
+        if msg["role"] == "assistant" and stored_attachments:
+            stored_attachments = [
+                item if attachment_is_available(item["id"], **scope) else reissue_attachment(item["id"], **scope) or item
+                for item in stored_attachments
+            ]
+            attachments = stored_attachments
+        # Records last a week; after that, look for the files the reply names.
+        expired = msg["role"] == "assistant" and any(
+            not attachment_is_available(item["id"], **scope) for item in stored_attachments or []
+        )
+        if attachments is None or expired:
             if full_tool_call_rows is None:
                 full_tool_call_rows = db.get_tool_calls_for_message(message_id)
             attachment_tool_calls = [dict(tc) for tc in full_tool_call_rows]
@@ -490,14 +562,22 @@ async def get_conversation_messages(
                     conversation_id=conv_id,
                 )
             )
+        if expired:
+            found = {item["name"]: item for item in attachments}
+            attachments = [
+                item if attachment_is_available(item["id"], **scope)
+                else found.get(item.get("name"), item)
+                for item in stored_attachments
+            ]
         result.append(
             MessageOut(
                 id=message_id,
                 role=msg["role"],
-                content=msg["content"],
+                content=displayed_message(msg["content"]) if msg["role"] == "user" else msg["content"],
                 thinking=msg.get("thinking", ""),
                 status=msg.get("status", "complete"),
                 response_duration_ms=msg.get("response_duration_ms"),
+                notice=msg.get("notice") or "",
                 tool_calls=tool_calls,
                 attachments=attachments,
                 created_at=msg["created_at"],

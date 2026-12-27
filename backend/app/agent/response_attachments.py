@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 import time
 from typing import Any
+from urllib.parse import unquote
 
 from app.agent.run_context import (
     current_control_session_id,
@@ -26,6 +27,8 @@ MAX_ATTACHMENT_REGISTRY_ITEMS = 1000
 ATTACHMENT_EXPIRY_SECONDS = 7 * 24 * 60 * 60
 MAX_ATTACHMENT_DOWNLOAD_BYTES = 100 * 1024 * 1024
 ATTACHMENT_HANDLE_PREFIX = "attachment://"
+# A picture of the screen shared with one message; see screen_snapshots.
+SCREEN_SNAPSHOT = "screen_snapshot"
 MIN_SCREENSHOT_PREVIEW_DIMENSION_PX = 16
 MAX_GENERATED_SCREENSHOT_DIMENSION_PX = 100_000
 MAX_GENERATED_SCREENSHOT_PIXELS = 120_000_000
@@ -36,8 +39,10 @@ _GENERATED_SCREENSHOT_NAME_RE = re.compile(
 )
 
 _WINDOWS_FILE_RE = re.compile(
-    r"(?P<path>(?:[A-Za-z]:\\|\\\\)(?:[^<>:\"|?*\r\n]+\\)+[^<>:\"|?*\r\n]+?\.[A-Za-z0-9]{1,10})(?=$|[\s)\],.;:'\"`<>])"
+    r"(?P<path>(?:(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\)(?:[^<>:\"|?*\r\n\\/]+[\\/])+[^<>:\"|?*\r\n\\/]+?\.[A-Za-z0-9]{1,10})(?=$|[\s)\],.;:'\"`<>])"
 )
+_MARKDOWN_LINK_RE = re.compile(r"\]\(\s*<?([^()<>\r\n]+?)>?\s*\)")
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")  # Two letters or more, so not a drive.
 _OUTPUT_PATH_KEYS = {
     "output_path",
     "saved_path",
@@ -102,6 +107,10 @@ class AttachmentRecord:
     conversation_id: str = ""
     created_at: float = 0.0
     expires_at: float = 0.0
+    kind: str = ""
+    # For a screenshot: the destination the user saw, and whether the reply may use tools.
+    shared_with: str = ""
+    allow_tools: bool = False
 
 
 _ATTACHMENT_REGISTRY: dict[str, AttachmentRecord] = {}
@@ -136,6 +145,8 @@ def public_attachment_payload(record: AttachmentRecord) -> dict[str, Any]:
         payload["width"] = record.width
     if record.height is not None:
         payload["height"] = record.height
+    if record.kind:
+        payload.update(kind=record.kind, shared_with=record.shared_with, allow_tools=record.allow_tools)
     return payload
 
 
@@ -146,7 +157,8 @@ def public_runtime_attachments(attachments: Iterable[dict] | None) -> list[dict]
         attachment_id = str(item.get("id") or "")
         if not attachment_id:
             continue
-        payload = {key: item[key] for key in ("id", "name", "mime_type", "size", "width", "height", "conversation_id", "expires_at") if key in item}
+        payload = {key: item[key] for key in ("id", "name", "mime_type", "size", "width", "height", "conversation_id", "expires_at",
+                                            "kind", "shared_with", "allow_tools") if key in item}
         payload["path"] = attachment_handle(attachment_id)
         result.append(payload)
     return result
@@ -272,6 +284,9 @@ def _load_attachment_registry() -> None:
         )
         record.created_at = float(item.get("created_at") or record.created_at)
         record.expires_at = expires_at or record.expires_at
+        record.kind = str(item.get("kind") or "")
+        record.shared_with = str(item.get("shared_with") or "")
+        record.allow_tools = item.get("allow_tools") is True
         _ATTACHMENT_REGISTRY[str(attachment_id)] = record
 
 
@@ -360,6 +375,9 @@ def register_attachment_path(
     height: int | None = None,
     expires_in: int = ATTACHMENT_EXPIRY_SECONDS,
     enforce_policy: bool = False,
+    kind: str = "",
+    shared_with: str = "",
+    allow_tools: bool = False,
 ) -> AttachmentRecord | None:
     _load_attachment_registry()
     target = _valid_attachment_target(path, enforce_policy=enforce_policy)
@@ -376,9 +394,23 @@ def register_attachment_path(
         height=height,
         expires_in=expires_in,
     )
+    record.kind, record.shared_with, record.allow_tools = kind, shared_with, allow_tools
     _ATTACHMENT_REGISTRY[str(attachment_id)] = record
     _persist_attachment_registry()
     return record
+
+
+def forget_missing_attachments() -> None:
+    """Drop the records of files that were just deleted."""
+    _load_attachment_registry()
+    _persist_attachment_registry()
+
+
+def uploaded_record(attachment_id: str, *, control_session_id: str) -> AttachmentRecord | None:
+    """A file this session uploaded, whichever chat it was meant for."""
+    _load_attachment_registry()
+    record = _ATTACHMENT_REGISTRY.get(attachment_id)
+    return record if record is not None and record.control_session_id == control_session_id else None
 
 
 def _record_matches_scope(
@@ -429,6 +461,32 @@ def resolve_attachment_record(
     ):
         return None
     return record
+
+
+def attachment_is_available(attachment_id: str, *, control_session_id: str, conversation_id: str) -> bool:
+    """Whether this session can still open the file. IDs from before a restart cannot."""
+    _load_attachment_registry()
+    record = _ATTACHMENT_REGISTRY.get(attachment_id)
+    return record is not None and record.expires_at > time.time() and _record_matches_scope(
+        record, control_session_id=control_session_id, principal_id=control_session_id, conversation_id=conversation_id,
+    ) and _valid_attachment_target(record.path) is not None
+
+
+def reissue_attachment(attachment_id: str, *, control_session_id: str, conversation_id: str) -> dict[str, Any] | None:
+    """Give this session its own ID for a file that a saved reply of this chat already returned."""
+    _load_attachment_registry()
+    record = _ATTACHMENT_REGISTRY.get(attachment_id)
+    if record is None or record.kind or not conversation_id or record.conversation_id != conversation_id:
+        return None
+    return _attachment_from_resolved_path(
+        Path(record.path), control_session_id=control_session_id, principal_id=control_session_id,
+        conversation_id=conversation_id,
+    )
+
+
+def is_document(path: Path) -> bool:
+    """A file type that opens in a viewer or editor, never one that runs."""
+    return path.suffix.lower() in _RETURNABLE_EXTENSIONS
 
 
 def revalidate_attachment_path(path: str | Path) -> Path | None:
@@ -538,6 +596,14 @@ def _resolved_candidate_path(raw_path: str) -> Path | None:
         return None
 
 
+def _registered_id(path: Path, **scope: str) -> str:
+    """The same file in the same chat keeps one ID, so reloading a chat adds no records."""
+    _load_attachment_registry()
+    return next((record.id for record in _ATTACHMENT_REGISTRY.values()
+                 if record.path == str(path) and not record.kind
+                 and all(getattr(record, key) == value for key, value in scope.items())), "")
+
+
 def _attachment_from_resolved_path(
     path: Path,
     *,
@@ -547,20 +613,22 @@ def _attachment_from_resolved_path(
 ) -> dict[str, Any] | None:
     if not path.is_file():
         return None
-    if path.suffix.lower() not in _RETURNABLE_EXTENSIONS:
+    if not is_document(path):
         return None
     mime_type = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
     image_dimensions = get_image_dimensions(path) if mime_type.startswith("image/") else None
     if _is_invalid_generated_screenshot(path, image_dimensions):
         _delete_file(path)
         return None
-    attachment_id = new_attachment_id()
+    scope = {
+        "control_session_id": current_control_session_id() if control_session_id is None else control_session_id,
+        "principal_id": _attachment_principal_id() if principal_id is None else principal_id,
+        "conversation_id": current_conversation_id() if conversation_id is None else conversation_id,
+    }
     record = register_attachment_path(
-        attachment_id,
+        _registered_id(path, **scope) or new_attachment_id(),
         path,
-        control_session_id=current_control_session_id() if control_session_id is None else control_session_id,
-        principal_id=_attachment_principal_id() if principal_id is None else principal_id,
-        conversation_id=current_conversation_id() if conversation_id is None else conversation_id,
+        **scope,
         mime_type=mime_type,
         width=image_dimensions[0] if image_dimensions is not None else None,
         height=image_dimensions[1] if image_dimensions is not None else None,
@@ -674,6 +742,25 @@ def _paths_from_text(text: str) -> Iterable[str]:
         yield match.group("path")
 
 
+def _paths_from_links(text: str) -> Iterable[str]:
+    """Local files a reply links to. Link targets use forward slashes and %20 for a space."""
+    for match in _MARKDOWN_LINK_RE.finditer(str(text or "")):
+        target = unquote(match.group(1)).strip()
+        if target.lower().startswith("file:///"):
+            target = re.sub(r"^/(?=[A-Za-z]:)", "", target[7:])
+        # Never touch another computer because a link names it.
+        if _URL_SCHEME_RE.match(target) or target.startswith(("#", "//", "\\\\")):
+            continue
+        if Path(target).is_absolute() or selected_workspace_dir():
+            yield target
+
+
+def local_paths_in_text(text: str) -> list[str]:
+    """Absolute paths of the local files a reply names or links to."""
+    found = (_resolved_candidate_path(raw) for raw in [*_paths_from_text(text), *_paths_from_links(text)])
+    return [str(path) for path in found if path is not None]
+
+
 def _paths_from_json_value(value: Any) -> Iterable[str]:
     if isinstance(value, dict):
         if value.get("dry_run") or str(value.get("status") or "ok").lower() not in {"ok", "success", "complete", "completed"}:
@@ -752,7 +839,7 @@ def collect_response_attachments(
     for raw_path in explicit_paths or []:
         add(raw_path)
 
-    for raw_path in _paths_from_text(content):
+    for raw_path in (*_paths_from_links(content), *_paths_from_text(content)):
         add(raw_path)
 
     for tool_call in tool_calls or []:

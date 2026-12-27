@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import { Globe } from 'lucide-react'
 import { Dropdown, type DropdownOption } from '../Dropdown'
+import { Icon } from '../ui/Icon'
 
 const ALL_TZ = (() => {
   const fallback = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
@@ -61,7 +61,7 @@ export function TimezoneSelect({ value, onChange, ariaLabel = 'Timezone' }: Prop
       ariaLabel={ariaLabel}
       searchable
       searchLabel="Search timezone"
-      icon={<Globe size={13} className="st-nav-icon" aria-hidden="true" />}
+      icon={<Icon name="globe" size={13} className="st-nav-icon" />}
     />
   )
 }

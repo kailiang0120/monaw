@@ -29,16 +29,24 @@ export function McpCredentials({ server, disabled, onChanged }: {
     setPending(true)
     setFeedback('')
     try {
-      await window.electronAPI!.changeMcpCredential({ action, binding: {
-        server_id: server.server_id, transport: server.transport, target, key: selectedKey,
-      }, ...(action === 'replace' ? { value } : {}) })
+      await window.electronAPI!.changeMcpCredential({
+        action,
+        binding: {
+          server_id: server.server_id,
+          transport: server.transport,
+          target,
+          key: selectedKey,
+        },
+        ...(action === 'replace' ? { value } : {}),
+      })
       if (alive.current) setValue('')
       await onChanged()
-      if (alive.current) setFeedback(action === 'delete'
-        ? 'Credential deleted. This connection will wait until a credential is restored.'
-        : 'Credential stored with OS encryption and applied to this connection.')
+      if (alive.current) {
+        setFeedback(action === 'delete'
+          ? 'Credential deleted. This connection will wait until a credential is restored.'
+          : 'Credential stored with OS encryption and applied to this connection.')
+      }
     } catch {
-      // Never display an OS/transport exception that could echo an entered value.
       if (alive.current) setFeedback('Credential change could not complete. Check OS encryption and saved settings, then retry to reconcile.')
     } finally {
       inFlight.current = false
@@ -51,49 +59,51 @@ export function McpCredentials({ server, disabled, onChanged }: {
       <p className="st-label">Encrypted credentials</p>
       <p className="st-hint">Changes apply immediately to the saved server and reconnect it. Save configuration changes first. Stored values are never read back here.</p>
       {!window.electronAPI?.changeMcpCredential && <p className="st-hint">Use the desktop app, or the documented authenticated headless credential handoff.</p>}
-      <fieldset disabled={unavailable || pending} className="space-y-2">
-        {legacyKeys.map(legacyKey => (
-          <div key={legacyKey} className="flex items-center justify-between gap-2">
+      <fieldset disabled={unavailable || pending} className="ui-stack-2" style={{ border: 0, padding: 0, marginTop: 'var(--space-2)' }}>
+        {legacyKeys.map((legacyKey) => (
+          <div key={legacyKey} className="ui-flex ui-center ui-justify-between ui-gap-2">
             <span className="st-hint">{legacyKey} · plaintext configuration</span>
             <button type="button" className="st-btn st-btn-secondary" onClick={() => void change('migrate', legacyKey)}>Encrypt {legacyKey}</button>
           </div>
         ))}
-        {storedKeys.map(storedKey => (
-          <div key={storedKey} className="flex items-center justify-between gap-2">
+        {storedKeys.map((storedKey) => (
+          <div key={storedKey} className="ui-flex ui-center ui-justify-between ui-gap-2">
             <span className="st-hint">{storedKey} · encrypted reference</span>
             <button type="button" className="st-btn st-btn-danger" onClick={() => setPendingDeleteKey(storedKey)}>Delete credential {storedKey}</button>
           </div>
         ))}
-        <label className="st-hint block">
+        <label className="st-hint ui-block">
           {target === 'env' ? 'Credential environment variable' : 'Credential HTTP header'}
           <input
-            className="st-input"
+            className="st-input ui-mt-1"
             value={key}
             aria-invalid={keyInvalid || undefined}
-            onChange={e => setKey(e.target.value)}
+            onChange={(e) => setKey(e.target.value)}
             placeholder={target === 'env' ? 'API_KEY' : 'Authorization'}
           />
         </label>
         {keyInvalid && (
-          <p role="alert" className="st-hint" style={{ color: 'var(--st-danger)' }}>
+          <p role="alert" className="st-hint ui-danger-text">
             Start with a letter or underscore, using letters, digits, dots, underscores, or hyphens.
           </p>
         )}
-        <label className="st-hint block">
+        <label className="st-hint ui-block">
           New credential value
-          <input type="password" autoComplete="new-password" className="st-input" value={value} onChange={e => setValue(e.target.value)} />
+          <input type="password" autoComplete="new-password" className="st-input ui-mt-1" value={value} onChange={(e) => setValue(e.target.value)} />
         </label>
-        <button
-          type="button"
-          className="st-btn st-btn-secondary"
-          disabled={!KEY_NAME_PATTERN.test(key) || !value}
-          onClick={() => void change('replace', key)}
-        >
-          Store or replace credential
-        </button>
+        <div>
+          <button
+            type="button"
+            className="st-btn st-btn-secondary"
+            disabled={!KEY_NAME_PATTERN.test(key) || !value}
+            onClick={() => void change('replace', key)}
+          >
+            Store or replace credential
+          </button>
+        </div>
       </fieldset>
-      {pending && <p role="status" className="st-hint">Applying credential…</p>}
-      {feedback && <p role="status" className="st-hint">{feedback}</p>}
+      {pending && <p role="status" className="st-hint ui-mt-2">Applying credential…</p>}
+      {feedback && <p role="status" className="st-hint ui-mt-2">{feedback}</p>}
 
       {pendingDeleteKey && (
         <MessageDialog

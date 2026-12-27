@@ -488,7 +488,8 @@ class ChatGPTAccountService:
 
 def plan_error_from_response(status: int, code: str, message: str, param: str = "") -> ChatGPTAccountError | None:
     """Map a Responses API failure on the plan route to a user-facing error."""
-    if code == "subscription_sharing_usage_limit_exceeded":
+    # The limit can also arrive under another code, worded for developers.
+    if code == "subscription_sharing_usage_limit_exceeded" or "usage limit" in message.lower():
         return ChatGPTAccountError(
             "You've reached your ChatGPT plan's usage limit for Monaw. "
             "Check usage in ChatGPT under Settings > Usage, or switch to an API key.", code=code)

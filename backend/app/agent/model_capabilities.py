@@ -26,6 +26,9 @@ def model_capabilities(client) -> ModelCapabilities:
         minimum = 129 if model.startswith("gemini-2.5-pro") else 16
         reasoning = not (effort == "none" and model.startswith("gemini-2.5-flash"))
         return ModelCapabilities("max_output_tokens", 8_192, reasoning, minimum_output=minimum)
+    if provider == "local":
+        # Local reasoning is streamed as text and counted in the reported usage.
+        return ModelCapabilities("max_tokens", min(16_384, client.context_token_limit), False)
     from app.agent.llm_provider_requests import openai_reasoning_effort
 
     reasoning = (
@@ -37,6 +40,16 @@ def model_capabilities(client) -> ModelCapabilities:
     known_large_output = model.startswith(("gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "o1", "o3", "o4"))
     allowance = 16_384 if known_large_output else 4_096
     return ModelCapabilities("max_output_tokens", allowance, reasoning)
+
+
+def output_allowance(client, capabilities: ModelCapabilities, input_tokens: int) -> int:
+    """The most one reply may use. Some local servers refuse a prompt and reply that exceed the context together."""
+    if client.provider != "local":
+        return capabilities.output_allowance
+    room = client.context_token_limit - input_tokens
+    # The model's own tokenizer may count more than the estimate, so keep a fifth of the prompt spare.
+    room = max(capabilities.minimum_output, room // 2, room - input_tokens // 5)
+    return min(capabilities.output_allowance, room)
 
 
 async def resolve_model_capabilities(client) -> ModelCapabilities:

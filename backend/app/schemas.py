@@ -1,10 +1,12 @@
 import re
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.agent.identity import DEFAULT_AGENT_NAME
-from app.agent.llm_constants import DEFAULT_MAX_TOKENS_PER_TURN, DEFAULT_OPENAI_CHAT_MODEL
+from app.agent.llm_constants import DEFAULT_OPENAI_CHAT_MODEL
+from app.agent.local_models import DEFAULT_LOCAL_BASE_URL
+from app.agent.model_registry import LOCAL_SERVICE_ID_PATTERN, ProviderId
 
 # M3: Allowed conversation_id pattern — alphanumeric, hyphens, underscores, 1-64 chars.
 # Rejects path traversal characters and empty strings.
@@ -45,6 +47,10 @@ class AttachmentRef(BaseModel):
     height: int | None = Field(default=None, ge=1)
     conversation_id: str = ""
     expires_at: int | None = None
+    # A screenshot shared from the mascot goes with one message, to one destination.
+    kind: Literal["", "screen_snapshot"] = ""
+    shared_with: str = ""
+    allow_tools: bool = False
 
 
 class ChatSteerRequest(BaseModel):
@@ -83,6 +89,11 @@ class AttachmentUploadRequest(BaseModel):
     data_base64: str = Field(..., min_length=1)
     mime_type: str = ""
     conversation_id: Optional[str] = None
+    kind: Literal["", "screen_snapshot"] = ""
+    # The destination shown to the user (`key` from /api/screen/destination). Required for a screenshot.
+    shared_with: str = Field("", max_length=2048)
+    # Whether the reply to this screenshot may use tools. Approvals still apply.
+    allow_tools: bool = False
 
     @field_validator("conversation_id")
     @classmethod
@@ -92,6 +103,46 @@ class AttachmentUploadRequest(BaseModel):
                 "conversation_id must be 1-64 alphanumeric characters, hyphens, or underscores"
             )
         return v
+
+    @model_validator(mode="after")
+    def validate_screenshot(self):
+        if self.kind and not (self.shared_with and self.mime_type.startswith("image/")):
+            raise ValueError("A screenshot must be an image and name the destination it was shared with")
+        if not self.kind and (self.shared_with or self.allow_tools):
+            raise ValueError("shared_with and allow_tools apply only to a screenshot")
+        return self
+
+
+class ScreenSnapshotRequest(BaseModel):
+    """Bounds of one display in physical pixels."""
+
+    x: int = Field(..., ge=-100_000, le=100_000)
+    y: int = Field(..., ge=-100_000, le=100_000)
+    width: int = Field(..., ge=1, le=100_000)
+    height: int = Field(..., ge=1, le=100_000)
+
+
+class ScreenSnapshotOut(BaseModel):
+    data_url: str
+    width: int
+    height: int
+    # Windows blacked out because their app can show passwords or commands.
+    hidden_windows: int
+
+
+class ScreenDestinationOut(BaseModel):
+    key: str
+    provider: str
+    connection: str
+    model: str
+    model_label: str
+    local: bool
+    # The other computer that runs a local model, or "" for this one and for cloud models.
+    host: str
+    # Whether this model can use Monaw's tools at all.
+    tools: bool
+    # Why a screenshot cannot be sent now, or "".
+    problem: str
 
 
 class AttachmentUploadResponse(AttachmentRef):
@@ -110,6 +161,20 @@ class SpeechToTextTranscriptionResponse(BaseModel):
 
 class ConversationWorkspace(BaseModel):
     workspace_dir: str = Field(default="", max_length=4096)
+
+
+class WorkspaceFileQuery(ConversationWorkspace):
+    query: str = Field(default="", max_length=200)
+
+
+class WorkspaceFile(BaseModel):
+    path: str
+    folder: bool
+
+
+class WorkspaceFiles(BaseModel):
+    files: list[WorkspaceFile]
+    complete: bool
 
 
 class ConversationCreate(ConversationWorkspace):
@@ -259,15 +324,33 @@ class PermissionProfilePayload(BaseModel):
     allow_screen_fallback: bool = False
 
 
+class LocalModelOptionsPayload(BaseModel):
+    # full: every enabled tool; essential: find, read and edit files; chat: none.
+    tool_mode: Literal["full", "essential", "chat"] = "full"
+    tools: Literal["auto", "on"] = "auto"
+    vision: Literal["auto", "on", "off"] = "auto"
+    context_tokens: int = Field(0, ge=0, le=4_000_000)
+
+
+class LocalServicePayload(BaseModel):
+    # Chosen once by the client; the connection is then "local:<id>".
+    id: str = Field(..., pattern=rf"^{LOCAL_SERVICE_ID_PATTERN}$")
+    name: str = Field("", max_length=60)
+    base_url: str = Field(DEFAULT_LOCAL_BASE_URL, max_length=500)
+    models: list[str] = Field(default_factory=list, max_length=50)
+    options: dict[str, LocalModelOptionsPayload] = Field(default_factory=dict)
+
+
 class LLMSettingsPayload(BaseModel):
-    provider: str = Field("openai", pattern="^(openai|gemini|codex)$")
+    provider: ProviderId = "openai"
     model_name: str = DEFAULT_OPENAI_CHAT_MODEL
     reasoning_effort: str = Field("medium", pattern="^(none|minimal|low|medium|high|xhigh|max)$")
     max_iterations_per_turn: int = Field(0, ge=0, le=500)
     custom_models: dict[str, list[str]] = Field(default_factory=dict)
+    # The user's own model servers. Omit to keep them; send the whole list to change it.
+    local_services: list[LocalServicePayload] = Field(default_factory=list)
     max_turn_seconds: int = Field(7200, ge=30, le=14400)
     max_llm_call_seconds: int = Field(600, ge=30, le=1800)
-    max_tokens_per_turn: int = Field(DEFAULT_MAX_TOKENS_PER_TURN, ge=0, le=100_000_000)
 
 
 class SpeechToTextSettingsPayload(BaseModel):
@@ -412,6 +495,8 @@ class IdentitySettingsPayload(BaseModel):
 class ApiKeyStatusPayload(BaseModel):
     has_openai_key: bool
     has_google_key: bool
+    # IDs of the local services that have a saved key.
+    local_services: list[str] = Field(default_factory=list)
     has_tavily_key: bool = False
     has_keenable_key: bool = False
     has_telegram_bot_token: bool = False
@@ -437,6 +522,77 @@ class AgentSettingsPayload(BaseModel):
     telegram_allowed_chat_ids: str = ""
 
 
+class LocalModelCapabilitiesPayload(BaseModel):
+    """What a chat will use, after the server's report and the user's choices."""
+
+    tools: bool
+    vision: bool
+    context_tokens: int
+    context_known: bool
+    # The mode chosen for this model, and the one chats use. They differ only when the
+    # chosen tools do not work with this model; chats then have no tools.
+    chosen_mode: Literal["full", "essential", "chat"]
+    tool_mode: Literal["full", "essential", "chat"]
+    # The context each mode's own instructions and tools need.
+    full_context_tokens: int
+    essential_context_tokens: int
+    # False until the server has been asked about this model.
+    checked: bool = False
+
+
+class LocalModelRequest(BaseModel):
+    """An endpoint to check, which may still be an unsaved draft."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    service_id: str = Field("", pattern=rf"^(?:{LOCAL_SERVICE_ID_PATTERN})?$")
+    base_url: str = Field("", max_length=500)
+    # Omit to use this service's saved key, which is only sent to its saved server.
+    api_key: Optional[str] = Field(None, max_length=4096)
+
+
+class LocalModelTestRequest(LocalModelRequest):
+    model: str = Field(..., min_length=1, max_length=200)
+    options: LocalModelOptionsPayload = Field(default_factory=LocalModelOptionsPayload)
+
+
+class LocalModelInfoPayload(BaseModel):
+    """Reported facts; null means the server does not say."""
+
+    id: str
+    tools: Optional[bool] = None
+    vision: Optional[bool] = None
+    reasoning: Optional[bool] = None
+    context_tokens: Optional[int] = None
+    max_context_tokens: Optional[int] = None
+    # Set when the server only forwards this model to another host.
+    remote_host: str = ""
+
+
+class LocalModelDiscoveryPayload(BaseModel):
+    ok: bool
+    base_url: str = ""
+    on_this_computer: bool = False
+    server: str = ""
+    lists_models: bool = False
+    models: list[LocalModelInfoPayload] = Field(default_factory=list)
+    error_code: str = ""
+    error: str = ""
+
+
+class LocalModelTestPayload(BaseModel):
+    ok: bool
+    base_url: str = ""
+    model: Optional[LocalModelInfoPayload] = None
+    capabilities: Optional[LocalModelCapabilitiesPayload] = None
+    # passed: a real tool call was returned; failed: it was not; skipped: tools are off.
+    tool_check: Literal["passed", "failed", "skipped"] = "skipped"
+    tool_detail: str = ""
+    duration_ms: int = 0
+    error_code: str = ""
+    error: str = ""
+
+
 class ModelProviderOptionPayload(BaseModel):
     id: str
     connection_id: str
@@ -451,6 +607,11 @@ class ModelProviderOptionPayload(BaseModel):
     reasoning_efforts: dict[str, list[str]] = Field(default_factory=dict)
     # "account" when the list came from the signed-in ChatGPT account.
     source: str = "built_in"
+    # Local services only: whether the server is this computer, its host otherwise, and
+    # what is known about each model from the last time the server was asked.
+    on_this_computer: bool = False
+    host: str = ""
+    capabilities: dict[str, LocalModelCapabilitiesPayload] = Field(default_factory=dict)
 
 
 class ModelOptionsPayload(BaseModel):
@@ -488,9 +649,12 @@ class SettingsUpdate(BaseModel):
     sandbox: Optional[SandboxSettingsPayload] = None
     identity: Optional[IdentitySettingsPayload] = None
     execution_detail: Optional[Literal["simple", "detailed", "developer"]] = None
-    model_provider: Optional[str] = Field(None, pattern="^(openai|gemini|codex)$")
+    model_provider: Optional[ProviderId] = None
     openai_api_key: Optional[str] = None
     google_api_key: Optional[str] = None
+    # By service ID; an empty key removes the saved one. Other services keep theirs.
+    local_api_keys: Optional[dict[Annotated[str, Field(pattern=rf"^{LOCAL_SERVICE_ID_PATTERN}$")],
+                                  Annotated[str, Field(max_length=4096)]]] = None
     tavily_api_key: Optional[str] = None
     keenable_api_key: Optional[str] = None
     telegram_bot_token: Optional[str] = None
@@ -721,6 +885,8 @@ class ToolCallOut(BaseModel):
     has_full_output: bool = False
     # Read from the full output, so a truncated preview keeps its host badge.
     on_host: bool = False
+    # Same for what a browser action verified, so an unverified action still says so.
+    browser_outcome: dict | None = None
 
 
 class MessageOut(BaseModel):
@@ -730,6 +896,8 @@ class MessageOut(BaseModel):
     thinking: str = ""
     status: str = Field("complete", pattern="^(complete|paused|error)$")
     response_duration_ms: int | None = None
+    # A limit that applied to this reply, such as a local model without tools.
+    notice: str = ""
     tool_calls: list[ToolCallOut] = Field(default_factory=list)
     attachments: list[AttachmentRef] = Field(default_factory=list)
     created_at: str

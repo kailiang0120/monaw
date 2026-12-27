@@ -1,30 +1,30 @@
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { Icon, Spinner } from '../../components/ui/Icon'
 import { cleanStorage, fetchStorageUsage } from '../../lib/api/settings'
 import type { StorageCategory, StorageUsage } from '../../lib/api/types'
 import { formatBytes } from '../../lib/formatBytes'
 import { Note, SettingsCard } from '../../components/ui/Panel'
 import { MessageDialog } from '../../components/ui/MessageDialog'
 
-// One colour per category, readable on both themes; "other" stays grey.
-const CATEGORY_COLORS: Record<string, string> = {
-  chats: '#6f9e3c',
-  uploads: '#3f8f9b',
-  activity: '#c08a2e',
-  logs: '#a8743f',
-  outputs: '#8a6fb8',
-  legacy_browser: '#4c7fc0',
-  app_cache: '#5fa3d6',
-  legacy_speech: '#c06a5a',
-  legacy_codex: '#8c7a5a',
-  memory: '#b45f95',
-  account: '#7d8c3a',
-  workspace: '#3f9b7a',
-  other: '#8b887f',
+// Living Ink: no decorative category rainbow. Use quiet ink/tone ramp from tokens.
+const CATEGORY_OPACITY: Record<string, string> = {
+  chats: 'var(--ink)',
+  uploads: 'color-mix(in srgb, var(--ink) 78%, var(--ground))',
+  activity: 'color-mix(in srgb, var(--ink) 64%, var(--ground))',
+  logs: 'color-mix(in srgb, var(--ink) 52%, var(--ground))',
+  outputs: 'var(--accent)',
+  legacy_browser: 'color-mix(in srgb, var(--ink-2) 85%, var(--ground))',
+  app_cache: 'color-mix(in srgb, var(--ink-2) 70%, var(--ground))',
+  legacy_speech: 'color-mix(in srgb, var(--ink-2) 55%, var(--ground))',
+  legacy_codex: 'color-mix(in srgb, var(--ink-2) 45%, var(--ground))',
+  memory: 'var(--live)',
+  account: 'color-mix(in srgb, var(--accent) 70%, var(--ground))',
+  workspace: 'color-mix(in srgb, var(--accent) 50%, var(--ground))',
+  other: 'var(--line-strong)',
 }
 
 function color(id: string): string {
-  return CATEGORY_COLORS[id] ?? CATEGORY_COLORS.other
+  return CATEGORY_OPACITY[id] ?? CATEGORY_OPACITY.other
 }
 
 export function StorageSettings() {
@@ -32,7 +32,6 @@ export function StorageSettings() {
   const [loading, setLoading] = useState(true)
   const [cleaning, setCleaning] = useState('')
   const [pendingCleanup, setPendingCleanup] = useState<StorageCategory | null>(null)
-  // Shown under the row that was cleaned, which may be far below the total.
   const [notice, setNotice] = useState<{ id: string; text: string } | null>(null)
   const [error, setError] = useState('')
   const pending = useRef<AbortController | null>(null)
@@ -88,7 +87,7 @@ export function StorageSettings() {
   const cleanable = categories.reduce((total, item) => total + item.cleanable_bytes, 0)
 
   return (
-    <div className="space-y-4">
+    <div className="ui-stack-4">
       {pendingCleanup && (
         <MessageDialog
           title={`${pendingCleanup.clean_label}?`}
@@ -106,19 +105,31 @@ export function StorageSettings() {
       <SettingsCard
         title="Storage used"
         action={
-          <button type="button" className="st-btn st-btn-secondary st-btn-icon" onClick={() => void load()} disabled={loading || Boolean(cleaning)} aria-label="Measure again" title="Measure again">
-            {loading ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+          <button
+            type="button"
+            className="st-btn st-btn-icon"
+            onClick={() => void load()}
+            disabled={loading || Boolean(cleaning)}
+            aria-label="Measure again"
+            title="Measure again"
+          >
+            {loading ? <Spinner size={12} /> : <Icon name="refresh" size={14} />}
           </button>
         }
       >
-        <div className="space-y-3 px-4 py-4">
+        <div className="ui-stack-3 ui-p-4">
           {usage ? (
             <>
-              <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="text-2xl font-semibold" style={{ color: 'var(--st-text)' }}>{formatBytes(usage.total_bytes)}</span>
+              <p className="ui-flex ui-wrap ui-baseline ui-gap-3">
+                <span className="ui-text-xl ui-font-strong ui-ink ui-tabular">{formatBytes(usage.total_bytes)}</span>
                 <span className="st-desc">{formatBytes(cleanable)} can be cleaned</span>
               </p>
-              <div className="flex h-2.5 w-full overflow-hidden rounded-full" style={{ background: 'var(--st-surface-hover)' }} role="img" aria-label="Storage by category">
+              <div
+                className="ui-flex ui-w-full ui-overflow-hidden ui-radius"
+                style={{ height: 8, background: 'var(--sunken)', border: '1px solid var(--line)' }}
+                role="img"
+                aria-label="Storage by category"
+              >
                 {categories.filter((item) => item.bytes > 0).map((item) => (
                   <span
                     key={item.id}
@@ -127,7 +138,7 @@ export function StorageSettings() {
                   />
                 ))}
               </div>
-              <p className="st-desc truncate" title={usage.location}>{usage.location}</p>
+              <p className="st-desc ui-truncate" title={usage.location}>{usage.location}</p>
             </>
           ) : (
             <p className="st-desc">{loading ? 'Measuring Monaw’s folders…' : 'Storage could not be measured.'}</p>
@@ -140,14 +151,17 @@ export function StorageSettings() {
         <SettingsCard title="What uses it">
           {shown.map((item) => (
             <div key={item.id} className="st-row">
-              <div className="min-w-0">
-                <p className="st-label flex items-center gap-2">
-                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: color(item.id) }} aria-hidden="true" />
+              <div className="ui-min-w-0">
+                <p className="st-label ui-flex ui-center ui-gap-2">
+                  <span
+                    aria-hidden="true"
+                    style={{ width: 10, height: 10, borderRadius: 2, background: color(item.id), flexShrink: 0 }}
+                  />
                   {item.label}
-                  <span className="st-desc font-normal">{formatBytes(item.bytes)}</span>
+                  <span className="st-desc ui-font-regular ui-tabular">{formatBytes(item.bytes)}</span>
                 </p>
-                <p className="st-desc mt-1">{item.description}</p>
-                {notice?.id === item.id && <p role="status" className="st-desc mt-1" style={{ color: 'var(--st-accent-text)' }}>{notice.text}</p>}
+                <p className="st-desc ui-mt-1">{item.description}</p>
+                {notice?.id === item.id && <p role="status" className="st-desc ui-mt-1 ui-accent-text">{notice.text}</p>}
               </div>
               {item.clean && (
                 <div className="st-row-control-auto">
@@ -157,7 +171,7 @@ export function StorageSettings() {
                     onClick={() => item.warning ? setPendingCleanup(item) : void clean(item)}
                     disabled={Boolean(cleaning) || loading || item.cleanable_bytes <= 0}
                   >
-                    {cleaning === item.id && <Loader2 size={13} className="animate-spin" />}
+                    {cleaning === item.id && <Spinner size={12} />}
                     {item.clean_label}
                   </button>
                 </div>

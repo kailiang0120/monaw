@@ -220,6 +220,43 @@ def test_invalid_folders_are_rejected_without_changing_saved_folder(db, tmp_path
     assert client.patch("/api/conversations/chat", json={}).status_code == 422
 
 
+def test_workspace_files_are_found_by_name_without_generated_linked_or_credential_files(tmp_path, monkeypatch):
+    from app.agent import workspace_files
+
+    monkeypatch.setattr(workspace_files, "_cache", None)
+    for name in ("readme.md", "docs/api.md", "docs/reading list.txt", "src/app/main.py", "node_modules/readme/index.js",
+                 ".git/readme", ".env", "keys/server.pem"):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+    client = TestClient(app)
+
+    def found(query=""):
+        response = client.post("/api/conversations/workspace-files", json={"workspace_dir": str(tmp_path), "query": query})
+        assert response.status_code == 200
+        return [item["path"] + ("/" if item["folder"] else "") for item in response.json()["files"]]
+
+    everything = found()
+    assert everything[:4] == ["docs/", "keys/", "readme.md", "src/"]  # the nearest come first
+    assert not [path for path in everything if "node_modules" in path or ".git" in path or ".env" in path or ".pem" in path]
+    assert found("read") == ["readme.md", "docs/reading list.txt"]
+    assert found("APP\\ma") == ["src/app/main.py"]
+    assert found("nothing") == []
+    missing = client.post("/api/conversations/workspace-files", json={"workspace_dir": str(tmp_path / "missing")})
+    assert missing.status_code == 422
+
+
+def test_a_large_folder_stops_at_the_limit_and_says_so(tmp_path, monkeypatch):
+    from app.agent import workspace_files
+
+    monkeypatch.setattr(workspace_files, "_cache", None)
+    monkeypatch.setattr(workspace_files, "_MAX_ENTRIES", 3)
+    for index in range(5):
+        (tmp_path / f"{index}.txt").write_text("x")
+    result = workspace_files.search_workspace_files(str(tmp_path), "")
+    assert (len(result["files"]), result["complete"]) == (3, False)
+
+
 def test_running_chat_cannot_change_folder(db, tmp_path):
     db.create_conversation("chat", "Chat")
     inbox = SteeringInbox("chat", "session")

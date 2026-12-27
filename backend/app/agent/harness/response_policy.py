@@ -39,6 +39,7 @@ class TurnResponsePolicy:
     def _check_answer(
         self, text: str, *, history: list[dict], budget_exhausted: bool,
         messages: list[dict], attachment_paths: list[str] | None = None, progress: str = "",
+        chat_only: bool = False,
     ) -> ResponseDecision:
         """Accept an answer only after ruling out empty or unfinished output."""
         text = text.strip()
@@ -56,7 +57,8 @@ class TurnResponsePolicy:
                     "use request_user_input when available."
                 )},
             ])
-        if plain_text_describes_next_action(text):
+        # A chat-only model has no tool to call, so asking for one cannot help.
+        if not chat_only and plain_text_describes_next_action(text):
             self.consecutive_repairs += 1
             if self.consecutive_repairs >= 2 or budget_exhausted:
                 return ResponseDecision(
@@ -77,7 +79,10 @@ class TurnResponsePolicy:
             ])
         return ResponseDecision("final", text, messages=messages, attachment_paths=attachment_paths or [], progress=progress)
 
-    def decide(self, response: LLMResponse, *, tools_available: bool, history: list[dict], budget_exhausted: bool) -> ResponseDecision:
+    def decide(
+        self, response: LLMResponse, *, tools_available: bool, history: list[dict], budget_exhausted: bool,
+        chat_only: bool = False,
+    ) -> ResponseDecision:
         """Keep provider-native completed history when choosing the next turn action."""
         content = response.content or ""
         # Completion evidence takes precedence over any text or calls parsed
@@ -106,7 +111,7 @@ class TurnResponsePolicy:
                 text = json_final
             return self._check_answer(
                 text, history=history, budget_exhausted=budget_exhausted,
-                messages=messages,
+                messages=messages, chat_only=chat_only,
             )
 
         calls = []

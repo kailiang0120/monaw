@@ -177,6 +177,10 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "type": "boolean",
                 "description": "If set to true takes a screenshot of the full page instead of the currently visible viewport. Incompatible with uid.",
             },
+            "sharp": {
+                "type": "boolean",
+                "description": "Only when the user asked for a sharper picture. It uses more tokens. For small text, prefer uid.",
+            },
         }),
         "readOnly": True,
     },
@@ -416,7 +420,7 @@ for _tool in TOOL_DEFINITIONS:
         _tool["inputSchema"]["required"] = ["pageId"]
         _tool["inputSchema"]["properties"]["visual_target"] = {
             "type":"object", "additionalProperties":False,
-            "description":"Controlled fallback after a fresh accessibility snapshot cannot identify the target. Use a current viewport screenshot binding. One click only, same policy gate, no automatic retries. Coordinates are viewport CSS pixels; inaccessible frames are unsupported.",
+            "description":"Controlled fallback after a fresh accessibility snapshot cannot identify the target. Use a current viewport screenshot binding. One click only, same policy gate, no automatic retries. x and y are pixels of that screenshot; inaccessible frames are unsupported.",
             "properties":{"screenshot_id":{"type":"string"}, "x":{"type":"number", "minimum":0}, "y":{"type":"number", "minimum":0}},
             "required":["screenshot_id", "x", "y"],
         }

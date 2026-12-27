@@ -90,10 +90,12 @@ def test_v17_database_upgrades_in_place_and_retains_history_workspace_and_tasks(
     assert upgraded.fetchone("SELECT COUNT(*) FROM agent_runs")[0] == 0
     versions = [row["version"] for row in upgraded.fetchall("SELECT version FROM schema_migrations ORDER BY version")]
     assert versions[:13] == list(range(5, 18))
-    assert versions[13:] == list(range(18, 35))
+    assert versions[13:] == list(range(18, 38))
+    assert task["workflow_binding"] == ""
+    assert upgraded.fetchone("SELECT COUNT(*) FROM report_versions")[0] == 0
     assert upgraded.fetchone("SELECT COUNT(*) FROM connector_accounts")[0] == 0
     assert upgraded.fetchone("SELECT COUNT(*) FROM task_progress")[0] == 0
-    assert all(row["provider_history_json"] == "" for row in upgraded.get_messages("legacy-chat"))
+    assert all(row["provider_history_json"] == row["notice"] == "" for row in upgraded.get_messages("legacy-chat"))
     assert task["workspace_dir"] == task["model_provider"] == task["model_name"] == ""
     assert upgraded.fetchone("SELECT COUNT(*) FROM scheduled_notifications")[0] == 0
     assert upgraded.fetchone("SELECT COUNT(*) FROM playbooks")[0] == 0
@@ -272,4 +274,31 @@ def test_turn_checkpoint_retry_is_deduplicated_and_bound_to_its_conversation(tmp
     with pytest.raises(ValueError, match="another conversation"):
         db.persist_turn_messages("turn-once", "other-chat", [{"role": "user", "content": "must not attach"}])
     assert db.get_messages("other-chat") == []
+    db.close()
+
+
+def test_a_schedule_of_the_former_single_local_server_keeps_using_it(tmp_path, monkeypatch):
+    migrations = Path(migration_runner.__file__).resolve().parent
+    old_migrations = tmp_path / "migrations-v36"
+    old_migrations.mkdir()
+    for path in migrations.glob("*.sql"):
+        if int(path.name[:4]) <= 36:
+            shutil.copyfile(path, old_migrations / path.name)
+    db = Database(tmp_path / "agent.db")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(migration_runner, "_migration_dir", lambda: old_migrations)
+        db.init_db()
+    conn = sqlite3.connect(tmp_path / "agent.db")
+    for provider in ("local", "openai", ""):
+        conn.execute(
+            """INSERT INTO scheduled_tasks (id, title, prompt, schedule_kind, cron_expr, enabled, created_at, updated_at, model_provider)
+               VALUES (?, 'Task', 'Prompt', 'cron', '0 9 * * 1', 0, '2026-10-30T00:00:00Z', '2026-10-30T00:00:00Z', ?)""",
+            (f"task-{provider}", provider),
+        )
+    conn.commit()
+    conn.close()
+    db.init_db()
+    assert {row["id"]: row["model_provider"] for row in db.fetchall("SELECT id, model_provider FROM scheduled_tasks")} == {
+        "task-local": "local:default", "task-openai": "openai", "task-": "",
+    }
     db.close()

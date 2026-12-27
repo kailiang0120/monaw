@@ -86,6 +86,13 @@ def _database_paths() -> list[Path]:
     return [path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")]
 
 
+def _upload_folders(*, used: bool) -> list[Path]:
+    from app.agent.database import get_db
+    from app.agent.upload_files import upload_folders
+
+    return upload_folders(get_db(), RUNTIME_DIR / "uploads")[0 if used else 1]
+
+
 def _clean_chats() -> None:
     from app.agent.database import get_db
     from app.agent.memory_manager import delete_conversation_file, list_conversation_metadata, peek_memory_manager
@@ -142,12 +149,18 @@ CATEGORIES: tuple[Category, ...] = (
     Category(
         "chats", "Chat history", "Conversations, messages and tool results.",
         lambda: _database_paths(), clean="backend", clean_label="Delete all chats",
-        warning="Every conversation is deleted. This cannot be undone.",
+        warning="Every conversation is deleted, with the files uploaded to it. This cannot be undone.",
     ),
     Category(
         "uploads", "Uploaded files", "Files attached to chats and sent from Telegram.",
-        lambda: [RUNTIME_DIR / "uploads"], clean="backend", clean_label="Delete uploads",
+        lambda: _upload_folders(used=True), clean="backend", clean_label="Delete uploads",
         warning="Chats that used these files will no longer open them.",
+    ),
+    Category(
+        "unused_uploads", "Uploads no chat uses",
+        "Files and screenshots from chats you deleted earlier, or that were never sent.",
+        lambda: _upload_folders(used=False), clean="backend", clean_label="Delete unused uploads",
+        warning="These copies are deleted from Monaw's folder. Your original files stay where they are.",
     ),
     Category(
         "activity", "Activity log", "Traces, token usage and errors shown under Activity log.",
@@ -199,7 +212,8 @@ CATEGORIES: tuple[Category, ...] = (
 
 _CLEANERS: dict[str, Callable[[], None]] = {
     "chats": _clean_chats,
-    "uploads": _remove_contents(lambda: [RUNTIME_DIR / "uploads"]),
+    "uploads": _remove_contents(lambda: _upload_folders(used=True)),
+    "unused_uploads": lambda: [_remove(path) for path in _upload_folders(used=False)],
     "activity": _clean_activity,
     "logs": _clean_logs,
     "outputs": _remove_contents(lambda: [RUNTIME_DIR / "exec", RUNTIME_DIR / "sandbox"]),
@@ -222,7 +236,7 @@ def storage_usage() -> dict:
     categories = []
     for category in CATEGORIES:
         size = sum(_size(path) for path in category.paths())
-        if category.id.startswith("legacy_") and not size:
+        if (category.id.startswith("legacy_") or category.id == "unused_uploads") and not size:
             continue
         categories.append({
             "id": category.id,

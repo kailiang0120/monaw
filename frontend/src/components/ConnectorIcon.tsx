@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plug } from 'lucide-react'
+import { Icon } from './ui/Icon'
 
 // Vite fingerprints these bundled assets; opening settings makes no CDN requests.
 const logos = import.meta.glob<string>('../assets/connectors/*.svg', {
@@ -12,7 +12,7 @@ const logos = import.meta.glob<string>('../assets/connectors/*.svg', {
 export function ConnectorIcon({ providerId }: { providerId: string }) {
   const source = logos[`../assets/connectors/${providerId}.svg`]
   const [failedSource, setFailedSource] = useState<string | null>(null)
-  if (!source || source === failedSource) return <Plug size={22} aria-hidden="true" />
+  if (!source || source === failedSource) return <Icon name="plug" size={20} />
   return (
     <img
       src={source}

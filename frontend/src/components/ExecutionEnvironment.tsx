@@ -1,4 +1,5 @@
-import { AlertTriangle } from 'lucide-react'
+import { Icon } from './ui/Icon'
+import { Disclosure } from './ui/Panel'
 import type { ExecutionEnvironment as Environment } from '../lib/api/types'
 
 const HOST_BACKENDS = new Set(['local_direct', 'local_restricted'])
@@ -16,28 +17,50 @@ function approvalText(environment: Environment): string {
     : 'Approval follows your permission mode; no explicit confirmation required'
 }
 
-export function ExecutionEnvironment({ environment }: { environment?: Environment }) {
-  if (!environment) return null
-  const onHost = runsOnHost(environment)
+function EnvironmentDetails({ environment }: { environment: Environment }) {
   return (
-    <div
-      className={`my-2 space-y-1 rounded-lg border p-2 text-[11px] leading-relaxed text-st-text-muted ${onHost ? 'border-st-warn-border bg-st-warn-soft' : 'border-st-border'}`}
-      aria-label="Execution environment"
-    >
-      <p className={`flex items-start gap-1.5 font-semibold ${onHost ? 'text-st-warn' : ''}`}>
-        {onHost && <AlertTriangle size={12} className="mt-0.5 shrink-0 text-st-warn" aria-hidden />}
-        <span>{environment.summary}</span>
-      </p>
+    <>
       <p>Backend: {environment.backend}{environment.shell ? ` · ${environment.shell}` : ''}</p>
-      {environment.image && <p className="break-all">Image: {environment.image}</p>}
-      {environment.workspace && <p className="break-all">Workspace: {environment.workspace}</p>}
+      {environment.image && <p className="ui-break-all">Image: {environment.image}</p>}
+      {environment.workspace && <p className="ui-break-all">Workspace: {environment.workspace}</p>}
       {environment.execution_workspace !== environment.workspace && <p>Runs in: {environment.execution_workspace}</p>}
       <p>{environment.filesystem}</p>
       <p>{environment.network}</p>
       <p>{environment.writes}</p>
-      <p className={environment.always_ask || environment.user_review_only ? 'text-st-warn' : ''}>{approvalText(environment)}</p>
+      <p className={environment.always_ask || environment.user_review_only ? 'ui-warn-text' : undefined}>{approvalText(environment)}</p>
       {environment.reason && <p>{environment.reason}</p>}
-      <p className="text-st-text-muted">{environment.scope}</p>
+      <p className="ui-ink-2">{environment.scope}</p>
+    </>
+  )
+}
+
+/** Where a command runs. Someone deciding on it needs every line; `compact` folds them once it is decided. */
+export function ExecutionEnvironment({ environment, compact = false }: { environment?: Environment; compact?: boolean }) {
+  if (!environment) return null
+  const onHost = runsOnHost(environment)
+  if (compact) {
+    return (
+      <div aria-label="Execution environment" role="group">
+        <Disclosure
+          summary={onHost ? 'Runs on your PC, no isolation' : environment.summary}
+          summaryClassName="st-disclosure-summary ui-ink-2"
+          contentClassName="ui-stack-1 ui-px-3 ui-py-2 ui-text-s ui-ink-2"
+        >
+          <EnvironmentDetails environment={environment} />
+        </Disclosure>
+      </div>
+    )
+  }
+  return (
+    <div
+      className={`action-card ui-stack-1 ui-text-s ui-ink-2 ${onHost ? 'action-card--warn' : ''}`.trim()}
+      aria-label="Execution environment"
+    >
+      <p className={`ui-flex ui-start ui-gap-2 ui-font-strong ${onHost ? 'ui-warn-text' : 'ui-ink'}`}>
+        {onHost && <Icon name="warning" size={12} className="ui-shrink-0 ui-warn-text" style={{ marginTop: '3px' }} />}
+        <span>{environment.summary}</span>
+      </p>
+      <EnvironmentDetails environment={environment} />
     </div>
   )
 }

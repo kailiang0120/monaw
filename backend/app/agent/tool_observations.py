@@ -134,9 +134,11 @@ def tool_error_code(tool_output: str) -> str:
 
 
 _MAX_MCP_IMAGE_ATTACHMENTS = 4
+# A long page takes several parts plus the phone view; dropping one would hide part of the result.
+_MAX_PREVIEW_IMAGES = 7
 
 
-def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
+def _extract_mcp_image_attachments(tool_output: str, limit: int = _MAX_MCP_IMAGE_ATTACHMENTS) -> list[dict]:
     """Attach images the MCP bridge saved to the screenshots folder (never arbitrary paths)."""
     payload = parse_tool_json(tool_output)
     images = payload.get("images") if isinstance(payload.get("images"), list) else []
@@ -147,7 +149,7 @@ def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
     except OSError:
         return []
     attachments: list[dict] = []
-    for image in images[:_MAX_MCP_IMAGE_ATTACHMENTS]:
+    for image in images[:limit]:
         if not isinstance(image, dict):
             continue
         raw_path = str(image.get("path") or "").strip()
@@ -165,6 +167,8 @@ def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
 
 
 def extract_image_attachments(tool_name: str, tool_output: str) -> list[dict]:
+    if tool_name == "preview_file":
+        return _extract_mcp_image_attachments(tool_output, _MAX_PREVIEW_IMAGES)
     if tool_name.startswith("mcp__"):
         return _extract_mcp_image_attachments(tool_output)
     if tool_name not in {"computer_functions_get_window_state", "computer_functions_act"}:

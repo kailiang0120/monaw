@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { Icon } from '../../../components/ui/Icon'
 import { ConnectorPanel } from '../../../components/ConnectorPanel'
 import { Badge, Note, PageHeader, SegmentedControl, SettingsCard, Switch } from '../../../components/ui/Panel'
 import type { AgentSettings, BrowserUseDiagnostics, MCPServerDiagnostics } from '../../../lib/api/types'
@@ -42,7 +42,6 @@ export function ToolsSkillsTab({
   onUpdateDraft: (updater: (current: AgentSettings) => AgentSettings) => void
 }) {
   const [expandedSkill, setExpandedSkill] = useState<string | null>(null)
-  // Built-in skills are always on and hidden; only skills the user added are listed.
   const userSkills = draft.available_skills.filter((skill) => !skill.hidden && skill.tier !== 'internal')
 
   const getSkillHealth = (skill: AgentSettings['available_skills'][number]) => {
@@ -67,15 +66,11 @@ export function ToolsSkillsTab({
 
   return (
     <>
-      <PageHeader
-        title={PAGE_COPY.tools.label}
-        description={PAGE_COPY.tools.blurb}
-      />
+      <PageHeader title={PAGE_COPY.tools.label} description={PAGE_COPY.tools.blurb} />
       <SegmentedControl
         mode="tabs"
         ariaLabel="Tool types"
-        className="mb-5 w-full sm:w-auto"
-        itemClassName="flex-1 sm:flex-none"
+        className="ui-mb-4"
         value={toolsTab}
         onChange={onToolsTabChange}
         options={TOOLS_TABS.map((tab) => ({
@@ -93,32 +88,34 @@ export function ToolsSkillsTab({
       )}
 
       {toolsTab === 'skills' && (
-        <div role="tabpanel" id="settings-tools-panel-skills" aria-labelledby="settings-tools-tab-skills" className="space-y-3" tabIndex={0}>
+        <div role="tabpanel" id="settings-tools-panel-skills" aria-labelledby="settings-tools-tab-skills" className="ui-stack-3" tabIndex={0}>
           <SkillImport onInstalled={onReconcileInstalledSkills} />
           <SettingsCard
             title={SKILLS_COPY.title}
-            action={<Badge className="tabular-nums">{userSkills.length}</Badge>}
+            action={<Badge className="ui-tabular">{userSkills.length}</Badge>}
           >
             {userSkills.length === 0 ? (
-              <p className="st-hint p-4">{SKILLS_COPY.empty}</p>
+              <p className="st-hint ui-p-4">{SKILLS_COPY.empty}</p>
             ) : (
               userSkills.map((skill) => {
                 const effectiveEnabled = skill.available && !!draft.tools.skills[skill.name]
                 const isExpanded = expandedSkill === skill.name
                 return (
                   <div key={skill.name} className="st-row-stacked">
-                    <div className="flex items-center justify-between gap-4">
+                    <div className="ui-flex ui-center ui-justify-between ui-gap-4">
                       <button
                         type="button"
                         onClick={() => setExpandedSkill(isExpanded ? null : skill.name)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        className="ui-flex ui-min-w-0 ui-flex-1 ui-center ui-gap-2 ui-text-left"
+                        style={{ border: 0, background: 'transparent', padding: 0 }}
                       >
-                        <span className="st-label truncate">{skill.display_name}</span>
+                        <span className="st-label ui-truncate">{skill.display_name}</span>
                         <Badge tone={skillHealthTone(skill)}>{getSkillHealth(skill)}</Badge>
-                        <ChevronDown
-                          size={12}
-                          className={`shrink-0 transition-transform ${isExpanded ? 'rotate-180' : ''}`}
-                          style={{ color: 'var(--st-text-faint)' }}
+                        <Icon
+                          name="chevron-down"
+                          size={14}
+                          className="ui-shrink-0 ui-ink-2"
+                          style={isExpanded ? { transform: 'rotate(180deg)', transition: 'transform var(--fast)' } : { transition: 'transform var(--fast)' }}
                         />
                       </button>
                       <Switch
@@ -134,11 +131,11 @@ export function ToolsSkillsTab({
                         }))}
                       />
                     </div>
-                    <p className="st-desc mt-1.5">
+                    <p className="st-desc ui-mt-2">
                       {skill.summary || skill.description || 'No description available.'}
                     </p>
                     {isExpanded && (
-                      <div className="mt-2 space-y-2">
+                      <div className="ui-mt-2 ui-stack-2">
                         {skill.description && <p className="st-hint">{skill.description}</p>}
                         {(!skill.available || skill.load_error) && (
                           <Note tone="warn">

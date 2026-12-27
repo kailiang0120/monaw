@@ -9,14 +9,15 @@ import asyncio
 import threading
 from typing import AsyncIterator
 
+from app.agent.harness.essential_tools import ESSENTIAL_TOOLS_PROMPT
 from app.agent.llm_client import LLMClient
+from app.agent.local_models import LocalModelError
 from app.agent.model_usage import ModelUsageBudget, current_model_budget
 from app.agent.observability.recorder import get_observability_recorder
-from app.agent.llm_constants import DEFAULT_MAX_TOKENS_PER_TURN
 from app.agent.identity import DEFAULT_AGENT_NAME, LEGACY_AGENT_NAME
 from app.agent.memory_store import get_memory_store
 from app.agent.memory_manager import MemoryManager
-from app.agent.skill_loader import load_tools
+from app.agent.skill_loader import load_tools, switched_off_skills
 from app.agent.skill_prompt import build_skill_prompt
 from app.agent.turn_loop import TurnLoop, conversation_lock
 from app.agent.turn_text import conversation_title_from_prompt
@@ -59,7 +60,7 @@ def _format_compact_reply(result: dict) -> str:
     if status == "failed":
         return (
             "Couldn't compact this chat right now, so the existing conversation history is unchanged. "
-            "Try /compact again in a moment."
+            + (str(result.get("error") or "") or "Try /compact again in a moment.")
         )
 
     message_count = int(result.get("message_count") or 0)
@@ -138,11 +139,14 @@ def current_autonomy_prompt() -> str:
 
 
 class AgentRuntime:
+    switched_off_skills: list = []
+
     def __init__(self, settings):
         self.settings = settings
         self._active_runs = 0
         self._retired = False
         api_key = _provider_api_key(settings)
+        local_service = _local_service(settings)
         logger.info(
             "AgentRuntime init provider=%s model=%s reasoning=%s",
             settings.model_provider,
@@ -151,12 +155,16 @@ class AgentRuntime:
         )
 
         self.llm_client = LLMClient(
-            provider=settings.model_provider,
+            provider="local" if local_service is not None else settings.model_provider,
             model_name=settings.model_name,
             api_key=api_key,
             reasoning_effort=getattr(settings, "reasoning_effort", "medium"),
+            **({"local_service": local_service,
+                "local_silence_seconds": float(getattr(settings.llm, "max_llm_call_seconds", 600))}
+               if local_service is not None else {}),
         )
         self.skills, self.tool_registry = load_tools(settings)
+        self.switched_off_skills = switched_off_skills(settings)
         self.memory = MemoryManager(self.llm_client)
         self.memory_store = get_memory_store(self.llm_client, settings)
         self.memory.set_memory_store(self.memory_store)
@@ -166,9 +174,6 @@ class AgentRuntime:
         max_iterations = getattr(llm_cfg, "max_iterations_per_turn", None) or 0
         max_turn_seconds = float(getattr(llm_cfg, "max_turn_seconds", None) or 7200)
         max_llm_call_seconds = float(getattr(llm_cfg, "max_llm_call_seconds", None) or 600)
-        max_tokens_per_turn = getattr(llm_cfg, "max_tokens_per_turn", None)
-        if max_tokens_per_turn is None:
-            max_tokens_per_turn = DEFAULT_MAX_TOKENS_PER_TURN
 
         self.turn_loop = TurnLoop(
             llm_client=self.llm_client,
@@ -177,7 +182,6 @@ class AgentRuntime:
             max_iterations=max_iterations,
             max_turn_seconds=max_turn_seconds,
             max_llm_call_seconds=max_llm_call_seconds,
-            max_tokens_per_turn=max_tokens_per_turn,
         )
         visible_tool_names = {
             tool["name"] for tool in self.tool_registry.get_all_tools(visible_only=True)
@@ -189,12 +193,18 @@ class AgentRuntime:
     def _compose_system_prompt(self, visible_tool_names: set[str]) -> str:
         prompts = [
             build_identity_prompt(self.settings),
-            build_skill_prompt(self.skills, visible_tool_names),
+            build_skill_prompt(self.skills, visible_tool_names, self.switched_off_skills),
             build_workspace_instruction_prompt(),
         ]
         return "\n\n".join(prompt for prompt in prompts if prompt)
 
-    def current_system_prompt(self) -> str:
+    def current_system_prompt(self, *, mode: str = "full") -> str:
+        if mode != "full":
+            # Instructions for tools the model does not have would only invite pretence.
+            return "\n\n".join(prompt for prompt in (
+                build_identity_prompt(self.settings), ESSENTIAL_TOOLS_PROMPT if mode == "essential" else "",
+                build_workspace_instruction_prompt(),
+            ) if prompt)
         revision = self.tool_registry.revision
         workspace_revision = workspace_instruction_fingerprint()
         if revision != self._system_prompt_revision or workspace_revision != self._workspace_instruction_revision:
@@ -238,7 +248,7 @@ class AgentRuntime:
                 await compact_lock.acquire()
                 lease_stop = asyncio.Event()
                 lease_task = None
-                compact_budget = ModelUsageBudget(getattr(self.turn_loop, "max_tokens_per_turn", DEFAULT_MAX_TOKENS_PER_TURN))
+                compact_budget = ModelUsageBudget()
                 usage_token = current_model_budget.set(compact_budget)
                 recorder = get_observability_recorder()
                 compact_trace = ""
@@ -265,7 +275,12 @@ class AgentRuntime:
                     try:
                         if durable_run is not None:
                             await durable_run.checkpoint_files("before")
-                        result = await self.memory.compact_conversation(conversation_id)
+                        try:
+                            if getattr(self.llm_client, "provider", "") == "local":
+                                await self.turn_loop.prepare_local_model(lambda _event: None)
+                            result = await self.memory.compact_conversation(conversation_id)
+                        except LocalModelError as exc:
+                            result = {"status": "failed", "error": str(exc)}
                         reply = _format_compact_reply(result)
                         await self.memory.persist_turn(
                             conversation_id,
@@ -417,7 +432,7 @@ def _settings_cache_key(settings) -> str:
         str(getattr(llm_settings, "max_iterations_per_turn", "")),
         str(getattr(llm_settings, "max_turn_seconds", "")),
         str(getattr(llm_settings, "max_llm_call_seconds", "")),
-        str(getattr(llm_settings, "max_tokens_per_turn", "")),
+        local_service.model_dump_json() if (local_service := _local_service(settings)) is not None else "",
         _key_fingerprint(getattr(settings, "google_api_key", "") or ""),
         _key_fingerprint(provider_key or ""),
     ]
@@ -426,10 +441,24 @@ def _settings_cache_key(settings) -> str:
 
 def _provider_api_key(settings) -> str:
     """Resolve credentials through the same connection registry used by the picker."""
-    from app.agent.model_registry import get_connection
+    from app.agent.model_registry import get_connection, is_local_provider, local_service_id
 
     provider = str(getattr(settings, "model_provider", "openai") or "openai").lower()
+    if is_local_provider(provider):
+        return (getattr(settings, "local_api_keys", None) or {}).get(local_service_id(provider), "")
     return get_connection(provider).api_key(settings)
+
+
+def _local_service(settings):
+    """The local server a selection names; None for other providers. A removed one says so when used."""
+    from app.agent.local_models import RemovedLocalService
+    from app.agent.model_registry import is_local_provider, local_service_id
+
+    if not is_local_provider(settings.model_provider):
+        return None
+    service_id = local_service_id(settings.model_provider)
+    services = getattr(getattr(settings, "llm", None), "local_services", None) or []
+    return next((item for item in services if item.id == service_id), None) or RemovedLocalService(service_id)
 
 
 def reset_runtime_cache(*, reset_mcp: bool = True) -> None:
@@ -484,6 +513,9 @@ async def run_agent_stream(
     durable_run=None,
     playbook_id: str | None = None,
     playbook_parameters: dict | None = None,
+    workflow_binding=None,
+    business_date=None,
+    workflow_guard=None,
 ):
     session_token = set_current_control_session_id(control_session_id)
     source_token = set_current_execution_source(execution_source)
@@ -491,6 +523,22 @@ async def run_agent_stream(
     profile_token = set_current_permission_profile_id(permission_profile_id)
     interactive_token = set_current_interactive(interactive)
     try:
+        if workflow_binding is not None:
+            from app.agent.report_workflows import ReportWorkflows
+            if interactive or execution_source != "scheduled" or not business_date:
+                raise ValueError("A scheduled workflow requires its accepted business date.")
+            async with conversation_lock(conversation_id):
+                database = get_db()
+                conversation = database.get_conversation(conversation_id) or {}
+                result = await asyncio.to_thread(
+                    ReportWorkflows(database).scheduled, workflow_binding, business_date,
+                    str(conversation.get("workspace_dir") or ""), guard=workflow_guard,
+                    conversation_id=conversation_id, durable_run_id=durable_run_id,
+                )
+                if result["duplicate"]:
+                    database.add_message(conversation_id, "assistant", result["summary"])
+            yield {"event": "done", "data": {"status": "completed", **result}}
+            return
         runtime = get_runtime(settings)
         try:
             database = get_db()

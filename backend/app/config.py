@@ -24,6 +24,10 @@ class Settings(BaseSettings):
     model_provider: str = "openai"
     openai_api_key: str = ""
     google_api_key: str = ""
+    # Optional; most local model servers need no key. By service ID, since each key
+    # belongs to one server. LOCAL_API_KEY sets the first server's key without the app.
+    local_api_keys: dict[str, str] = {}
+    local_api_key: str = ""
     tavily_api_key: str = ""
     keenable_api_key: str = ""
     model_name: str = DEFAULT_OPENAI_CHAT_MODEL

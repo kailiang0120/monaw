@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Copy, Minus, PanelLeftClose, PanelLeftOpen, ShieldAlert, ShieldCheck, ShieldHalf, Square, X } from 'lucide-react'
+import { Icon, type IconName } from './ui/Icon'
 import { useInlineRename } from '../hooks/useInlineRename'
 import type { AgentSettings } from '../lib/api/types'
 import { resolveAgentName } from '../lib/identity'
@@ -30,13 +30,11 @@ const STATUS_LABEL: Record<AgentStatus, string> = {
   working: 'Working',
 }
 
-// The permission level is always on screen so a user never has to wonder how
-// much the agent may do without asking.
-const MODE_META: Record<ApprovalMode, { label: string; hint: string; Icon: typeof ShieldCheck }> = {
-  default: { label: 'Default', hint: 'Routine actions run automatically; file changes and commands ask.', Icon: ShieldCheck },
-  auto_review: { label: 'Auto Review', hint: 'AI reviews changes; uncertain actions ask you.', Icon: ShieldHalf },
-  custom: { label: 'Custom', hint: 'Custom: your permission rules decide what needs approval.', Icon: ShieldHalf },
-  full_access: { label: 'Full access', hint: 'Full access: most actions run without asking.', Icon: ShieldAlert },
+const MODE_META: Record<ApprovalMode, { label: string; hint: string; icon: IconName }> = {
+  default: { label: 'Default', hint: 'Routine actions run automatically; file changes and commands ask.', icon: 'shield' },
+  auto_review: { label: 'Auto Review', hint: 'AI reviews changes; uncertain actions ask you.', icon: 'shield' },
+  custom: { label: 'Custom', hint: 'Custom: your permission rules decide what needs approval.', icon: 'shield' },
+  full_access: { label: 'Full access', hint: 'Full access: most actions run without asking.', icon: 'warning' },
 }
 
 function platformClass(): string {
@@ -46,7 +44,6 @@ function platformClass(): string {
   return ''
 }
 
-// Windows and Linux get Monaw-styled window buttons; macOS keeps its traffic lights.
 function WindowControls() {
   const api = typeof window !== 'undefined' ? window.electronAPI : undefined
   const [maximized, setMaximized] = useState(false)
@@ -54,7 +51,6 @@ function WindowControls() {
     if (!api?.windowControl) return
     let active = true
     let changed = false
-    // A maximize event that arrives first is newer than this initial answer.
     void api.isWindowMaximized?.().then((value) => { if (active && !changed) setMaximized(value) }, () => {})
     const stop = api.onWindowMaximized?.((value) => { changed = true; setMaximized(value) })
     return () => { active = false; stop?.() }
@@ -65,13 +61,13 @@ function WindowControls() {
   return (
     <div className="app-bar-window-controls no-drag" role="group" aria-label="Window">
       <button type="button" className="app-bar-icon-button" onClick={() => control('minimize')} aria-label="Minimize" title="Minimize">
-        <Minus size={15} aria-hidden="true" />
+        <Icon name="minus" size={14} />
       </button>
       <button type="button" className="app-bar-icon-button" onClick={() => control('toggle-maximize')} aria-label={maximizeLabel} title={maximizeLabel}>
-        {maximized ? <Copy size={12} className="-scale-x-100" aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
+        {maximized ? <Icon name="copy" size={13} className="glyph-flip-x" /> : <Icon name="expand" size={13} />}
       </button>
       <button type="button" className="app-bar-icon-button app-bar-window-close" onClick={() => control('close')} aria-label="Close" title="Close">
-        <X size={15} aria-hidden="true" />
+        <Icon name="close" size={14} />
       </button>
     </div>
   )
@@ -107,8 +103,6 @@ export function AppBar({
   useEffect(() => { cancel() }, [conversationId, cancel])
   const canRename = Boolean(conversationTitle && onRenameConversation)
   const mode = MODE_META[approvalMode] ?? MODE_META.default
-  const ModeIcon = mode.Icon
-  const ToggleIcon = sidebarCollapsed ? PanelLeftOpen : PanelLeftClose
   const toggleLabel = sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
 
   const startEdit = () => {
@@ -123,11 +117,11 @@ export function AppBar({
       <header className={`app-bar drag-region ${platformClass()}`}>
         <div className="app-bar-cap">
           <div className="app-bar-wordmark">
-            <img src={appLogo} alt="" className="h-6 w-6 shrink-0 object-contain" draggable={false} />
+            <img src={appLogo} alt="" className="app-bar-logo" draggable={false} />
             <span>{resolveAgentName(agentName)}</span>
           </div>
         </div>
-        <div className="app-bar-actions col-start-3"><WindowControls /></div>
+        <div className="app-bar-actions"><WindowControls /></div>
       </header>
     )
   }
@@ -146,13 +140,13 @@ export function AppBar({
             aria-label={toggleLabel}
             title={toggleLabel}
           >
-            <img src={appLogo} alt="" className="h-6 w-6 object-contain" draggable={false} />
+            <img src={appLogo} alt="" className="app-bar-logo" draggable={false} />
           </button>
         ) : (
           <>
             <div className="app-bar-wordmark">
-              <img src={appLogo} alt="" className="h-6 w-6 shrink-0 object-contain" draggable={false} />
-              <span className="truncate">{resolveAgentName(agentName)}</span>
+              <img src={appLogo} alt="" className="app-bar-logo" draggable={false} />
+              <span className="ui-truncate">{resolveAgentName(agentName)}</span>
             </div>
             <button
               type="button"
@@ -161,7 +155,7 @@ export function AppBar({
               aria-label={toggleLabel}
               title={toggleLabel}
             >
-              <ToggleIcon size={15} aria-hidden="true" />
+              <Icon name="sidebar" size={16} />
             </button>
           </>
         )}
@@ -207,7 +201,7 @@ export function AppBar({
                 <button
                   ref={titleButtonRef}
                   type="button"
-                  className="max-w-full truncate rounded text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)]"
+                  className="app-bar-title-btn"
                 >
                   {conversationTitle}
                 </button>
@@ -216,7 +210,11 @@ export function AppBar({
               )}
             </h1>
           )}
-          {renameFeedback?.error && <span role="alert" className="max-w-56 truncate text-[10px] text-st-danger" title={renameFeedback.error}>{renameFeedback.error}</span>}
+          {renameFeedback?.error && (
+            <span role="alert" className="app-bar-rename-error" title={renameFeedback.error}>
+              {renameFeedback.error}
+            </span>
+          )}
           <span className="app-bar-divider" aria-hidden="true" />
           <button
             type="button"
@@ -225,7 +223,7 @@ export function AppBar({
             title={mode.hint}
             aria-label={`Permission mode: ${mode.label}`}
           >
-            <ModeIcon size={12} aria-hidden="true" />
+            <Icon name={mode.icon} size={13} />
             {mode.label}
           </button>
         </div>
@@ -233,9 +231,19 @@ export function AppBar({
 
       <div className="app-bar-actions">
         {actions}
+        {window.electronAPI?.showCompanion && (
+          <button
+            type="button"
+            className="no-drag app-bar-icon-button"
+            aria-label="Open mascot companion"
+            title="Open mascot companion"
+            onClick={() => { void window.electronAPI?.showCompanion?.().catch(() => {}) }}
+          >
+            <Icon name="paw" size={16} />
+          </button>
+        )}
         <WindowControls />
       </div>
-
     </header>
   )
 }

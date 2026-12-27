@@ -9,9 +9,13 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import psutil
+
 from app.agent.sandbox.process import (
     _format_output,
-    _stream_capture_limits,
+    _kill_process_tree,
+    _local_popen_kwargs,
+    _output_captures,
     _write_script,
     shell_command,
 )
@@ -82,12 +86,7 @@ class SandboxSessionRegistry:
             reason=str(request.env_metadata.get("reason", "")),
             reason_code=str(request.env_metadata.get("reason_code", "allowed")),
         ).model_dump()
-        stdout_limit, stderr_limit, _total_limit = _stream_capture_limits(request)
-        popen_kwargs: dict[str, object] = {}
-        if os.name == "nt":
-            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kwargs["start_new_session"] = True
+        stdout_capture, stderr_capture = _output_captures(request)
         proc = subprocess.Popen(
             shell_command(request.shell, script_path),
             cwd=request.workdir or None,
@@ -95,9 +94,7 @@ class SandboxSessionRegistry:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             stdin=subprocess.PIPE,
-            text=True,
-            bufsize=1,
-            **popen_kwargs,
+            **_local_popen_kwargs(),
         )
         session = {
             "id": command_id,
@@ -107,14 +104,8 @@ class SandboxSessionRegistry:
             "shell": request.shell,
             "workdir": request.workdir,
             "script_path": script_path,
-            "stdout": [],
-            "stderr": [],
-            "stdout_size": 0,
-            "stderr_size": 0,
-            "stdout_limit": stdout_limit,
-            "stderr_limit": stderr_limit,
-            "stdout_truncated": False,
-            "stderr_truncated": False,
+            "stdout": stdout_capture,
+            "stderr": stderr_capture,
             "started_at": time.monotonic(),
             "max_age_seconds": max(1, int((request.resources or {}).get("session_max_age_seconds") or self.DEFAULT_MAX_AGE_SECONDS)),
             "env_keys": list(request.env_metadata.get("explicit_env_keys", [])),
@@ -123,8 +114,13 @@ class SandboxSessionRegistry:
         }
         with self._lock:
             self._sessions[command_id] = session
-        threading.Thread(target=self._read_stream, args=(proc.stdout, command_id, "stdout"), daemon=True).start()
-        threading.Thread(target=self._read_stream, args=(proc.stderr, command_id, "stderr"), daemon=True).start()
+        readers = [
+            threading.Thread(target=stdout_capture.read_from, args=(proc.stdout,), daemon=True),
+            threading.Thread(target=stderr_capture.read_from, args=(proc.stderr,), daemon=True),
+        ]
+        session["readers"] = readers
+        for reader in readers:
+            reader.start()
         threading.Thread(target=self._watch_lifetime, args=(command_id, session), daemon=True).start()
         return SandboxSessionHandle(session_id=command_id, backend=backend, pid=proc.pid, sandbox=metadata)
 
@@ -188,7 +184,7 @@ class SandboxSessionRegistry:
         proc = session["process"]
         if proc.poll() is not None or proc.stdin is None:
             return {"status": "error", "error": "Process is not accepting stdin.", "sandbox": session.get("sandbox", {})}
-        proc.stdin.write(text)
+        proc.stdin.write(text.replace("\r\n", "\n").replace("\n", os.linesep).encode("utf-8"))
         proc.stdin.flush()
         return {
             "status": "ok",
@@ -224,41 +220,42 @@ class SandboxSessionRegistry:
                 error=f"Unknown command_id '{session_id}'",
             )
         proc = session["process"]
-        if proc.poll() is None:
-            self._stop_process(session, signal_name)
+        stopping = proc.poll() is None
+        tree_stopped = self._stop_process(session, signal_name) if stopping else True
         payload = self._session_payload(session)
+        if stopping:
+            # The exit code now comes from the stop itself, not from the command.
+            payload.status = "ok" if tree_stopped else "error"
+            payload.reason_code = "stopped" if tree_stopped else "stop_incomplete"
+            payload.error = "" if tree_stopped else (
+                "The command was stopped, but some processes it started may still be running."
+            )
         with self._lock:
             self._sessions.pop(session_id, None)
         return payload
 
-    def _stop_process(self, session: dict[str, Any], signal_name: str) -> None:
+    def _stop_process(self, session: dict[str, Any], signal_name: str) -> bool:
+        """Stop the session's process tree; report whether all of it has ended."""
         proc = session["process"]
-        force = str(signal_name).lower() == "kill"
-        if session.get("backend") in {"local_direct", "local_restricted"}:
-            if os.name == "nt":
-                command = ["taskkill", "/T", "/PID", str(proc.pid)]
-                if force:
-                    command.insert(1, "/F")
-                try:
-                    subprocess.run(command, capture_output=True, text=True, check=False, timeout=5)
-                except (OSError, subprocess.TimeoutExpired):
-                    proc.kill() if force else proc.terminate()
-            else:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL if force else signal.SIGTERM)
-                except ProcessLookupError:
-                    return
-                except Exception:
-                    proc.kill() if force else proc.terminate()
-        elif force:
-            proc.kill()
-        else:
-            proc.terminate()
+        try:
+            children = psutil.Process(proc.pid).children(recursive=True)
+        except psutil.Error:
+            children = []
+        # Windows console processes ignore a polite taskkill, so both signals force there.
+        if os.name != "nt" and str(signal_name).lower() != "kill":
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=3)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        _kill_process_tree(proc)
         try:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=3)
+        _gone, alive = psutil.wait_procs(children, timeout=3)
+        return not alive
 
     def cleanup_stale(self, *, max_age_seconds: int) -> list[str]:
         cutoff = time.monotonic() - max_age_seconds
@@ -293,35 +290,6 @@ class SandboxSessionRegistry:
         if proc is not None and proc.poll() is None:
             self._stop_process(session, "kill")
 
-    def _read_stream(self, stream, command_id: str, stream_name: str) -> None:
-        if stream is None:
-            return
-        while True:
-            chunk = stream.readline(4096)
-            if not chunk:
-                break
-            with self._lock:
-                session = self._sessions.get(command_id)
-                if session is None:
-                    return
-                limit_key = f"{stream_name}_limit"
-                size_key = f"{stream_name}_size"
-                truncated_key = f"{stream_name}_truncated"
-                limit = int(session.get(limit_key, 8192) or 8192)
-                current_size = int(session.get(size_key, 0) or 0)
-                remaining = max(0, limit - current_size)
-                if remaining <= 0:
-                    if not session.get(truncated_key):
-                        session[stream_name].append("\n...[truncated]")
-                        session[truncated_key] = True
-                    continue
-                kept = chunk[:remaining]
-                session[stream_name].append(kept)
-                session[size_key] = current_size + len(kept)
-                if len(chunk) > len(kept) and not session.get(truncated_key):
-                    session[stream_name].append("\n...[truncated]")
-                    session[truncated_key] = True
-
     def _session_payload(
         self,
         session: dict[str, Any],
@@ -331,12 +299,15 @@ class SandboxSessionRegistry:
         return_mode: str = "tail",
     ) -> SandboxSessionStatus:
         proc = session["process"]
-        stdout_raw = "".join(session["stdout"])
-        stderr_raw = "".join(session["stderr"])
+        exit_code = proc.poll()
+        if exit_code is not None:
+            for reader in session.get("readers", ()):
+                reader.join(timeout=1)
+        stdout_raw = session["stdout"].text()
+        stderr_raw = session["stderr"].text()
         command_id = session["id"]
         stdout_path = _write_artifact(command_id, "stdout", stdout_raw)
         stderr_path = _write_artifact(command_id, "stderr", stderr_raw)
-        exit_code = proc.poll()
         if exit_code is not None:
             script_path = session.get("script_path", "")
             if script_path:
@@ -354,5 +325,6 @@ class SandboxSessionRegistry:
             shell=session["shell"],
             workdir=session["workdir"],
             env_keys=session["env_keys"],
+            error=f"Command exited with code {exit_code}." if exit_code else "",
             sandbox=session.get("sandbox", {}),
         )

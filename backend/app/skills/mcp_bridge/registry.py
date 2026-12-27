@@ -17,6 +17,7 @@ from app.agent.controller_policy import resolve_external_tool_permission
 from app.agent.permission_actions import ActionType, external_tool_action
 from app.agent.execution_resume import register_executor
 from app.agent.settings_store import MCPServerConfig
+from app.agent.tool_cancellation import ToolCancelled, check_cancelled
 from app.skills.browser_use.url_policy import browser_url_policy, ensure_allowed_current_origin
 
 from .builtin import BUILTIN_SERVER_SKILLS, builtin_tool_policy, builtin_url_tool
@@ -369,7 +370,13 @@ def _url_guard(server_name: str, tool_name: str, arguments: dict[str, Any]) -> t
 
 
 def _blocked_scope(reason: str) -> str:
-    return json.dumps({"status": "blocked", "reason_code": reason, "error": reason})
+    return json.dumps({"status": "blocked", "reason_code": reason,
+                       "error": _BROWSER_PREFLIGHT_MESSAGES.get(reason, reason)})
+
+
+def _browser_stopped(reflected_name: str, exc: ToolCancelled) -> str:
+    return _browser_preflight_result(reflected_name, json.dumps(
+        {"status": "cancelled", "reason_code": exc.reason_code, "error": "Stopped by the user before any browser action."}))
 
 
 def _browser_preflight_result(reflected_name: str, result: str) -> str:
@@ -397,6 +404,33 @@ class BrowserLocatorPreflightError(ValueError):
     def __init__(self, reason_code: str):
         self.reason_code = reason_code
         super().__init__(reason_code)
+
+
+_BROWSER_PREFLIGHT_MESSAGES = {
+    "browser_extension_not_set_up": "The Monaw Chrome extension is not set up. Ask the user to open Monaw Settings > Browser and click Set up extension.",
+    "browser_extension_not_connected": "Chrome is open but the Monaw extension has not connected. Ask the user to check that the Monaw extension is turned on at chrome://extensions in the Chrome profile they want Monaw to use.",
+    "browser_extension_port_unavailable": "The port for the Monaw Chrome extension is already in use. Ask the user to change it in Monaw Settings > Browser.",
+    "browser_chrome_not_found": "Google Chrome was not found. Ask the user to install Chrome to use browser automation.",
+    "browser_chrome_not_responding": "Chrome did not answer in time. Check the page with list_pages before trying again.",
+    "browser_connection_unavailable": "The connection to Chrome was lost. Use list_pages to reconnect, then take a new snapshot.",
+    "browser_snapshot_required": "There is no snapshot of this page yet. Use take_snapshot, then choose a uid from it.",
+    "browser_stale_element": "That element is not in the current page. Take a new snapshot and choose its current uid.",
+    "browser_element_not_ready": "The element is hidden, disabled, covered or still changing. Inspect it or wait for the blocking condition before trying again.",
+    "browser_dialog_open": "A JavaScript dialog is open on this page. Use handle_dialog to accept or dismiss it.",
+    "browser_visual_target_unavailable": "The screenshot target can no longer be used. Take a new snapshot and a new viewport screenshot.",
+    "browser_frame_inaccessible": "The target is in a frame Monaw cannot control. Use an element uid from a new snapshot, or ask the user to do this step.",
+    "browser_page_origin_mismatch": "pageOrigin does not identify exactly one open page. Use list_pages and pass the matching pageId.",
+    "browser_upload_target_invalid": "Uploads need the page's <input type=file> element. Choose its uid from a new snapshot.",
+    "browser_document_identity_unavailable": "The page is still loading or changing. Wait for it, then take a new snapshot.",
+    "browser_execution_context_stale": "The page changed while it was being read. Take a new snapshot.",
+    "browser_extension_page_inaccessible": "Chrome blocked automation because the page contains protected content from another extension.",
+    "browser_target_inaccessible": "Chrome does not allow automation on this page.",
+    "browser_debugger_conflict": "Another debugger, such as open DevTools, is attached to this tab. Close it and retry.",
+    "browser_tab_closed": "That tab was closed. Use list_pages to see open pages.",
+    "browser_page_missing": "No open page has that pageId. Use list_pages to see open pages.",
+    "browser_page_id_required": "pageId is required. Use list_pages or new_page and pass the page's ID.",
+    "browser_action_context_unavailable": "The page could not be checked before the action. Take a new snapshot and try again.",
+}
 
 
 def _browser_context_failure_reason(response: dict) -> str:
@@ -450,13 +484,16 @@ def _browser_context_failure_reason(response: dict) -> str:
 
 def _browser_context(manager, tool_name: str, arguments: dict, upload_scope=None) -> dict:
     response = json.loads(manager.call_tool_sync("__monaw_action_context", {"tool_name": tool_name, "arguments": arguments,
-                                                                          "upload_scope": upload_scope}))
+                                                                          "upload_scope": upload_scope, "call_id": uuid.uuid4().hex}))
+    check_cancelled()
     structured = response.get("structured_content") or response.get("structuredContent") or {}
     failure = structured.get("action_preflight_failure") if isinstance(structured, dict) else None
     if response.get("is_error") is True and isinstance(failure, dict):
         reason = str(failure.get("reason_code") or "")
         if failure.get("action_executed") is False and reason in {"locator_not_found", "locator_ambiguous"}:
             raise BrowserLocatorPreflightError(reason)
+        if failure.get("action_executed") is False and reason in _BROWSER_PREFLIGHT_MESSAGES:
+            raise ValueError(reason)
     context = (response.get("structured_content") or response.get("structuredContent") or {}).get("browser_action_context")
     if not isinstance(context, dict) or not context.get("context_token"):
         raise ValueError(_browser_context_failure_reason(response))
@@ -536,6 +573,8 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
                                "reason_code": exc.reason_code, "action_executed": False,
                            }},
                            "error": "The semantic browser locator did not resolve before any action was dispatched."}))
+    except ToolCancelled as exc:
+        return _browser_stopped(reflected_name, exc)
     except (ValueError, TypeError, KeyError, OSError) as exc:
         result = _blocked_scope(str(exc) if isinstance(exc, ValueError) else "browser_runtime_context_unavailable" if builtin else "mcp_destination_invalid")
         return _browser_preflight_result(reflected_name, result) if builtin else result
@@ -568,6 +607,11 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
     policy_result = authorize_action(descriptor, replay_payload=replay_payload)
     if policy_result is not None:
         return json.dumps(policy_result, ensure_ascii=False)
+    if builtin:
+        try:
+            check_cancelled()
+        except ToolCancelled as exc:
+            return _browser_stopped(reflected_name, exc)
     dispatched = {**arguments, "__monaw_authorization": {**context, "action_id": descriptor.action_id}} if builtin else arguments
     scoped_call = getattr(manager, "call_tool_scoped", None)
     if scoped_call is not None:
@@ -583,10 +627,19 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
                 payload = json.loads(result)
                 outcome = (payload.get("structured_content") or payload.get("structuredContent") or {}).get("action_outcome")
                 if isinstance(outcome, dict) and outcome.get("action_id") == descriptor.action_id:
-                    operation.attest_browser_outcome(outcome)
+                    operation.attest_browser_outcome(outcome, on_this_computer=_stays_on_this_computer(context))
             except (ValueError, TypeError):
                 pass  # Unparseable responses provide no authoritative proof.
     return result
+
+
+def _stays_on_this_computer(context: dict[str, Any]) -> bool:
+    """Whether the page, its frames, and everything a browser action names are local addresses."""
+    from app.agent.local_models import is_loopback_url
+
+    addresses = [context.get("url"), context.get("destination"), *(context.get("frame_origins") or []),
+                 *(context.get("additional_destinations") or [])]
+    return all(is_loopback_url(str(address or "")) for address in addresses)
 
 
 def get_reflected_tool_map() -> dict[str, dict[str, Any]]:

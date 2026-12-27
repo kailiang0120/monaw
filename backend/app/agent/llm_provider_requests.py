@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import logging
 import mimetypes
-from pathlib import Path
+import re
 from typing import Any
-from app.agent.model_registry import GEMINI_4_MODELS, normalize_reasoning_effort
+from app.agent.image_budget import request_image
+from app.agent.model_registry import GEMINI_LEVEL_MODELS, normalize_reasoning_effort
 from app.agent.model_usage import current_output_limit
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,8 @@ def openai_reasoning_effort(value: str, model_name: str = "") -> str:
             return "low"
         return effort if effort in {"none", "low", "medium", "high", "xhigh", "max"} else "medium"
     if effort in {"none", "minimal"}:
-        return "minimal"
+        # Only the first GPT-5 models take "minimal"; later ones and the o-series refuse it.
+        return "low" if re.match(r"gpt-5\.|o\d", model) else "minimal"
     if effort in {"low", "medium", "high"}:
         return effort
     if effort in {"xhigh", "max"}:
@@ -78,7 +80,7 @@ def gemini_thinking_config(model_name: str, reasoning_effort: str, types_mod):
     if not model.startswith("gemini-"):
         return None
 
-    if model in GEMINI_4_MODELS:
+    if model in GEMINI_LEVEL_MODELS:
         level = normalize_reasoning_effort("gemini", model, effort)
         return types_mod.ThinkingConfig(thinking_level=level.upper(), include_thoughts=True)
 
@@ -150,14 +152,14 @@ def image_payloads_for_message(msg: dict, include_images: bool) -> list[dict]:
         path = str(image.get("path") or "").strip()
         if not path:
             continue
-        try:
-            data = Path(path).read_bytes()
-        except OSError:
-            logger.warning("Skipping missing image attachment: %s", path)
-            continue
         mime_type = str(image.get("mime_type") or "").strip()
         if not mime_type:
             mime_type = mimetypes.guess_type(path)[0] or "image/png"
+        try:
+            data, mime_type = request_image(path, mime_type)
+        except OSError:
+            logger.warning("Skipping missing image attachment: %s", path)
+            continue
         payloads.append({"path": path, "mime_type": mime_type, "data": data})
     return payloads
 
@@ -269,6 +271,26 @@ def normalise_messages_for_gemini(
     return result
 
 
+def join_prompts(*prompts: str) -> str:
+    return "\n\n".join(prompt for prompt in prompts if prompt)
+
+
+def place_turn_state(
+    provider: str, messages: list[dict], system_prompt: str, turn_state: str,
+) -> tuple[list[dict], str]:
+    """Send state that changes every round where it does not undo OpenAI's prompt cache.
+
+    OpenAI reuses a prompt only up to its first change, and instructions come
+    before the whole conversation, so the state goes last. It must be a developer
+    message: OpenAI saves the prompt up to the latest user message or tool result,
+    so as a user message the state would be saved too and the next round would miss.
+    The other providers have no such role and read it at the end of the system prompt.
+    """
+    if turn_state and provider in {"openai", "codex"}:
+        return [*messages, {"role": "developer", "content": turn_state}], system_prompt
+    return messages, join_prompts(system_prompt, turn_state)
+
+
 def normalise_messages_for_openai_responses(
     messages: list[dict],
     include_images: bool = False,
@@ -295,8 +317,8 @@ def normalise_messages_for_openai_responses(
             else:
                 result.append({"type": item_type, "call_id": msg.get("call_id", ""), "output": output})
             continue
-        if item_type in {"function_call", "reasoning"}:
-            result.append(dict(msg))
+        if item_type in {"function_call", "message", "reasoning"}:
+            result.append({key: value for key, value in msg.items() if not key.startswith("_")})
             continue
 
         role = msg.get("role", "user")
@@ -320,6 +342,82 @@ def normalise_messages_for_openai_responses(
             result.append({"role": role, "content": content_parts})
         else:
             result.append({"role": role, "content": str(content)})
+    return result
+
+
+def normalise_messages_for_chat_completions(
+    messages: list[dict],
+    system_prompt: str,
+    include_images: bool = False,
+) -> list[dict]:
+    """Convert history to Chat Completions, whose tool results are text only.
+
+    Neighbouring messages from one side are joined because many local chat
+    templates reject a conversation that does not alternate. Reasoning is never
+    sent back.
+    """
+    result: list[dict] = []
+    screenshots: list[dict] = []
+
+    def image_parts(payloads: list[dict]) -> list[dict]:
+        return [{
+            "type": "image_url",
+            "image_url": {"url": f"data:{item['mime_type']};base64,{base64.b64encode(item['data']).decode('ascii')}"},
+        } for item in payloads]
+
+    def add(role: str, text: str, images: list[dict]) -> None:
+        last = result[-1] if result else {}
+        if last.get("role") == role and not last.get("tool_calls"):
+            previous = last["content"]
+            if not images and isinstance(previous, str):
+                last["content"] = "\n\n".join(part for part in (previous, text) if part)
+                return
+            parts = previous if isinstance(previous, list) else [{"type": "text", "text": previous}] if previous else []
+            last["content"] = [*parts, *([{"type": "text", "text": text}] if text else []), *images]
+            return
+        result.append({"role": role, "content": [{"type": "text", "text": text}, *images] if images else text})
+
+    def flush_screenshots() -> None:
+        # Every tool result of a round must directly follow its calls.
+        if screenshots:
+            add("user", "Images returned by the tool results above:", image_parts(screenshots))
+            screenshots.clear()
+
+    for msg in messages:
+        item_type = msg.get("type")
+        if item_type == "reasoning" or msg.get("role") == "system":
+            continue
+        payloads = image_payloads_for_message(msg, include_images)
+        unread = "" if include_images or not msg.get("images") else (
+            "[An image is attached here, but this model cannot read images.]"
+        )
+        if item_type == "function_call_output":
+            text = str(msg.get("output") or "")
+            result.append({
+                "role": "tool", "tool_call_id": str(msg.get("call_id") or ""),
+                "content": f"{text}\n{unread}" if unread else text,
+            })
+            screenshots.extend(payloads)
+            continue
+        flush_screenshots()
+        if item_type == "function_call":
+            call = {
+                "id": str(msg.get("call_id") or ""), "type": "function",
+                "function": {"name": str(msg.get("name") or ""), "arguments": str(msg.get("arguments") or "{}")},
+            }
+            if result and result[-1]["role"] == "assistant":
+                result[-1].setdefault("tool_calls", []).append(call)
+            else:
+                result.append({"role": "assistant", "content": "", "tool_calls": [call]})
+            continue
+        role = "assistant" if msg.get("role") in {"assistant", "model"} else "user"
+        text = str(msg.get("content") or "")
+        add(role, "\n".join(part for part in (text, unread) if part), image_parts(payloads) if role == "user" else [])
+    flush_screenshots()
+    if not result or result[0]["role"] != "user":
+        result.insert(0, {"role": "user", "content": "Continue from the conversation context below."})
+    if system_prompt:
+        result.insert(0, {"role": "system", "content": system_prompt})
     return result
 
 
@@ -363,6 +461,12 @@ def gemini_request_payload(
     return contents, config
 
 
+def _instructions_follow_input(model_name: str) -> bool:
+    """From GPT-6.2 on, OpenAI reads top-level instructions after the conversation."""
+    match = re.match(r"gpt-(\d+)(?:\.(\d+))?", str(model_name or "").strip().lower())
+    return bool(match) and (int(match[1]), int(match[2] or 0)) >= (6, 2)
+
+
 def openai_responses_kwargs(
     *,
     model_name: str,
@@ -372,7 +476,21 @@ def openai_responses_kwargs(
     reasoning_effort: str,
     include_images: bool,
     tool_choice: str | dict | None = None,
+    prompt_in_input: bool = True,
 ) -> dict:
+    if _instructions_follow_input(model_name):
+        # These instructions are never cached, so they suit only what this request needs:
+        # the state from place_turn_state. Left in the input, it would change the history
+        # before the model's next reasoning, which OpenAI then drops. The fixed prompt
+        # comes first in the input, where it is cached.
+        # https://developers.openai.com/api/docs/guides/prompt-caching
+        state = ""
+        if messages and messages[-1].get("role") == "developer":
+            *messages, last = messages
+            state = str(last.get("content") or "")
+        if system_prompt and prompt_in_input:
+            messages, system_prompt = [{"role": "developer", "content": system_prompt}, *messages], ""
+        system_prompt = join_prompts(system_prompt, state)
     kwargs: dict = {
         "model": model_name,
         "input": normalise_messages_for_openai_responses(

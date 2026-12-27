@@ -1,17 +1,22 @@
+import type { LocalProvider } from '../../../lib/api/types'
+
 export type ConnectionPortalId = 'modelProviders' | 'webSearch' | 'telegram'
 
-export type ConnectionSecretId =
+/** Keys with a field in a portal. */
+type PortalSecretId =
   | 'openai'
   | 'google'
   | 'tavily'
   | 'keenable'
   | 'telegramBot'
 
-export type ConnectionSecretValues = Record<ConnectionSecretId, string>
-export type ConnectionSecretStatuses = Record<ConnectionSecretId, boolean>
+/** Each local service also has its own key, edited beside its address. */
+export type ConnectionSecretId = PortalSecretId | LocalProvider
+export type ConnectionSecretValues = Record<PortalSecretId, string> & { [service: LocalProvider]: string | undefined }
+export type ConnectionSecretStatuses = Record<PortalSecretId, boolean>
 
 export const CONNECTION_SECRET_FIELDS: Record<
-  ConnectionSecretId,
+  PortalSecretId,
   {
     label: string
     statusLabel: string
@@ -49,7 +54,7 @@ export const CONNECTION_PORTALS: Array<{
   id: ConnectionPortalId
   label: string
   description: string
-  secretIds: ConnectionSecretId[]
+  secretIds: PortalSecretId[]
 }> = [
   {
     id: 'modelProviders',

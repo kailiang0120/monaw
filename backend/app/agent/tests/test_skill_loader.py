@@ -82,7 +82,7 @@ def test_available_skill_payload_omits_removed_email_skill():
     assert "email-windows" not in names
     assert next(item for item in payload if item["name"] == "mcp-bridge")["hidden"] is True
     browser = next(item for item in payload if item["name"] == "browser-use")
-    assert browser["display_name"] == "Browser automation"
+    assert browser["display_name"] == "Browser use"
     assert browser["summary"] == "Browse, inspect, and interact with websites using your own Chrome profile."
     assert browser["load_error"] == ""
 
@@ -362,3 +362,20 @@ def test_created_skills_live_in_the_monaw_home_not_the_application():
     assert skill_creator_tools.USER_SKILLS_DIR == runtime_paths.USER_SKILLS_DIR
     assert runtime_paths.USER_SKILLS_DIR == runtime_paths.MONAW_HOME_DIR / "skills"
     assert app_dir not in runtime_paths.USER_SKILLS_DIR.resolve().parents
+
+
+def test_load_tools_retries_a_skill_after_its_file_is_fixed(tmp_path):
+    skill_dir = tmp_path / "notes_sync"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text("---\nname: notes-sync\ndescription: Notes\n---\n\nBody\n", encoding="utf-8")
+    (skill_dir / "tools.py").write_text("raise RuntimeError('not finished')\n", encoding="utf-8")
+    settings = build_runtime_namespace(_base_settings(), AgentSettings())
+
+    skills, _registry = load_tools(settings, skills_dir=tmp_path)
+    assert skills[0].load_error == "not finished"
+    # Settings goes on showing the reason until the skill is loaded again.
+    assert discover_skills(settings, skills_dir=tmp_path)[0].load_error == "not finished"
+
+    (skill_dir / "tools.py").write_text("def register_tools(registry):\n    pass\n", encoding="utf-8")
+    skills, _registry = load_tools(settings, skills_dir=tmp_path)
+    assert [(skill.name, skill.available, skill.load_error) for skill in skills] == [("notes-sync", True, "")]

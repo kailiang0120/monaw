@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { previewSchedule } from '../../lib/api/scheduledTasks'
 import { humanizeCron } from '../../lib/scheduling/humanize'
+import { Spinner } from '../ui/Icon'
 
 const PRESETS = [
   { label: 'Every 15 minutes', value: '*/15 * * * *' },
@@ -67,10 +68,10 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
   }, [cronExpr, timezone])
 
   return (
-    <div className="space-y-3">
+    <div className="ui-stack-3">
       <div>
-        <p className="st-hint mb-1.5">Start from a common schedule</p>
-        <div className="flex flex-wrap gap-1.5">
+        <p className="st-hint ui-mb-1">Start from a common schedule</p>
+        <div className="ui-flex ui-wrap ui-gap-1">
           {PRESETS.map((preset) => {
             const active = cronExpr.trim() === preset.value
             return (
@@ -79,7 +80,7 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
                 type="button"
                 onClick={() => onChange(preset.value)}
                 aria-pressed={active}
-                className={`st-badge ${active ? 'st-badge-accent' : ''} cursor-pointer`}
+                className={`st-badge ${active ? 'st-badge-accent' : ''}`.trim()}
               >
                 {preset.label}
               </button>
@@ -90,13 +91,13 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
 
       {children}
 
-      <div className="st-note">
-        <div className="mb-1.5 flex items-center gap-2">
-          <span className="st-group-label">Next runs</span>
-          {loading && <span className="st-dot animate-pulse" />}
+      <div className="st-note ui-col ui-stretch ui-gap-1">
+        <div className="ui-flex ui-center ui-gap-2">
+          <span className="st-group-label" style={{ marginBottom: 0, paddingInline: 0 }}>Next runs</span>
+          {loading && <Spinner size={10} />}
         </div>
         {error ? (
-          <p role="alert" style={{ color: 'var(--st-danger)' }}>{error}</p>
+          <p role="alert" className="ui-danger-text">{error}</p>
         ) : loading && preview.length === 0 ? (
           <p>Calculating next runs…</p>
         ) : preview.length === 0 ? (
@@ -104,14 +105,14 @@ export function CronHelper({ cronExpr, timezone, onChange, children }: Props) {
         ) : (
           <>
             {humanized && (
-              <p className="mb-1.5" style={{ color: 'var(--st-accent-text)' }}>{humanized}</p>
+              <p className="ui-mb-1 ui-accent-text">{humanized}</p>
             )}
-            <div className="space-y-0.5">
+            <div className="ui-stack-1">
               {preview.map((value, index) => (
                 <p
                   key={value}
-                  className="tabular-nums"
-                  style={{ color: index === 0 ? 'var(--st-text)' : undefined }}
+                  className="ui-tabular"
+                  style={{ color: index === 0 ? 'var(--ink)' : undefined }}
                 >
                   {formatPreviewDate(value, timezone)}
                 </p>

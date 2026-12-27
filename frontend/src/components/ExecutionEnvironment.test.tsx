@@ -36,7 +36,7 @@ it('retains the environment in resumed approval progress', () => {
     type: 'resumed', ticket_id: 'ticket', action: 'Run command', reason: '', execution_environment: environment,
   }] }} />)
   expect(screen.getByText('Executing')).toBeInTheDocument()
-  expect(screen.getByText(environment.summary)).toBeInTheDocument()
+  expect(screen.getByText('Runs on your PC, no isolation')).toBeVisible()
 })
 
 it('shows the same environment in a polled approval toast', async () => {
@@ -47,7 +47,7 @@ it('shows the same environment in a polled approval toast', async () => {
   expect(screen.getByText(environment.writes)).toBeInTheDocument()
 })
 
-it('shows effective execution details when the tool result is opened', () => {
+it('says what happened first and keeps the environment and raw result folded', () => {
   render(<ToolActivityGroup messageId="3" toolCalls={[{
     tool: 'exec', input: '{"command":"echo hi"}', output: JSON.stringify({
       status: 'ok', sandbox: { execution_environment: environment },
@@ -55,7 +55,13 @@ it('shows effective execution details when the tool result is opened', () => {
   }]} />)
   fireEvent.click(screen.getByRole('button', { expanded: false }))
   fireEvent.click(screen.getByRole('button', { expanded: false }))
-  expect(screen.getByText(environment.summary)).toBeInTheDocument()
+  expect(screen.getByText('Finished.')).toBeVisible()
+  expect(screen.getByText(environment.network)).not.toBeVisible()
+  expect(screen.getByText('Result')).not.toBeVisible()
+  fireEvent.click(screen.getByText('Runs on your PC, no isolation'))
+  expect(screen.getByText(environment.network)).toBeVisible()
+  fireEvent.click(screen.getByText('Technical details'))
+  expect(screen.getByText('Result')).toBeVisible()
 })
 
 it('marks a host run on the collapsed group and its own row, not a Docker run', () => {

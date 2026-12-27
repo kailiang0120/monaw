@@ -431,3 +431,77 @@ def test_computer_functions_clipboard_writes_plain_text_and_refuses_credentials(
 
     assert written == [("write", "monaw clipboard test")]
     assert blocked["reason_code"] == "credential_clipboard_restricted"
+
+
+@pytest.mark.parametrize("minimized,shown", [(False, []), (True, [(77, 9)])])
+def test_focusing_restores_only_minimized_windows(monkeypatch, minimized, shown):
+    import sys
+    calls = []
+    gui = SimpleNamespace(
+        IsWindow=lambda _h: True, IsWindowVisible=lambda _h: True, IsIconic=lambda _h: minimized,
+        GetWindowText=lambda _h: "Report", GetForegroundWindow=lambda: 77, SetForegroundWindow=lambda _h: None,
+        ShowWindow=lambda hwnd, command: calls.append((hwnd, command)),
+    )
+    monkeypatch.setitem(sys.modules, "win32gui", gui)
+    monkeypatch.setitem(sys.modules, "win32con", SimpleNamespace(SW_RESTORE=9))
+    monkeypatch.setitem(sys.modules, "win32process", SimpleNamespace(GetWindowThreadProcessId=lambda _h: (1, 42)))
+    monkeypatch.setattr(computer_tools.desktop_runtime, "_window_meta", lambda *_a: {"hwnd": 77, "title": "Report"})
+    monkeypatch.setattr(computer_tools.desktop_runtime._audit, "log", lambda *_a, **_k: None)
+    result = json.loads(computer_tools.desktop_runtime.focus_window(hwnd=77, _bypass_gate=True))
+    assert result["status"] == "focused"
+    assert calls == shown
+
+
+@pytest.fixture
+def default_permissions(monkeypatch):
+    from app.agent.settings_store import AgentSettings
+    monkeypatch.setattr("app.agent.controller_policy._load_runtime_settings", lambda: AgentSettings())
+
+
+def test_launch_arguments_are_approved_before_the_batch_starts(monkeypatch, default_permissions):
+    launched = []
+    monkeypatch.setattr(computer_tools.desktop_runtime, "launch_app",
+                        lambda *args, **kwargs: launched.append(args) or json.dumps({"status": "launched"}))
+    plain = {"type": "launch_app", "app": "notepad"}
+    assert json.loads(computer_tools._computer_functions_act(actions=[plain]))["status"] == "ok"
+    assert len(launched) == 1
+
+    result = json.loads(computer_tools._computer_functions_act(actions=[plain, {**plain, "args": "C:/notes/a.txt"}]))
+    assert result["status"] == "pending_approval"
+    assert len(launched) == 1
+
+    from app.agent.approval_broker import approve_ticket
+    from app.agent.execution_resume import resume_approved_ticket
+    resumed = resume_approved_ticket(approve_ticket(result["ticket_id"]))
+    assert resumed.status.value == "applied", resumed.execution_result
+    assert len(launched) == 3
+
+
+def test_diagnose_does_not_offer_to_launch_a_blocked_app(default_permissions):
+    result = json.loads(computer_tools._computer_functions_diagnose("powershell"))
+    assert result["policy"]["blocked"] is True
+    assert "not allowed" in result["next_step"]
+
+
+def test_process_list_applies_sort_and_limit_to_every_process(monkeypatch):
+    import psutil
+    monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [
+        SimpleNamespace(info={"pid": n, "name": f"app{n:03}.exe", "status": "running",
+                              "memory_info": SimpleNamespace(rss=n * 1024 * 1024)}) for n in range(120)])
+    result = json.loads(computer_tools._computer_functions_list_processes(sort_by="name", limit=100))
+    assert (result["count"], result["total"]) == (100, 120)
+    assert result["processes"][0]["name"] == "app000.exe"
+
+
+@pytest.mark.parametrize("failure,reason", [("AccessDenied", "process_access_denied"), ("NoSuchProcess", "process_not_found")])
+def test_terminating_nothing_is_an_error(monkeypatch, failure, reason):
+    import psutil
+
+    def terminate():
+        raise getattr(psutil, failure)(4242)
+
+    monkeypatch.setattr(psutil, "process_iter", lambda _attrs: [
+        SimpleNamespace(info={"pid": 4242, "name": "sample.exe"}, terminate=terminate)])
+    monkeypatch.setattr(computer_tools._audit, "log", lambda *_a, **_k: None)
+    result = json.loads(computer_tools._terminate_process("sample"))
+    assert (result["status"], result["reason_code"]) == ("error", reason)

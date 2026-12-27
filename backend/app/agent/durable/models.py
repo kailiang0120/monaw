@@ -199,6 +199,7 @@ REASON_CODES = frozenset(
         "user_pause",
         "user_stop",
         "user_cancelled",
+        "user_reviewed",
         "verification_failed",
         "verified",
         "worker_lost",

@@ -46,6 +46,7 @@ unauthenticated runtime endpoint.
 | `GET` | `/api/connectors/providers` | `settings:read` | `dict` |
 | `GET` | `/api/conversations` | `agent:run` | `list` |
 | `POST` | `/api/conversations` | `agent:run` | `ConversationOut` |
+| `POST` | `/api/conversations/workspace-files` | `agent:run` | `WorkspaceFiles` |
 | `POST` | `/api/conversations/workspace-validation` | `agent:run` | `ConversationWorkspace` |
 | `DELETE` | `/api/conversations/{conv_id}` | `agent:run` | `OkResponse` |
 | `PATCH` | `/api/conversations/{conv_id}` | `agent:run` | `ConversationOut` |
@@ -65,6 +66,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/file-mutations/{operation_or_mutation_id}/undo` | `files:mutate` | `stream/file/none` |
 | `POST` | `/api/file-mutations/{operation_or_mutation_id}/undo-preview` | `files:mutate` | `stream/file/none` |
 | `GET` | `/api/files/{attachment_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/files/{attachment_id}/location` | `files:locate` | `stream/file/none` |
 | `GET` | `/api/files/{attachment_id}/preview` | `files:read` | `stream/file/none` |
 | `GET` | `/api/memories` | `agent:run` | `list` |
 | `POST` | `/api/memories` | `agent:run` | `MemoryOut` |
@@ -93,6 +95,13 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/playbooks/compile` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/compile-eligibility/{run_id}` | `agent:run` | `stream/file/none` |
 | `POST` | `/api/playbooks/import` | `agent:run` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/history/{workflow_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/library` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/results/{run_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/playbooks/reports/results/{run_id}/csv` | `files:read` | `stream/file/none` |
+| `POST` | `/api/playbooks/reports/trial` | `files:mutate` | `stream/file/none` |
+| `POST` | `/api/playbooks/reports/versions` | `files:mutate` | `stream/file/none` |
+| `DELETE` | `/api/playbooks/reports/versions/{workflow_id}` | `files:mutate` | `stream/file/none` |
 | `DELETE` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}` | `agent:run` | `stream/file/none` |
 | `GET` | `/api/playbooks/{playbook_id}/export` | `agent:run` | `stream/file/none` |
@@ -102,6 +111,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/privacy/delete-data` | `agent:run` | `DataDeletionResult` |
 | `GET` | `/api/runs` | `runs:read` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}` | `runs:read` | `stream/file/none` |
+| `POST` | `/api/runs/{run_id}/acknowledge` | `runs:control` | `stream/file/none` |
 | `GET` | `/api/runs/{run_id}/changes` | `files:read` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/changes/undo` | `files:mutate` | `stream/file/none` |
 | `POST` | `/api/runs/{run_id}/changes/undo-preview` | `files:mutate` | `stream/file/none` |
@@ -126,6 +136,8 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/scheduled-tasks/{task_id}/run` | `agent:run` | `RunNowResponse` |
 | `GET` | `/api/scheduled-tasks/{task_id}/runs` | `agent:run` | `list` |
 | `POST` | `/api/scheduled-tasks/{task_id}/runs/{run_id}/notification/retry` | `agent:run` | `dict` |
+| `GET` | `/api/screen/destination` | `agent:run` | `ScreenDestinationOut` |
+| `POST` | `/api/screen/snapshot` | `screen:capture` | `ScreenSnapshotOut` |
 | `GET` | `/api/settings` | `settings:read` | `AgentSettingsPayload` |
 | `PUT` | `/api/settings` | `settings:write` | `AgentSettingsPayload` |
 | `GET` | `/api/settings/allowlisted-apps` | `settings:read` | `list` |
@@ -134,6 +146,8 @@ unauthenticated runtime endpoint.
 | `GET` | `/api/settings/controller-policy` | `settings:read` | `ControllerPolicyOut` |
 | `PUT` | `/api/settings/controller-policy` | `settings:write` | `OkResponse` |
 | `GET` | `/api/settings/controller-policy-markdown` | `settings:read` | `ControllerPolicyMarkdownPayload` |
+| `POST` | `/api/settings/local-models/discover` | `settings:write` | `LocalModelDiscoveryPayload` |
+| `POST` | `/api/settings/local-models/test` | `settings:write` | `LocalModelTestPayload` |
 | `POST` | `/api/settings/mcp-credentials/commit` | `mcp:credentials` | `stream/file/none` |
 | `POST` | `/api/settings/mcp-credentials/hydrate` | `mcp:credentials` | `stream/file/none` |
 | `GET` | `/api/settings/mcp-credentials/inventory` | `mcp:credentials` | `stream/file/none` |
@@ -150,6 +164,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/skills/install` | `settings:write` | `SkillInstallResult` |
 | `POST` | `/api/speech-to-text/transcribe` | `agent:run` | `SpeechToTextTranscriptionResponse` |
 | `POST` | `/api/uploads` | `agent:run` | `AttachmentUploadResponse` |
+| `DELETE` | `/api/uploads/{upload_id}` | `agent:run` | `OkResponse` |
 | `GET` | `/health` | `unauthenticated` | `stream/file/none` |
 
 ## Run and recovery routes

@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Download, FileText, Loader2 } from 'lucide-react'
-
+import { Icon, Spinner } from '../../components/ui/Icon'
 import { Note, SettingsCard } from '../../components/ui/Panel'
 import { fetchSupportReport } from '../../lib/api/diagnostics'
 import { downloadText } from '../../lib/format'
@@ -8,10 +7,6 @@ import { formatBytes } from '../../lib/formatBytes'
 
 const FILE_NAME = 'monaw-support-report.json'
 
-/**
- * Prepare a support report, show all of it, and only then let the user save it.
- * Keys, paths and setting values are redacted by the backend; the user still decides what to share.
- */
 export function SupportReport() {
   const [text, setText] = useState('')
   const [logIncluded, setLogIncluded] = useState(false)
@@ -46,11 +41,11 @@ export function SupportReport() {
       ariaLabelledBy="support-report-title"
       header={
         <>
-          <div className="min-w-0 flex-1">
-            <h4 id="support-report-title" className="st-label flex items-center gap-2">
-              <FileText size={14} aria-hidden="true" /> Support report
+          <div className="ui-min-w-0 ui-flex-1">
+            <h4 id="support-report-title" className="st-label ui-flex ui-center ui-gap-2">
+              <Icon name="file" size={14} /> Support report
             </h4>
-            <p className="st-desc mt-1">
+            <p className="st-desc ui-mt-1">
               Versions, service status, which features are configured, and recent errors. Keys, file paths and setting values are removed.
               Read it before you share it.
             </p>
@@ -59,23 +54,23 @@ export function SupportReport() {
             type="button"
             onClick={() => void prepare()}
             disabled={preparing}
-            className="st-btn st-btn-secondary shrink-0"
+            className="st-btn st-btn-secondary ui-shrink-0"
           >
-            {preparing && <Loader2 size={12} className="animate-spin" aria-hidden="true" />}
+            {preparing && <Spinner size={12} />}
             {text ? 'Prepare again' : 'Prepare report'}
           </button>
         </>
       }
     >
       {error && (
-        <div role="alert" className="p-4">
+        <div role="alert" className="ui-p-4">
           <Note tone="danger">{error}</Note>
         </div>
       )}
 
       {text && (
-        <div className="space-y-3 p-4">
-          <p className="st-desc tabular-nums">
+        <div className="ui-stack-3 ui-p-4">
+          <p className="st-desc ui-tabular">
             {formatBytes(size)}
             {' · '}
             {logIncluded ? 'Includes the recent backend log.' : 'The backend log is left out; turn on support mode to include it.'}
@@ -84,20 +79,17 @@ export function SupportReport() {
           <pre
             aria-label="Support report contents"
             tabIndex={0}
-            className="st-code max-h-80 overflow-auto whitespace-pre-wrap break-words"
+            className="st-code ui-pre-wrap ui-break-words"
+            style={{ maxHeight: '20rem', overflow: 'auto' }}
           >
             {text}
           </pre>
-          <div className="flex items-center gap-2">
+          <div className="ui-flex ui-center ui-gap-2">
             <button type="button" onClick={() => setText('')} className="st-btn st-btn-ghost">
               Discard
             </button>
-            <button
-              type="button"
-              onClick={save}
-              className="st-btn st-btn-primary"
-            >
-              <Download size={12} aria-hidden="true" /> Save report
+            <button type="button" onClick={save} className="st-btn st-btn-primary">
+              <Icon name="download" size={14} /> Save report
             </button>
           </div>
         </div>

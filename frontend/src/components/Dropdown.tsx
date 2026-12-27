@@ -1,19 +1,16 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown } from 'lucide-react'
+import { Icon } from './ui/Icon'
 import { getThemePortalContainer } from '../lib/portal'
 
 export interface DropdownOption<T extends string> {
   value: T
   label: string
-  /** Shown on the closed control instead of `label` when space is tight; the menu keeps `label`. */
   shortLabel?: string
-  /** Secondary metadata rendered right-aligned (for example a UTC offset). */
   meta?: string
-  /** Optional expanded text matched during search in addition to `label`. */
   searchText?: string
-  /** Optional status dot class rendered beside the option label in the menu. */
   dotClassName?: string
+  icon?: ReactNode
   group?: string
   disabled?: boolean
   alwaysVisible?: boolean
@@ -84,11 +81,6 @@ export function Dropdown<T extends string>({
     || options.some((option) => !option.alwaysVisible && matchesQuery(option, normalizedQuery))
   const groups = [...new Set(visibleOptions.map((option) => option.group ?? ''))]
 
-  /**
-   * The menu renders in a portal with fixed positioning. Anchoring it to the
-   * trigger inside the DOM would let any ancestor with `overflow: hidden` (a
-   * settings card, the modal shell) clip it.
-   */
   useLayoutEffect(() => {
     if (!open) return
     const trigger = triggerRef.current
@@ -120,7 +112,6 @@ export function Dropdown<T extends string>({
     }
   }, [open, align, options.length, query, searchable])
 
-  /** Close the popup and optionally return keyboard focus to its trigger. */
   const close = ({ restoreFocus }: { restoreFocus: boolean }) => {
     setOpen(false)
     setQuery('')
@@ -138,7 +129,6 @@ export function Dropdown<T extends string>({
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         if (event.isComposing || event.keyCode === 229) return
-        // Close only the menu, not a dialog that contains the trigger.
         event.stopPropagation()
         event.preventDefault()
         close({ restoreFocus: true })
@@ -152,16 +142,16 @@ export function Dropdown<T extends string>({
     }
   }, [open])
 
-  /** Only enabled choices participate in arrow-key navigation. */
   const optionButtons = () => Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [])
 
-  // Once placed (a hidden menu cannot take focus), focus the selected option, or the requested end.
   const pendingFocus = useRef<'selected' | 'first' | 'last' | 'search'>('selected')
   const placed = menuStyle !== null
   useEffect(() => {
     if (!open || !placed) return
     if (pendingFocus.current === 'search' && searchRef.current) {
       searchRef.current.focus()
+      // The current choice can be far down a long list.
+      optionButtons().find((button) => button.dataset.value === value)?.scrollIntoView?.({ block: 'center' })
       return
     }
     const buttons = optionButtons()
@@ -178,13 +168,11 @@ export function Dropdown<T extends string>({
     if (!open) setMenuStyle(null)
   }, [open])
 
-  /** Open at the selected option or the requested end of the list. */
   const openWith = (focus: 'selected' | 'first' | 'last') => {
     pendingFocus.current = focus
     setOpen(true)
   }
 
-  /** Let arrow keys open the menu without activating the enclosing form. */
   const handleTriggerKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (open) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -193,7 +181,6 @@ export function Dropdown<T extends string>({
     }
   }
 
-  /** Support navigation, search, typeahead, and focus return from the popup. */
   const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing) return
     const buttons = optionButtons()
@@ -273,7 +260,7 @@ export function Dropdown<T extends string>({
       )}
       <div id={menuId} role="listbox" aria-label={ariaLabel}>
         {!hasSearchMatches && (
-          <p className="st-hint px-2 py-2 text-center" role="status">No matches found.</p>
+          <p className="st-hint ui-p-2 ui-text-center" role="status">No matches found.</p>
         )}
         {visibleOptions.length > 0 && (
           groups.map((group) => (
@@ -297,16 +284,17 @@ export function Dropdown<T extends string>({
                     }}
                     className="st-menu-item"
                   >
-                    <span className="flex min-w-0 items-center gap-2">
+                    <span className="ui-flex ui-min-w-0 ui-center ui-gap-2">
+                      {option.icon}
                       {option.dotClassName && <span className={option.dotClassName} aria-hidden="true" />}
-                      <span className="truncate">{option.label}</span>
+                      <span className="ui-truncate">{option.label}</span>
                     </span>
                     {option.meta && (
-                      <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums opacity-75">
+                      <span className="ui-ml-auto ui-shrink-0 ui-mono ui-text-s ui-tabular">
                         {option.meta}
                       </span>
                     )}
-                    {selected && <Check size={12} className="shrink-0" aria-hidden="true" />}
+                    {selected && <Icon name="check" size={14} className="ui-shrink-0" />}
                   </button>
                 )
               })}
@@ -318,7 +306,7 @@ export function Dropdown<T extends string>({
   )
 
   return (
-    <div className={`relative ${className}`}>
+    <div className={`ui-relative ${className}`.trim()}>
       <button
         ref={assignTriggerRef}
         id={id}
@@ -338,14 +326,19 @@ export function Dropdown<T extends string>({
         title={title ?? (active?.shortLabel ? active.label : undefined)}
         className={`st-select ${size === 'sm' ? 'st-select-sm' : ''}`}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <span className="ui-flex ui-min-w-0 ui-flex-1 ui-center ui-gap-2">
           {icon}
-          <span className="st-select-value truncate">{active?.shortLabel ?? active?.label ?? placeholder ?? 'Select'}</span>
+          <span className="st-select-value ui-truncate">{active?.shortLabel ?? active?.label ?? placeholder ?? 'Select'}</span>
         </span>
         {active?.meta && (
-          <span className="st-hint shrink-0 font-mono text-[11px] tabular-nums">{active.meta}</span>
+          <span className="st-hint ui-shrink-0 ui-mono ui-tabular">{active.meta}</span>
         )}
-        <ChevronDown size={12} className={`st-select-chevron shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+        <Icon
+          name="chevron-down"
+          size={14}
+          className="st-select-chevron ui-shrink-0"
+          style={open ? { transform: 'rotate(180deg)' } : undefined}
+        />
       </button>
       {menu ? createPortal(menu, getThemePortalContainer(triggerRef.current)) : null}
     </div>

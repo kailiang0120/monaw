@@ -37,6 +37,7 @@ def completion_protocol_prompt(system_prompt: str, *, can_request_input: bool = 
         "- When delivering a file created by a tool, include its exact local path in the final answer.",
         "- Do not try to inspect, expand, collapse, click, or control the chat UI, reasoning trace, progress messages, message bubbles, or tool cards. Those are frontend display surfaces, not part of the task.",
         "- Do not claim that you already answered a fresh user question unless the persisted conversation history shows that exact answer.",
+        "- When the user sends a mid-turn message while you are still working, treat it as an addition or redirection—do not silently drop the original request or discard verified tool results you already collected. Unless the user explicitly cancels or replaces the earlier request, report the result of the earlier work briefly and then address the new message.",
     ]
     if can_request_input:
         protocol_lines.extend([
@@ -47,6 +48,30 @@ def completion_protocol_prompt(system_prompt: str, *, can_request_input: bool = 
         ])
     protocol = "\n".join(protocol_lines)
     return f"{system_prompt}\n\n{protocol}" if system_prompt else protocol
+
+
+def mid_turn_steering_context(
+    original_request: str,
+    *,
+    tool_calls_completed: int = 0,
+    is_continuation: bool = False,
+) -> str:
+    request_excerpt = " ".join(str(original_request or "").split())[:600]
+    lines = [
+        "## Mid-Turn Interruption State",
+        "- The user sent an additional message while this turn was still running, before seeing any final answer to the earlier request (any in-progress draft response was cleared).",
+    ]
+    if not is_continuation and request_excerpt:
+        lines.append(f"- Earlier unanswered request in this turn: {request_excerpt}")
+    if tool_calls_completed > 0:
+        noun = "tool call has" if tool_calls_completed == 1 else "tool calls have"
+        lines.append(
+            f"- {tool_calls_completed} {noun} already run for the earlier work and their results are in the conversation above."
+        )
+    lines.append(
+        "- Unless the user explicitly cancelled or replaced the earlier request, answer or briefly report the verified outcome of the earlier request first, then address their new mid-turn message."
+    )
+    return "\n".join(lines)
 
 
 TOOL_REPROMPT_MESSAGE = (
@@ -69,7 +94,6 @@ GUARD_WRAP_UP_REASON_CODES = frozenset({
     "repeated_blocked_tool_result",
     "repeated_tool_call_blocked",
     "stalled_repeat_detected",
-    "token_budget_exhausted",
 })
 
 

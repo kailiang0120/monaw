@@ -4,7 +4,7 @@ Monaw can expose the same local agent runtime through a Telegram bot. Telegram i
 
 ## What Telegram Does
 
-Telegram messages become Monaw conversations. The bot can continue chat history, switch conversations, switch models for a Telegram chat, start new sessions, approve permission prompts, and return files produced by the agent.
+Telegram messages become Monaw conversations. The bot can continue chat history, switch conversations, switch models for a Telegram chat, start new sessions, and return files produced by the agent.
 
 ## Setup
 
@@ -42,6 +42,8 @@ Unauthorized chats receive:
 ```text
 This Telegram chat is not authorized for this agent.
 ```
+
+Lists saved in Settings are kept across restarts and replace the ones in `.env`, even when saved empty.
 
 ## Getting IDs
 
@@ -109,8 +111,8 @@ Speech-to-text sends the audio to OpenAI or Google with the API key saved in Set
 
 | Provider | Model |
 | --- | --- |
-| OpenAI | `gpt-4o-mini-transcribe` |
-| Google | `gemini-2.5-flash` |
+| OpenAI | `gpt-transcribe` |
+| Google | `gemini-3.5-flash-lite` |
 
 Settings -> Model -> Voice input chooses the provider. Automatic, the default, uses the chat model's provider when its key is saved, then OpenAI, then Google. The desktop microphone uploads 16 kHz mono WAV; Telegram voice notes are sent in their own OGG format.
 
@@ -132,23 +134,7 @@ Long responses are split into safe Telegram-sized chunks.
 
 ## Permission Prompts
 
-If a Telegram request hits a sensitive action approval, the bot sends inline buttons:
-
-| Button | Behavior |
-| --- | --- |
-| Approve | Approves the pending action and resumes the waiting agent turn. |
-| Reject | Rejects the pending action and resumes the waiting agent turn with denial. |
-
-If a Telegram request hits an access grant for an unknown app or path, the bot sends:
-
-| Button | Behavior |
-| --- | --- |
-| Once | Allows this one action only. |
-| Session | Allows the target for the current session. |
-| Always | Persists the target to the local allowlist. |
-| Deny | Blocks the action. |
-
-The desktop app can still approve or reject the same pending request. If either surface resolves it first, the other surface will show that the request is no longer pending.
+Telegram requests run unattended, so an action that needs approval, or access to an app or folder you have not allowed, is refused at once. The bot says what was not run and why. Nothing can be approved from Telegram; ask for the action in the desktop app, or allow the target there first.
 
 ## Attachments
 
@@ -166,7 +152,7 @@ Limits:
 
 Images over the photo limit or images Telegram rejects by dimensions are sent as documents when possible.
 
-If a file is too large, the bot sends the filename and local path instead.
+If a file is too large, the bot sends the filename instead.
 
 ## Scheduled Task Notifications
 
@@ -206,7 +192,7 @@ Keep these rules:
 | Keep the bot token private. | Anyone with the token can control the bot. |
 | Keep allowlists narrow. | Telegram is a remote control surface. |
 | Do not enable allow all. | It removes the user/chat boundary. |
-| Keep approval gates enabled for risky actions. | Telegram and desktop can both resolve the same pending permission ticket. |
+| Keep approval gates enabled for risky actions. | Actions that need approval are refused for Telegram requests. |
 | Avoid sending secrets through Telegram. | Telegram messages are stored in conversation history. |
 
 See [operations.md](operations.md) for source-specific restrictions, credential
@@ -219,6 +205,6 @@ rotation, backup, retention, deletion, and incident guidance.
 | Bot does not respond. | Confirm token, network access, backend startup, and `%USERPROFILE%\.monaw\runtime\backend.log`. |
 | Bot says chat is unauthorized. | Add the user id or chat id to the allowlist. |
 | `/models` does not show expected model. | Check local model catalog and desktop model settings. |
-| Request waits for approval. | Use the Telegram inline buttons or approve/reject the pending ticket in the desktop app. |
+| The bot says an action was not run. | It needs approval. Ask for it in the desktop app. |
 | Attachments do not send. | Check file existence and Telegram size limits. |
 | Scheduled notifications do not arrive. | Confirm the scheduled task has `notifyTelegram` and `telegramChatId`, and the bot is running. |

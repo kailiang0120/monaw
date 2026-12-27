@@ -1,4 +1,4 @@
-import { CheckCircle2 } from 'lucide-react'
+import { Icon } from '../../../components/ui/Icon'
 import { ChoiceCard, Disclosure, PageHeader, ReadOnlyValue, SettingsCard } from '../../../components/ui/Panel'
 import type { AgentSettings } from '../../../lib/api/types'
 import { PAGE_COPY, PERMISSION_MODE_COPY } from '../settingsCopy'
@@ -13,9 +13,9 @@ export function PermissionsSettingsTab({
   return (
     <>
       <PageHeader title={PAGE_COPY.permissions.label} />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard title="Approval profile">
-          <div className="st-grid-2 gap-2 p-4">
+          <div className="st-grid-2 ui-p-4">
             {(['default', 'full_access', 'auto_review', 'custom'] as const).map((mode) => (
               <ChoiceCard
                 key={mode}
@@ -32,29 +32,29 @@ export function PermissionsSettingsTab({
           </div>
         </SettingsCard>
         <SettingsCard title={`${PERMISSION_MODE_COPY[draft.permissions.mode].title} allows`}>
-          <ul className="space-y-2 p-4 text-sm" style={{ color: 'var(--st-text)' }}>
+          <ul className="ui-stack-2 ui-p-4 ui-text-control ui-ink" style={{ listStyle: 'none' }}>
             {PERMISSION_MODE_COPY[draft.permissions.mode].rules.map((rule) => (
-              <li key={rule} className="flex gap-2">
-                <CheckCircle2 size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-                {rule}
+              <li key={rule} className="ui-flex ui-start ui-gap-2">
+                <Icon name="success" size={14} className="ui-shrink-0" style={{ marginTop: 3 }} />
+                <span>{rule}</span>
               </li>
             ))}
           </ul>
-          <div className="st-desc px-4 pb-4">
+          <div className="st-desc ui-px-4" style={{ paddingBottom: 'var(--space-4)' }}>
             Folder and app restrictions apply in every mode. Sandbox isolation is configured separately.
           </div>
         </SettingsCard>
         {draft.permissions.mode === 'custom' && (
           <SettingsCard title="Custom config">
-            <div className="space-y-3 p-4">
+            <div className="ui-stack-3 ui-p-4">
               <p className="st-desc">Edit <code>permissions.custom_profile</code> in this file. Save it, then reload settings to see your changes.</p>
               <ReadOnlyValue label="Config file" value={draft.permissions_config_path || 'Runtime settings.json'} />
               <Disclosure
                 summary="View current config"
-                summaryClassName="st-desc cursor-pointer flex items-center justify-between gap-2"
-                contentClassName="pt-3"
+                summaryClassName="st-disclosure-summary"
+                contentClassName="ui-mt-3"
               >
-                <pre className="st-code overflow-x-auto whitespace-pre">
+                <pre className="st-code ui-overflow-x-auto" style={{ whiteSpace: 'pre' }}>
                   {JSON.stringify({ permissions: { mode: 'custom', custom_profile: draft.permissions.custom_profile } }, null, 2)}
                 </pre>
               </Disclosure>

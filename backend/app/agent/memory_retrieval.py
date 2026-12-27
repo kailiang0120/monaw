@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from app.agent.memory_index import EmbeddingProvider, SemanticIndex, content_hash
+from app.agent.model_registry import is_local_provider
 from app.agent.runtime_paths import RUNTIME_DIR
 
 _INDEX_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=2, thread_name_prefix="memory-index")
@@ -88,6 +89,10 @@ class MemoryRetrieval:
             return {"mode": mode, "status": "disabled", "entries": 0}
         provider = self._semantic_provider()
         if not provider:
+            if mode == "auto" and is_local_provider(str(getattr(getattr(self.settings, "llm", None), "provider", "") or "")):
+                return {"mode": mode, "status": "disabled", "entries": 0,
+                        "error": "Your chat model is local, so memories are not sent to a cloud service. "
+                                 "Choose a provider to search by meaning."}
             if mode == "auto":
                 # No key is a normal state: keyword search carries on.
                 return {"mode": mode, "status": "disabled", "entries": 0,

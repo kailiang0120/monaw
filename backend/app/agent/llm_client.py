@@ -11,9 +11,7 @@ import asyncio
 import base64
 import json
 import logging
-import mimetypes
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 from app.agent.harness.tool_protocol import ToolCallResult
@@ -21,8 +19,9 @@ from app.agent import llm_provider_requests as provider_requests
 from app.agent import llm_provider_responses as provider_responses
 from app.agent.llm_provider_adapters import create_llm_provider_adapter
 from app.agent.observability.recorder import UsageStats
+from app.agent.model_registry import requested_model
 from app.agent.model_usage import current_model_budget, current_output_limit, estimate_request_tokens, estimated_usage, settle_estimated_usage
-from app.agent.model_capabilities import resolve_model_capabilities
+from app.agent.model_capabilities import output_allowance, resolve_model_capabilities
 from app.agent.action_security.sensitive_data import redact_tool_output
 
 logger = logging.getLogger(__name__)
@@ -79,7 +78,7 @@ def _stateless_input(items: list[dict]) -> list[dict]:
     for item in items:
         if item.get("type") == "reasoning" and not item.get("encrypted_content"):
             continue
-        if item.get("type") in {"reasoning", "function_call"}:
+        if item.get("type") in {"reasoning", "function_call", "message"}:
             item = {key: value for key, value in item.items() if key not in {"id", "status"}}
         result.append(item)
     return result
@@ -170,7 +169,7 @@ def build_tool_result_message(result: ToolCallResult, *, provider: str = "") -> 
     # Tool output is model-visible, so sanitize it before it enters provider
     # history (including the complete browser page list returned by new_page).
     safe_output = str(redact_tool_output(result.output))
-    if str(provider or "").lower() in {"openai", "codex"}:
+    if str(provider or "").lower() in {"openai", "codex", "local"}:
         return {
             "type": "function_call_output",
             "call_id": result.call_id,
@@ -207,29 +206,7 @@ def _model_supports_vision(provider: str, model_name: str) -> bool:
 
 
 def _image_payloads_for_message(msg: dict, include_images: bool) -> list[dict]:
-    if not include_images:
-        return []
-    raw_images = msg.get("images") or []
-    if not isinstance(raw_images, list):
-        return []
-
-    payloads: list[dict] = []
-    for image in raw_images:
-        if not isinstance(image, dict):
-            continue
-        path = str(image.get("path") or "").strip()
-        if not path:
-            continue
-        try:
-            data = Path(path).read_bytes()
-        except OSError:
-            logger.warning("Skipping missing image attachment: %s", path)
-            continue
-        mime_type = str(image.get("mime_type") or "").strip()
-        if not mime_type:
-            mime_type = mimetypes.guess_type(path)[0] or "image/png"
-        payloads.append({"path": path, "mime_type": mime_type, "data": data})
-    return payloads
+    return provider_requests.image_payloads_for_message(msg, include_images)
 
 
 def _normalise_messages_for_gemini(
@@ -347,16 +324,29 @@ class LLMClient:
         api_key: str,
         *,
         base_url: str = "",
+        local_service: Any = None,
         reasoning_effort: str = "medium",
+        local_options: Any = None,
+        local_silence_seconds: float = 600.0,
     ) -> None:
         self.provider = provider.lower()
-        self.model_name = model_name
+        self.model_name = requested_model(self.provider, model_name)
         self.api_key = api_key
         self.base_url = base_url.strip()
         self.reasoning_effort = reasoning_effort
         self._openai_client = None
         self._genai_client = None
         self._supports_vision = _model_supports_vision(self.provider, self.model_name)
+        self._supports_tools = True
+        if self.provider == "local":
+            from app.agent.local_models import known_profile, normalize_base_url
+
+            self.base_url = normalize_base_url(self.base_url or getattr(local_service, "base_url", ""))
+            self.local_service_id = str(getattr(local_service, "id", "") or "")
+            self._local_options = local_options or getattr(local_service, "options", {}).get(self.model_name)
+            self.local_silence_seconds = local_silence_seconds
+            self._local_service_error = getattr(local_service, "error", None)
+            self._apply_local_profile(known_profile(self.base_url, self.model_name, self.local_service_id))
 
         from app.agent.model_registry import initialize_provider_client
 
@@ -373,6 +363,48 @@ class LLMClient:
     @property
     def supports_vision(self) -> bool:
         return self._supports_vision
+
+    @property
+    def supports_tools(self) -> bool:
+        return self._supports_tools
+
+    def _apply_local_profile(self, profile: Any) -> None:
+        """Use only what the server reports or the user chose for this model."""
+        from app.agent.local_models import resolve_capabilities
+
+        capabilities = resolve_capabilities(profile, self._local_options)
+        self._supports_tools = capabilities.tools
+        self._supports_vision = capabilities.vision
+        self.context_token_limit = capabilities.context_tokens
+        self.context_known = capabilities.context_known
+        self.chosen_tool_mode = capabilities.chosen_mode
+        # A short context must still have room to write a file change after reading.
+        self.reply_reserve_tokens = (
+            min(4_096, capabilities.context_tokens // 4) if capabilities.chosen_mode == "essential" else 0
+        )
+
+    def require_local_service(self) -> None:
+        """Send nothing for a selection whose server was removed from Settings."""
+        if self._local_service_error is not None:
+            raise type(self._local_service_error)(str(self._local_service_error), self._local_service_error.reason_code)
+
+    def local_status(self) -> tuple[Any, str]:
+        """What screens show about a local model: its last report, and the tools chats use."""
+        from app.agent.local_models import known_profile, resolve_capabilities
+
+        profile = known_profile(self.base_url, self.model_name, self.local_service_id)
+        return profile, resolve_capabilities(profile, self._local_options).tool_mode
+
+    async def prepare(self, *, load: bool = True) -> None:
+        """Check a local server and its model before a turn; other providers need nothing."""
+        if self.provider != "local":
+            return
+        from app.agent.local_models import inspect_model
+
+        self.require_local_service()
+        self._apply_local_profile(await inspect_model(
+            self.base_url, self.model_name, self.api_key, service_id=self.local_service_id, load=load,
+        ))
 
     # ------------------------------------------------------------------
     # Public interface
@@ -391,7 +423,7 @@ class LLMClient:
         streamed_tokens = 0
         budget = current_model_budget.get()
         input_estimate = estimate_request_tokens(self, messages, tools, system_prompt) if budget is not None else 0
-        capabilities = await resolve_model_capabilities(self) if budget is not None and budget.limit else None
+        capabilities = await resolve_model_capabilities(self) if budget is not None and (budget.limit or self.provider == "local") else None
 
         async def emit_answer(delta: str) -> None:
             """Record visible output before forwarding an answer delta."""
@@ -415,9 +447,13 @@ class LLMClient:
             if reasoning_callback is not None:
                 kwargs["reasoning_callback"] = emit_reasoning
             reservation, output_limit = budget.reserve(
-                input_estimate, output_cap=capabilities.output_allowance if capabilities is not None else 16_384,
+                input_estimate,
+                output_cap=output_allowance(self, capabilities, input_estimate) if capabilities is not None else 16_384,
                 minimum_output=capabilities.minimum_output if capabilities is not None else 16,
             ) if budget is not None else (0, None)
+            if output_limit is None and capabilities is not None:
+                # A local reply still has to fit the loaded context when the task has no token limit.
+                output_limit = output_allowance(self, capabilities, input_estimate)
             output_token = current_output_limit.set(
                 output_limit if capabilities is None or capabilities.output_parameter is not None else None
             )
@@ -431,10 +467,12 @@ class LLMClient:
                 return response
             except Exception as exc:
                 if emitted:
-                    raise ResponseInterruptedError(
+                    message = (
                         "The model response was interrupted after streaming began. "
                         "Partial output was preserved; continue to request a new response."
-                    ) from exc
+                    )
+                    # A local server's problem is the user's to fix, so keep its explanation.
+                    raise ResponseInterruptedError(f"{message} {exc}" if self.provider == "local" else message) from exc
                 raise
             finally:
                 current_output_limit.reset(output_token)
@@ -501,6 +539,7 @@ class LLMClient:
             reasoning_effort="max" if self.reasoning_effort == "ultra" else self.reasoning_effort,
             include_images=self._supports_vision,
             tool_choice=tool_choice,
+            prompt_in_input=False,  # Not documented for the account route, so it keeps instructions.
         )
         kwargs["store"] = False
         # This account endpoint does not accept the API's output-limit field.
@@ -535,6 +574,12 @@ class LLMClient:
                     # Renew once before asking the user to sign in again.
                     continue
                 mapped = plan_error_from_response(exc.status_code, code, message, str(error.get("param") or ""))
+                if mapped is None:
+                    raise
+                raise mapped from exc
+            except openai.APIError as exc:
+                # The SDK raises this for an error event in the middle of a stream.
+                mapped = plan_error_from_response(0, str(exc.code or ""), exc.message, str(exc.param or ""))
                 if mapped is None:
                     raise
                 raise mapped from exc
@@ -785,6 +830,12 @@ class LLMClient:
                 item = _obj_get(event, "item", None)
                 if item is not None:
                     completed_items.append(item)
+            elif event_type == "error":
+                raise ResponseFailedError(
+                    str(_obj_get(event, "message", "") or "OpenAI response failed."),
+                    code=str(_obj_get(event, "code", "") or ""),
+                    param=str(_obj_get(event, "param", "") or ""),
+                )
             elif event_type in {"response.completed", "response.incomplete", "response.failed"}:
                 final_response = _obj_get(event, "response", None)
 

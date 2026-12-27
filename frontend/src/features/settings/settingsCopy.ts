@@ -16,6 +16,11 @@ export interface SettingsPageCopy {
 }
 
 export const PAGE_COPY = {
+  appearance: {
+    label: 'Appearance',
+    blurb: 'Set the theme, the ink palette, and what closing the window does.',
+    keywords: 'theme dark light system color palette ink living-ink appearance style window close quit minimize tray',
+  },
   about: {
     label: 'About',
     blurb: 'See the installed version and check for updates.',
@@ -23,13 +28,13 @@ export const PAGE_COPY = {
   },
   model: {
     label: 'Model',
-    blurb: 'Configure voice input and how much a message may use.',
-    keywords: 'speech voice whisper transcription token limit usage budget cost spend',
+    blurb: 'Choose the default model and set up voice input.',
+    keywords: 'speech voice whisper transcription default model',
   },
   apiKeys: {
     label: 'Connections',
-    blurb: 'Connect a ChatGPT account or save API keys and tokens for outside services.',
-    keywords: 'api key token secret credential openai google tavily keenable telegram search',
+    blurb: 'Connect a ChatGPT account, local models, or API keys and tokens for outside services.',
+    keywords: 'api key token secret credential openai google tavily keenable telegram search local model ollama lm studio llama.cpp offline endpoint server',
   },
   identity: {
     label: 'Identity',
@@ -78,17 +83,21 @@ export type SettingsPageId = keyof typeof PAGE_COPY
 /* ------------------------------------------------------------------ model --- */
 
 export const MODEL_COPY = {
-  provider: 'Choose OpenAI account, OpenAI API, or Google. Connect the selected provider under Connections.',
+  provider: 'Choose OpenAI account, OpenAI API, Google, or a local model. Connect the selected provider under Connections.',
   model: 'Bigger models reason better and cost more per message. Smaller "mini"/"flash" models are faster and cheaper.',
   reasoningEffort: 'How long the model is allowed to think before it answers. Higher settings give better results on hard problems but are slower and cost more.',
   vision: 'Screenshots and image attachments go straight to the model you picked above, which reads them natively. No separate vision model is needed.',
-  customModels: 'Add models by name, separated by commas, to choose them next to the built-in ones. A name the provider does not offer fails when you send a message.',
-  speechProvider: 'Recordings are sent to the chosen provider using your API key. Automatic follows your chat model, then uses whichever key you have saved.',
+  customModels: 'Add models by name, separated by commas, to choose them next to the built-in ones. Sol, Terra, Luna and Astra move to each new version when Monaw is updated; to stay on one version, add its name, such as gpt-6.1-sol. A name the provider does not offer fails when you send a message.',
+  speechProvider: 'Recordings are sent to the chosen provider using your API key. Automatic follows your chat model, then uses whichever key you have saved. With a local chat model, Automatic never uses a cloud provider.',
   runtimeLimits: 'Safety brakes for a single request. If the agent gets stuck in a loop, these stop it instead of letting it run forever.',
   maxIterations: 'How many model steps the agent may take while answering one chat message. 0 is no limit. Scheduled and Telegram runs stop at 200.',
   maxTurnSeconds: 'The wall-clock budget for answering one message, across all tool calls.',
   maxLlmCallSeconds: 'How long to wait for a single reply from the model before giving up.',
-  tokenLimit: 'Model tokens one message may use, counting everything sent to and from the model. You get a notice at 80%; at the limit the task pauses, and you can say "continue" to go on. Providers that report no usage are not limited.',
+} as const
+
+export const LOCAL_MODEL_COPY = {
+  description: 'Use models from servers you run yourself: Ollama, LM Studio, llama.cpp, or anything with an OpenAI-compatible API.',
+  footnote: 'Start the server yourself. Monaw never starts, stops, or downloads models, and never switches to a cloud model when a server is unavailable.',
 } as const
 
 /* --------------------------------------------------------------- identity --- */
@@ -199,8 +208,8 @@ export const SANDBOX_COPY = {
   network: 'Applies to Docker containers. Host commands use your machine’s network.',
   networkHelp: {
     deny: 'Docker containers cannot access the network. Host commands are not isolated.',
-    allow_with_approval: 'Allows container network when the command is permitted by your approval mode.',
-    allow: 'Docker containers can access the network.',
+    allow_with_approval: 'Docker containers can access the network. Your approval mode still decides which commands run.',
+    allow: 'Docker containers can access the network. Your approval mode still decides which commands run.',
   },
   writeStrategy: 'Applies to Docker workspace files. Host commands write directly to your files.',
   writeStrategyHelp: {

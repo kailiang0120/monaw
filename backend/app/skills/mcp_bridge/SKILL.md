@@ -18,6 +18,10 @@ Third-party MCP tools require user approval by default, including tools that loo
 
 Supported transports:
 - `stdio`: local command, args, env, and cwd.
-- `streamable_http`: MCP URL plus optional static headers.
+- `streamable_http`: MCP URL plus optional headers.
+
+Secrets for either transport belong in Settings -> Tools -> MCP -> Advanced -> Encrypted credentials. Never ask for one in chat.
+
+Connected apps such as GitHub or Outlook are not MCP servers. Their tools (`connector__<app>__<action>`) are hidden until needed: load them with `tool_search` and the app's name. The user connects apps in Settings -> Tools -> Connectors.
 
 Do not assume OAuth, persisted per-tool approval memories, resources, or prompts are available through this bridge.

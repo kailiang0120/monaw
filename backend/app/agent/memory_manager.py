@@ -23,17 +23,20 @@ from app.agent.context_usage import (
     DEFAULT_CONTEXT_TOKEN_LIMIT,
     build_context_usage_report,
     count_text_tokens,
+    estimate_message_tokens,
     model_compaction_threshold,
     model_context_token_limit,
 )
 from app.agent.state import ConversationState, TaskState
 from app.agent.llm_client import LLMClient
+from app.agent.local_models import LocalModelError
 from app.agent.database import get_db
 from app.agent.runtime_paths import RUNTIME_DIR
-from app.agent.response_attachments import resolve_attachment_record, revalidate_attachment_path
+from app.agent.upload_files import delete_conversation
+from app.agent.response_attachments import SCREEN_SNAPSHOT, resolve_attachment_record, revalidate_attachment_path
 from app.agent.run_context import current_control_session_id, current_principal_id
 from app.agent.harness.context_protection import protected_failure_ranges
-from app.agent.harness.context_budget import ContextBudgetExceeded, input_budget
+from app.agent.harness.context_budget import ContextBudgetExceeded, input_budget, required_context
 
 _RUNTIME_DIR = RUNTIME_DIR
 _CONVERSATIONS_DIR = _RUNTIME_DIR / "conversations"
@@ -84,8 +87,8 @@ def create_conversation_file(conversation_id: str, title: str, workspace_dir: st
 
 
 def delete_conversation_file(conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
-    """Delete a conversation. Returns True if it existed."""
-    return get_db().delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
+    """Delete a conversation and its uploaded files. Returns True if it existed."""
+    return delete_conversation(get_db(), conversation_id, discard_stopped_runs=discard_stopped_runs)
 
 
 # ── MemoryManager ─────────────────────────────────────────────────────────────
@@ -125,6 +128,8 @@ class MemoryManager:
             )
             if record is None or not record.mime_type.startswith("image/"):
                 continue
+            if record.kind == SCREEN_SNAPSHOT or reference.get("kind") == SCREEN_SNAPSHOT:
+                continue  # Shared with its own message only.
             path = revalidate_attachment_path(record.path)
             if path is not None:
                 images.append({"path": str(path), "mime_type": record.mime_type})
@@ -366,6 +371,45 @@ class MemoryManager:
                 )
         return "\n\n".join(parts).strip()
 
+    @staticmethod
+    def _compaction_prompt(summary: str, transcript: str) -> str:
+        parts = [MANUAL_COMPACT_PROMPT]
+        if summary:
+            parts.extend(["", "Existing compacted context to merge and update:", summary])
+        parts.extend(["", "Conversation segment to compact:", transcript])
+        return "\n".join(parts).strip()
+
+    def _part_that_fits(self, summary: str, transcript: str) -> tuple[str, str]:
+        """Split off what one request can hold. A local server may silently drop the start of a longer one."""
+        if getattr(self.llm_client, "provider", "") != "local":
+            return transcript, ""
+        fixed = f"{MANUAL_COMPACT_SYSTEM_PROMPT}\n{self._compaction_prompt(summary, '')}"
+        room = input_budget(self.llm_client) - count_text_tokens(fixed, llm_client=self.llm_client)
+        if room < 256:
+            raise LocalModelError(
+                "This model's context is too small to summarize this chat. Choose a model with more context, "
+                "or start a new conversation.", "local_context_exceeded",
+            )
+        part = transcript[:room * CHARS_PER_TOKEN]
+        while (used := count_text_tokens(part, llm_client=self.llm_client)) > room:
+            part = part[:len(part) * room * 9 // (used * 10)]
+        if len(part) < len(transcript):
+            # Prefer to end between messages or lines.
+            cut = max(part.rfind("\n\n"), part.rfind("\n"), 0)
+            part = part[:cut] if cut > len(part) // 2 else part
+        return part, transcript[len(part):]
+
+    async def _summarize_transcript(self, summary: str, transcript: str) -> str:
+        """Merge the whole transcript into the summary, or return "" and change nothing."""
+        while True:
+            part, transcript = self._part_that_fits(summary, transcript)
+            summary = self._cap_summary(await self.llm_client.chat(
+                messages=[{"role": "user", "content": self._compaction_prompt(summary, part)}],
+                system_prompt=MANUAL_COMPACT_SYSTEM_PROMPT,
+            ))
+            if not summary or not transcript.strip():
+                return summary
+
     async def compact_conversation(self, conversation_id: str) -> dict:
         """Create a durable /compact checkpoint for future turns."""
         self.get_or_create(conversation_id)
@@ -406,15 +450,6 @@ class MemoryManager:
             }
 
         transcript = self._format_messages_for_compaction(messages)
-        prompt_parts = [MANUAL_COMPACT_PROMPT]
-        if existing_summary:
-            prompt_parts.extend([
-                "",
-                "Existing compacted context to merge and update:",
-                existing_summary,
-            ])
-        prompt_parts.extend(["", "Conversation segment to compact:", transcript])
-        prompt = "\n".join(prompt_parts).strip()
         tokens_before = count_text_tokens(
             "\n\n".join(
                 part
@@ -424,13 +459,12 @@ class MemoryManager:
             llm_client=self.llm_client,
         )
 
+        error = ""
         try:
-            summary = await self.llm_client.chat(
-                messages=[{"role": "user", "content": prompt}],
-                system_prompt=MANUAL_COMPACT_SYSTEM_PROMPT,
-            )
-            summary = self._cap_summary(str(summary or ""))
+            summary = await self._summarize_transcript(existing_summary, transcript)
         except Exception as exc:
+            # A local server's problem is the user's to fix, so its explanation is passed on.
+            error = str(exc) if isinstance(exc, LocalModelError) else ""
             logger.warning("/compact summarization failed; leaving history unchanged: %s", exc)
             summary = ""
         if not summary:
@@ -442,6 +476,7 @@ class MemoryManager:
                 "source_message_id": previous_source_id,
                 "tokens_before": tokens_before,
                 "tokens_after": tokens_after,
+                "error": error,
             }
 
         source_message_id = int(messages[-1].get("id") or previous_source_id)
@@ -527,6 +562,7 @@ class MemoryManager:
         provider_history: dict | None = None,
         turn_id: str | None = None,
         persist_user_message: bool = True,
+        notice: str = "",
         task_progress=None,
         before_commit=None,
     ) -> list[int]:
@@ -557,6 +593,7 @@ class MemoryManager:
             "role": "assistant", "content": assistant_message, "thinking": thinking, "status": status,
             "response_duration_ms": response_duration_ms, "attachments": response_attachments,
             "tool_calls": tool_calls[tool_calls_saved:],
+            "notice": notice,
             "provider_history": prepare_provider_history(provider_history, [
                 (user_message, user_attachments or []),
                 *[(text, steering_attachments[index] if steering_attachments and index < len(steering_attachments) else [])
@@ -672,7 +709,7 @@ class MemoryManager:
     def delete(self, conversation_id: str, *, discard_stopped_runs: bool = False) -> bool:
         """Delete conversation from memory and database."""
         found_memory = conversation_id in self._active_states
-        found_db = self._db.delete_conversation(conversation_id, discard_stopped_runs=discard_stopped_runs)
+        found_db = delete_conversation(self._db, conversation_id, discard_stopped_runs=discard_stopped_runs)
         if found_memory:
             del self._active_states[conversation_id]
         return found_memory or found_db
@@ -810,7 +847,13 @@ class MemoryManager:
             conversation_id, system_prompt, tools=tools,
             current_user_message=current_user_message,
         )
-        if used > input_budget(self.llm_client):
+        budget = input_budget(self.llm_client)
+        if used > budget:
+            # The live request can still shorten or summarize the steps that worked.
+            restored = self.build_llm_messages(conversation_id)
+            used -= estimate_message_tokens(restored, llm_client=self.llm_client)
+            used += estimate_message_tokens(required_context(restored), llm_client=self.llm_client)
+        if used > budget:
             raise ContextBudgetExceeded(
                 "Paused: the complete saved conversation and task instructions exceed the context budget. "
                 "Compaction could not fit them safely; use a larger-context model or reduce selected tools, "

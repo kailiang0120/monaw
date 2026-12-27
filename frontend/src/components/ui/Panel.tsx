@@ -9,19 +9,8 @@ import {
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, FolderOpen, Info, Search, type LucideIcon } from 'lucide-react'
+import { Icon, type IconName } from './Icon'
 import { getThemePortalContainer } from '../../lib/portal'
-
-/**
- * Building blocks for configuration surfaces — the settings modal and the
- * scheduled-task dialog.
- *
- * Controls pair a short label with a brief summary. Longer explanations can
- * live behind an info button to keep the configuration surface compact.
- *
- * Styling lives in styles/settings.css and reads the theme tokens, so these
- * components carry no per-theme logic.
- */
 
 /** Descriptions longer than this sit behind an info button instead of under the label. */
 const INLINE_DESCRIPTION_MAX = 90
@@ -100,21 +89,20 @@ function RowText({ label, description, heading, keepVisible, descriptionInInfo }
   label?: string
   description?: string
   heading?: boolean
-  /** The description is a live status, not help text, so it always shows. */
   keepVisible?: boolean
   descriptionInInfo?: boolean
 }) {
   const behindInfo = Boolean(label && description && !keepVisible && (descriptionInInfo || description.length > INLINE_DESCRIPTION_MAX))
   const Label = heading ? 'h4' : 'p'
   return (
-    <div className="min-w-0">
+    <div className="ui-min-w-0">
       {label && (
-        <div className="flex items-center gap-1">
+        <div className="ui-flex ui-center ui-gap-1">
           <Label className="st-label">{label}</Label>
           {behindInfo && <InfoTip label={`About ${label}`} description={description!} inline />}
         </div>
       )}
-      {description && !behindInfo && <p className="st-desc mt-1">{description}</p>}
+      {description && !behindInfo && <p className="st-desc ui-mt-1">{description}</p>}
     </div>
   )
 }
@@ -143,13 +131,13 @@ export function SettingsCard({
   return (
     <section ref={cardRef} aria-labelledby={ariaLabelledBy} className="st-card">
       {header ? (
-        <header className="st-card-head flex flex-wrap items-start justify-between gap-3">
+        <header className="st-card-head ui-wrap ui-start">
           {header}
         </header>
       ) : (title || action) && (
-        <header className="st-card-head flex items-center justify-between gap-4">
+        <header className="st-card-head">
           <RowText label={title} description={description} heading />
-          {action && <div className="shrink-0">{action}</div>}
+          {action && <div className="ui-shrink-0">{action}</div>}
         </header>
       )}
       <div>{children}</div>
@@ -170,11 +158,8 @@ export function SettingRow({
   label: string
   description?: string
   children: ReactNode
-  /** Give the control more room, for wide inputs like paths. */
   wide?: boolean
-  /** The description reports state, so it stays visible however long it is. */
   statusDescription?: boolean
-  /** Put explanatory copy in the info button even when it is short. */
   descriptionInInfo?: boolean
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
@@ -183,7 +168,7 @@ export function SettingRow({
   return (
     <div ref={rowRef} data-row-managed="true" className="st-row">
       <RowText label={label} description={description} keepVisible={statusDescription} descriptionInInfo={descriptionInInfo} />
-      <div className={wide ? 'st-row-control-auto w-1/2 min-w-0' : 'st-row-control'}>{children}</div>
+      <div className={wide ? 'st-row-control-wide' : 'st-row-control'}>{children}</div>
     </div>
   )
 }
@@ -202,22 +187,16 @@ export function StackedRow({
 }) {
   return (
     <div className="st-row-stacked">
-      <div className="mb-2 flex items-center justify-between gap-4">
+      <div className="ui-mb-2 ui-flex ui-center ui-justify-between ui-gap-4">
         <RowText label={label} description={description} />
-        {action && <div className="shrink-0">{action}</div>}
+        {action && <div className="ui-shrink-0">{action}</div>}
       </div>
       {children}
     </div>
   )
 }
 
-/**
- * A real on/off switch.
- *
- * The input stays a native checkbox (visually hidden) so it keeps keyboard
- * behaviour and shows up in the accessibility tree; `aria-label` carries the
- * short name so the surrounding description never muddies the accessible name.
- */
+/** Real on/off switch backed by a native checkbox. */
 export function Switch({
   label,
   checked,
@@ -230,7 +209,7 @@ export function Switch({
   disabled?: boolean
 }) {
   return (
-    <label className="inline-flex items-center">
+    <label className="ui-inline-flex ui-center">
       <input
         type="checkbox"
         className="st-switch-input sr-only"
@@ -297,7 +276,7 @@ export function NumberRow({
   return (
     <div ref={rowRef} data-row-managed="true" className="st-row st-number-row">
       <RowText label={label} description={description} />
-      <div className="st-row-control-auto flex items-center gap-2">
+      <div className="st-row-control-auto ui-flex ui-center ui-gap-2">
         <input
           type="number"
           aria-label={ariaLabel}
@@ -307,21 +286,21 @@ export function NumberRow({
           onChange={(event) => onChange(event.target.value)}
           className="st-input st-input-number"
         />
-        {unit && <span className="st-hint min-w-[10ch] shrink-0 whitespace-nowrap">{unit}</span>}
+        {unit && <span className="st-hint ui-shrink-0 ui-nowrap-text" style={{ minWidth: '10ch' }}>{unit}</span>}
       </div>
     </div>
   )
 }
 
-/** A short highlighted note. Use sparingly — one per card at most. */
+/** A short highlighted note using Living Ink status tones. */
 export function Note({
   tone = 'info',
-  icon: Icon,
+  icon,
   role,
   children,
 }: {
   tone?: 'neutral' | 'info' | 'warn' | 'danger'
-  icon?: LucideIcon
+  icon?: IconName
   role?: 'alert' | 'status'
   children: ReactNode
 }) {
@@ -333,14 +312,14 @@ export function Note({
   }[tone]
 
   return (
-    <div role={role} className={`${toneClass} flex gap-2`}>
-      {Icon && <Icon size={14} className="mt-0.5 shrink-0" aria-hidden="true" />}
-      <div className="min-w-0">{children}</div>
+    <div role={role} className={toneClass}>
+      {icon && <Icon name={icon} size={16} className="ui-shrink-0" style={{ marginTop: 2 }} />}
+      <div className="ui-min-w-0 ui-flex-1">{children}</div>
     </div>
   )
 }
 
-/** A small status chip. */
+/** A small Living Ink status tag. */
 export function Badge({
   tone = 'neutral',
   className = '',
@@ -382,29 +361,25 @@ export function ChoiceCard({
   onSelect: () => void
 }) {
   return (
-    <div className="relative h-full">
+    <div className="ui-relative ui-h-full">
       <button
         type="button"
         aria-label={ariaLabel}
         aria-pressed={selected}
         data-tone={tone}
         onClick={onSelect}
-        className={`st-choice h-full ${description ? 'pr-10' : ''}`}
+        className={`st-choice ${description ? 'st-choice-has-tip' : ''}`}
       >
-        <span className="st-label block">{title}</span>
-        <span className="st-desc mt-1 block">{summary}</span>
-        {hint && <span className="mt-2 block"><Badge tone={tone}>{hint}</Badge></span>}
+        <span className="st-label ui-block">{title}</span>
+        <span className="st-desc ui-mt-1 ui-block">{summary}</span>
+        {hint && <span className="ui-mt-2 ui-block"><Badge tone={tone}>{hint}</Badge></span>}
       </button>
       {description && <InfoTip label={`About ${title}`} description={description} />}
     </div>
   )
 }
 
-/**
- * A help button that shows a longer explanation on hover, focus or click. On a
- * choice card it sits apart so reading the details never selects the choice;
- * `inline` places it next to a row's label instead.
- */
+/** Help icon exception: no border, no fill. Shows tooltip on hover, focus or click. */
 export function InfoTip({ label, description, inline }: { label: string; description: string; inline?: boolean }) {
   const id = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -456,7 +431,7 @@ export function InfoTip({ label, description, inline }: { label: string; descrip
   const container = getThemePortalContainer(triggerRef.current)
   return (
     <span
-      className={inline ? 'inline-flex shrink-0' : 'absolute right-2 top-2'}
+      className={inline ? 'ui-inline-flex ui-shrink-0' : 'st-info-tip-anchor'}
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
@@ -470,7 +445,7 @@ export function InfoTip({ label, description, inline }: { label: string; descrip
         onClick={() => setOpen(true)}
         className={inline ? 'st-info-button st-info-button-inline' : 'st-info-button'}
       >
-        <Info size={14} aria-hidden="true" />
+        <Icon name="info" size={14} />
       </button>
       {open && createPortal(
         <div ref={tooltipRef} id={id} role="tooltip" className="st-info-tip" style={position}>
@@ -486,7 +461,7 @@ export function InfoTip({ label, description, inline }: { label: string; descrip
 export function ReadOnlyValue({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <p className="st-hint mb-1">{label}</p>
+      <p className="st-hint ui-mb-1">{label}</p>
       <p className="st-code">{value || '—'}</p>
     </div>
   )
@@ -503,12 +478,12 @@ export function PageHeader({
   action?: ReactNode
 }) {
   return (
-    <div className={`st-page-header mb-3 flex justify-between gap-4 ${description ? 'items-start' : 'items-center'}`}>
-      <div className="min-w-0">
+    <div className={`st-page-header ui-mb-3 ui-flex ui-justify-between ui-gap-4 ${description ? 'ui-start' : 'ui-center'}`}>
+      <div className="ui-min-w-0">
         <h3 className="st-page-title">{title}</h3>
-        {description && <p className="st-page-desc mt-1.5">{description}</p>}
+        {description && <p className="st-page-desc ui-mt-1">{description}</p>}
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="ui-shrink-0">{action}</div>}
     </div>
   )
 }
@@ -536,12 +511,8 @@ export function SearchInput({
   maxLength?: number
 }) {
   return (
-    <div className={`relative ${className}`.trim()}>
-      <Search
-        size={13}
-        aria-hidden="true"
-        className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-st-text-faint"
-      />
+    <div className={`ui-relative ${className}`.trim()}>
+      <Icon name="search" size={14} className="st-search-icon" />
       <input
         ref={inputRef}
         id={id}
@@ -609,7 +580,7 @@ export function SegmentedControl<T extends string>({
     <div
       role={isTabs ? 'tablist' : 'group'}
       aria-label={ariaLabel}
-      className={`st-segment ${fullWidth ? 'w-full' : ''} ${className}`.trim()}
+      className={`st-segment ${fullWidth ? 'st-segment-full' : ''} ${className}`.trim()}
     >
       {options.map((option, index) => {
         const selected = option.value === value
@@ -628,7 +599,7 @@ export function SegmentedControl<T extends string>({
             tabIndex={isTabs ? (selected ? 0 : -1) : undefined}
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => handleKeyDown(index, event)}
-            className={`st-segment-item ${fullWidth ? 'flex-1' : ''} ${itemClassName}`.trim()}
+            className={`st-segment-item ${fullWidth ? 'ui-flex-1' : ''} ${itemClassName}`.trim()}
           >
             {option.label}
           </button>
@@ -638,7 +609,7 @@ export function SegmentedControl<T extends string>({
   )
 }
 
-/** Accessible `<details>`/`<summary>` disclosure with animated chevron and CSS tokens. */
+/** Accessible `<details>`/`<summary>` disclosure with animated chevron. */
 export function Disclosure({
   summary,
   trailing,
@@ -647,7 +618,7 @@ export function Disclosure({
   className = '',
   summaryClassName = '',
   contentClassName = '',
-  iconSize = 13,
+  iconSize = 14,
   showChevron = true,
 }: {
   summary: ReactNode
@@ -662,22 +633,18 @@ export function Disclosure({
 }) {
   return (
     <details open={defaultOpen} className={`st-disclosure ${className}`.trim()}>
-      <summary className={summaryClassName || 'flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs hover:bg-st-hover'}>
-        <span className="min-w-0 flex-1">{summary}</span>
+      <summary className={summaryClassName || 'st-disclosure-summary'}>
+        <span className="ui-min-w-0 ui-flex-1">{summary}</span>
         {(trailing || showChevron) && (
-          <span className="flex shrink-0 items-center gap-2">
+          <span className="ui-flex ui-shrink-0 ui-center ui-gap-2">
             {trailing}
             {showChevron && (
-              <ChevronDown
-                size={iconSize}
-                className="st-disclosure-chevron shrink-0 text-st-text-faint"
-                aria-hidden="true"
-              />
+              <Icon name="chevron-down" size={iconSize} className="st-disclosure-chevron ui-shrink-0" />
             )}
           </span>
         )}
       </summary>
-      <div className={contentClassName || 'st-divider-t p-3'}>{children}</div>
+      <div className={contentClassName || 'st-divider-t ui-p-3'}>{children}</div>
     </details>
   )
 }
@@ -765,7 +732,7 @@ export function FolderInput({
 
   return (
     <div>
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="ui-flex ui-min-w-0 ui-center ui-gap-2">
         <input
           ref={resolvedInputRef}
           id={id}
@@ -780,7 +747,7 @@ export function FolderInput({
           placeholder={placeholder}
           autoCapitalize={autoCapitalize}
           spellCheck={spellCheck}
-          className={`st-input min-w-0 flex-1 ${mono ? 'font-mono text-xs' : ''}`.trim()}
+          className={`st-input ui-min-w-0 ui-flex-1 ${mono ? 'ui-mono' : ''}`.trim()}
         />
         {canBrowse && (
           <button
@@ -788,15 +755,15 @@ export function FolderInput({
             disabled={disabled || choosing}
             aria-label={browseAriaLabel}
             onClick={() => void handleBrowse()}
-            className="st-btn st-btn-secondary shrink-0"
+            className="st-btn st-btn-secondary ui-shrink-0"
           >
-            <FolderOpen size={14} aria-hidden="true" />
+            <Icon name="folder-open" size={14} />
             {choosing ? 'Choosing…' : browseLabel}
           </button>
         )}
       </div>
       {browseError && (
-        <p role="alert" className="st-desc mt-2 text-st-danger">
+        <p role="alert" className="st-desc ui-mt-2 ui-danger-text">
           {browseError}
         </p>
       )}

@@ -174,7 +174,7 @@ def test_output_cannot_forge_verified_evidence_or_drop_pending_targets(native_co
         None,
     )
     assert evidence["verified_file_change"] is False
-    with pytest.raises(ValueError, match="durable verification"):
+    with pytest.raises(ValueError, match="no proof yet"):
         progress.update([{**step, "status": "done", "evidence_ids": [evidence["id"]]}])
     with pytest.raises(ValueError, match="recorded evidence"):
         progress.update([{**step, "status": "done", "evidence_ids": ["invented"]}])
@@ -183,6 +183,14 @@ def test_output_cannot_forge_verified_evidence_or_drop_pending_targets(native_co
     progress.finish_answer("Which source should be used?")
     assert progress.data["status"] == "waiting_user"
     assert progress.data["steps"][0]["status"] == "pending"
+
+
+def test_looking_at_a_task_before_it_is_planned_is_not_an_error(native_context):
+    progress = TaskProgress(native_context["db"], "chat-native-file-integration", "Continue", str(native_context["root"]))
+    assert progress.update([])["steps"] == []
+    assert progress.data["planned"] is False
+    with pytest.raises(ValueError, match="between 1 and 32"):
+        progress.update([], status="blocked", reason="No access")
 
 
 def test_later_file_changes_invalidate_completion_even_after_evidence_pruning(native_context):
@@ -207,7 +215,7 @@ def test_later_file_changes_invalidate_completion_even_after_evidence_pruning(na
             None,
         )
     assert {first["id"], second["id"]} <= {item["id"] for item in progress.data["evidence"]}
-    with pytest.raises(ValueError, match="durable verification"):
+    with pytest.raises(ValueError, match="no proof yet"):
         progress.update([{"id": "result", "status": "done", "evidence_ids": [first["id"]]}])
     progress.update([{"id": "result", "status": "done", "evidence_ids": [second["id"]]}])
     assert progress.data["status"] == "complete"
@@ -592,3 +600,35 @@ def test_durable_finalization_failure_cannot_leave_a_successful_turn(native_cont
     assert persisted_task == progress.snapshot()
     assert persisted_task["status"] == "working" and persisted_task["steps"][0]["status"] == "pending"
     assert cleared == []
+
+
+def test_marking_the_answer_done_early_does_not_fail_the_plan_update(native_context):
+    """The answer has no evidence before it is delivered, so it waits instead of failing the other outcomes."""
+    progress = TaskProgress(native_context["db"], "chat-native-file-integration", "Explain", str(native_context["root"]))
+    answer = {"id": "deliver", "description": "Explain", "criteria": "Deliver the answer", "kind": "answer"}
+    progress.update([answer])
+    task = progress.update([{"id": "deliver", "status": "done", "evidence_ids": []}])
+    assert task["steps"][0]["status"] == "pending"
+    progress.finish_answer("Here is the explanation.")
+    assert progress.data["steps"][0]["status"] == "done" and progress.data["status"] == "complete"
+
+
+def test_task_updates_reply_with_recent_evidence_and_a_look_lists_all(tmp_path):
+    from app.agent.harness.task_tools import TaskToolRegistry
+
+    db = Database(tmp_path / "ledger.db")
+    db.init_db()
+    db.create_conversation("brief-ledger", "Brief ledger")
+    progress = TaskProgress(db, "brief-ledger", "Check the files", str(tmp_path))
+    step = {"id": "check", "description": "Check", "kind": "general", "criteria": "All checked"}
+    progress.update([step])
+    for index in range(20):
+        progress.data["evidence"].append({"id": f"e{index}", "tool": "fs_read", "status": "ok", "paths": []})
+    task_plan = TaskToolRegistry(ToolRegistry([]), progress).get_tool("task_plan")["callable"]
+
+    updated = json.loads(asyncio.run(task_plan([{"id": "check", "status": "active"}])))["task"]
+    assert [item["id"] for item in updated["evidence"]] == [f"e{index}" for index in range(12, 20)]
+    assert "latest 8 of 20" in updated["evidence_note"]
+    refused = json.loads(asyncio.run(task_plan([{"id": "check", "criteria": "Something else"}])))
+    assert refused["status"] == "error" and len(refused["task"]["evidence"]) == 8
+    assert len(json.loads(asyncio.run(task_plan([])))["task"]["evidence"]) == 20

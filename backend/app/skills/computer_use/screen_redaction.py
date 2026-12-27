@@ -3,12 +3,15 @@
 Screenshots grab raw screen pixels, so anything on top of (or behind) the
 target shows up: a terminal, a password manager, the Monaw window itself. The
 agent is not allowed to interact with those processes, so it must not be able
-to read them through a screenshot either.
+to read them through a screenshot either. The snapshots a user shares from the
+mascot use the same list. It knows windows by their process, so it cannot find
+private content inside an ordinary window such as a web page.
 """
 
 from __future__ import annotations
 
 import ctypes
+import sys
 from pathlib import Path
 
 from app.agent.controller_policy import is_blocked_process_alias
@@ -16,7 +19,10 @@ from app.skills.computer_use.screen_geometry import physical_pixels
 
 # Title fallback for windows whose owning process cannot be inspected
 # (elevated shells surface with an empty process name).
-_BLOCKED_TITLE_PATTERNS = ("command prompt", "powershell", "windows terminal")
+_BLOCKED_TITLE_PATTERNS = (
+    "command prompt", "powershell", "windows terminal",
+    "windows security", "keepass", "1password", "lastpass", "bitwarden", "dashlane",
+)
 _DWMWA_CLOAKED = 14
 
 Rect = tuple[int, int, int, int]  # left, top, right, bottom
@@ -54,11 +60,15 @@ def blocked_window_rects(*, above_hwnd: int = 0) -> list[Rect]:
 
     With ``above_hwnd`` only windows stacked above that window count, because
     the capture is of that window's area and anything below it is hidden.
+    Raises when Windows cannot list its windows: the capture may show a blocked
+    one, so the caller must discard it.
     """
     try:
         import win32gui
         import win32process
     except ImportError:
+        if sys.platform == "win32":
+            raise
         return []
 
     ordered: list[int] = []
@@ -67,10 +77,7 @@ def blocked_window_rects(*, above_hwnd: int = 0) -> list[Rect]:
         ordered.append(int(hwnd))
         return True
 
-    try:
-        win32gui.EnumWindows(_collect, None)  # Z-order, topmost first
-    except Exception:
-        return []
+    win32gui.EnumWindows(_collect, None)  # Z-order, topmost first
 
     rects: list[Rect] = []
     for hwnd in ordered:

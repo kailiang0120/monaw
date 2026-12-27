@@ -1,7 +1,10 @@
+import json
+import re
 from pathlib import Path
 
-from app.agent.skill_loader import SkillSpec
+from app.agent.skill_loader import SKILLS_DIR, SkillSpec, _register_skill_search, load_tools
 from app.agent.skill_prompt import build_skill_prompt
+from app.agent.tool_registry import ToolRegistry
 
 
 def _skill_body(folder: str) -> str:
@@ -71,3 +74,71 @@ def test_build_skill_prompt_instructs_computer_functions_flow():
     assert "Prefer `invoke`, `set_value` or `select_option`" in prompt
     assert "verification.verified=true" in prompt
     assert "window-relative coordinates" in prompt
+
+
+def _user_skill(name: str, description: str, **extra) -> SkillSpec:
+    return SkillSpec(slug=name, name=name, description=description, version="1.0.0", body=f"{name} steps", path=Path("user-skills") / name, **extra)
+
+
+def test_only_built_in_and_always_on_skills_put_their_instructions_in_every_request():
+    built_in = SkillSpec(slug="core", name="core", description="Core", version="1.0.0", body="core steps", path=SKILLS_DIR / "core", always=True)
+    prompt = build_skill_prompt([built_in, _user_skill("house-rules", "Rules", always=True), _user_skill("slides", "Make slides. " * 100)])
+
+    assert "core steps" in prompt and "house-rules steps" in prompt
+    assert "slides steps" not in prompt and "- `slides`: Make slides." in prompt
+    assert "`skill_search`" in prompt
+    assert len(prompt) - len(build_skill_prompt([built_in, _user_skill("house-rules", "Rules", always=True)])) < 1_000
+    assert "skill_search" not in build_skill_prompt([built_in])
+
+
+def test_skill_search_loads_the_best_match_and_names_the_others():
+    registry = ToolRegistry()
+    _register_skill_search(registry, [
+        _user_skill("slides", "Make a slide deck or presentation."),
+        _user_skill("living-ink", "Style a page, form or dashboard."),
+        _user_skill("report", "Write a report about a dashboard."),
+    ])
+    search = registry.get_tool("skill_search")["callable"]
+
+    assert json.loads(search("living-ink"))["skill"]["instructions"] == "living-ink steps"
+    assert json.loads(search("make a presentation for me"))["skill"]["name"] == "slides"
+    found = json.loads(search("dashboard"))
+    assert {found["skill"]["name"], found["other_matches"][0]["name"]} == {"living-ink", "report"}
+    missing = json.loads(search("the"))
+    assert missing["skill"] is None and missing["available_skills"] == ["slides", "living-ink", "report"]
+
+
+def test_skill_search_is_absent_when_no_skill_needs_it():
+    registry = ToolRegistry()
+    _register_skill_search(registry, [_user_skill("house-rules", "Rules", always=True)])
+    assert registry.get_tool("skill_search") is None
+
+
+def test_built_in_skills_only_name_tools_that_exist():
+    from app.agent.settings_store import AgentSettings, build_runtime_namespace
+    from app.config import settings
+
+    skills, registry = load_tools(build_runtime_namespace(settings, AgentSettings()))
+    names = {tool["name"] for tool in registry.get_all_tools()}
+    prefixes = ("fs_", "exec_", "mcp_", "memory_", "scheduled_task_", "computer_functions_", "browser_", "skill_", "explorer_", "system_", "tool_")
+    text = "\n".join(_skill_body(skill.path.name) for skill in skills if skill.path.parent == SKILLS_DIR)
+    mentioned = {name for name in re.findall(r"`([a-z][\w-]+)`", text) if name.startswith(prefixes)}
+    mentioned -= {"mcp_timeout", "tool_timeout"}  # error codes
+    # Registered only when the user has skills of their own / a search key.
+    assert mentioned - names <= {"skill_search", "web_search"} | {name for name in mentioned if name.startswith("mcp__chrome-devtools__")}
+
+
+def test_switched_off_skills_are_named_but_cannot_be_loaded(tmp_path):
+    off = SkillSpec(slug="ink", name="ink", description="Design " + "x" * 400, version="1.0.0", body="Secret steps", path=tmp_path)
+    prompt = build_skill_prompt([], set(), [off])
+    assert "### Switched-off skills" in prompt and "- `ink`: Design" in prompt
+    assert "Secret steps" not in prompt and "x" * 200 not in prompt
+    assert "Switched-off" not in build_skill_prompt([], set())
+
+
+def test_every_built_in_tool_has_words_in_the_chat():
+    names = (Path(__file__).parents[4] / "frontend" / "src" / "lib" / "toolNames.ts").read_text(encoding="utf-8")
+    _skills, registry = load_tools(None, skills_dir=SKILLS_DIR)
+    missing = [tool["name"] for tool in registry.get_all_tools(visible_only=True)
+               if not tool["name"].startswith("mcp__") and f"  {tool['name']}: [" not in names]
+    assert missing == []

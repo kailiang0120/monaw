@@ -1,10 +1,11 @@
-import { Mic } from 'lucide-react'
+import { isLocalProvider } from '../../../lib/modelSelection'
+import { Icon } from '../../../components/ui/Icon'
 import { Dropdown } from '../../../components/Dropdown'
 import { ModelPicker } from '../../../components/ModelPicker'
 import { Badge, PageHeader, SettingRow, SettingsCard } from '../../../components/ui/Panel'
 import { refreshModelCatalog } from '../../../hooks/useModelCatalog'
 import type { AgentSettings, ModelOptions } from '../../../lib/api/types'
-import { activeKeyProvider, formatTokenLimit, TOKEN_LIMIT_OPTIONS } from '../settingsConfig'
+import { activeKeyProvider } from '../settingsConfig'
 import { MODEL_COPY, PAGE_COPY } from '../settingsCopy'
 
 export function ModelSettingsTab({
@@ -31,14 +32,16 @@ export function ModelSettingsTab({
     ? 'Save an OpenAI API key in Connections.'
     : draft.speech_to_text.provider === 'gemini'
       ? 'Save a Google API key in Connections.'
-      : 'Save an OpenAI or Google API key in Connections.'
+      : isLocalProvider(draft.llm.provider)
+        ? 'Automatic keeps recordings off cloud services while your chat model is local. Choose OpenAI or Google to use voice input.'
+        : 'Save an OpenAI or Google API key in Connections.'
 
   return (
     <>
       <PageHeader title={PAGE_COPY.model.label} />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard>
-          <div className="p-4">
+          <div className="ui-p-4">
             <ModelPicker
               label="Default model"
               value={draft.llm}
@@ -57,7 +60,8 @@ export function ModelSettingsTab({
           title="Voice input"
           action={
             <Badge tone={speechProvider ? 'ok' : 'warn'}>
-              {speechProvider ? `Using ${speechProviderName}` : 'Key needed'}
+              {speechProvider ? `Using ${speechProviderName}`
+                : draft.speech_to_text.provider === 'auto' && isLocalProvider(draft.llm.provider) ? 'Off' : 'Key needed'}
             </Badge>
           }
         >
@@ -77,35 +81,16 @@ export function ModelSettingsTab({
             />
           </SettingRow>
           <div className="st-row">
-            <div className="min-w-0">
-              <p className="st-label flex items-center gap-2">
-                <Mic size={13} style={{ color: 'var(--st-accent-text)' }} />
+            <div className="ui-min-w-0">
+              <p className="st-label ui-flex ui-center ui-gap-2">
+                <Icon name="microphone" size={14} className="ui-accent-text" />
                 {speechProvider ? `${speechProviderName} transcription` : 'Voice input is off'}
               </p>
-              <p className="st-desc mt-1">
+              <p className="st-desc ui-mt-1">
                 {speechProvider ? `Uses your saved ${speechProviderName} API key.` : speechKeyNeeded}
               </p>
             </div>
           </div>
-        </SettingsCard>
-
-        <SettingsCard title="Usage limit">
-          <SettingRow label="Tokens per message" description={MODEL_COPY.tokenLimit}>
-            <Dropdown<string>
-              ariaLabel="Tokens per message"
-              value={String(draft.llm.max_tokens_per_turn)}
-              options={[
-                ...(TOKEN_LIMIT_OPTIONS.includes(draft.llm.max_tokens_per_turn)
-                  ? []
-                  : [draft.llm.max_tokens_per_turn]),
-                ...TOKEN_LIMIT_OPTIONS,
-              ].map((limit) => ({ value: String(limit), label: formatTokenLimit(limit) }))}
-              onChange={(limit) => onUpdateDraft((current) => ({
-                ...current,
-                llm: { ...current.llm, max_tokens_per_turn: Number(limit) },
-              }))}
-            />
-          </SettingRow>
         </SettingsCard>
       </div>
     </>

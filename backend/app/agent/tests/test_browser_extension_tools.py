@@ -438,8 +438,8 @@ def test_new_page_can_opt_out_of_phantom_window():
 def test_close_page_refuses_the_last_page():
     tools, chrome = _tools()
     _run(tools, "list_pages")
-    output = _run(tools, "close_page", pageId=1)
-    assert output.lines[0].startswith("The last open page cannot be closed")
+    with pytest.raises(ToolError, match="The last open page cannot be closed"):
+        _run(tools, "close_page", pageId=1)
     assert not any(method == "tabs.close" for method, _ in chrome.calls)
 
 
@@ -636,3 +636,277 @@ def test_settle_stops_when_an_in_page_navigation_finishes():
         return loop.time() - started
 
     assert asyncio.run(scenario()) < 1.0
+
+
+def _inputs(chrome):
+    return [(args["type"], args.get("key") or args.get("button"), args.get("x")) for method, args in chrome.calls
+            if method in {"Input.dispatchKeyEvent", "Input.dispatchMouseEvent"} and args["type"] != "mouseMoved"]
+
+
+async def _authorized(tools, name, action_id="action", **arguments):
+    context = (await tools.call("__monaw_action_context", {"tool_name": name, "arguments": arguments})
+               ).structured_content["browser_action_context"]
+    return await tools.call(name, {**arguments, "__monaw_authorization": {**context, "action_id": action_id}}, call_id=action_id)
+
+
+class _ChangesOnPress(FakeChrome):
+    """The page reacts to the first press by moving focus or removing the target."""
+
+    pressed = False
+
+    async def request(self, method, params=None, **kwargs):
+        if method == "cdp" and params["method"] == "Runtime.callFunctionOn" and self.pressed:
+            function = params["params"]["functionDeclaration"]
+            if "el.ownerDocument.activeElement === el" in function:
+                return {"result": {"value": False}}
+            if function == _TARGET_FACTS:
+                return {"result": {"value": {"attached": False}}}
+        if method == "cdp" and params["method"] == "Runtime.evaluate" and params["params"]["expression"] == "document.activeElement":
+            return {"result": {"objectId": "obj-13"}}
+        if method == "cdp" and params["method"] == "DOM.describeNode":
+            return {"node": {"backendNodeId": 13}}
+        if method == "cdp" and params["method"] == "DOM.getContentQuads" and params["params"]["backendNodeId"] == 13:
+            return {"quads": [[210, 20, 310, 20, 310, 60, 210, 60]]}
+        result = await super().request(method, params, **kwargs)
+        if method == "cdp" and params["params"].get("type") in {"rawKeyDown", "keyDown", "mousePressed"}:
+            self.pressed = True
+        return result
+
+
+@pytest.mark.parametrize("name,arguments,expected", [
+    ("press_key", {"key": "Tab"}, [("rawKeyDown", "Tab", None), ("keyUp", "Tab", None)]),
+    ("click", {"uid": "1_3"}, [("mousePressed", "left", 60), ("mouseReleased", "left", 60)]),
+])
+def test_an_authorized_press_is_always_released(name, arguments, expected):
+    async def scenario():
+        chrome = _ChangesOnPress()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        tools.require_authorization = True
+        output = await _authorized(tools, name, pageId=1, includeSnapshot=False, **arguments)
+        assert _inputs(chrome) == expected
+        assert output.action_outcome["status"] != "uncertain", output.lines
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("change", [{"href": "https://evil.example/"}, {"type": "submit"}])
+def test_a_click_rewritten_on_mousedown_is_released_without_completing(change):
+    class Rewrites(FakeChrome):
+        pressed = False
+
+        async def request(self, method, params=None, **kwargs):
+            if method == "cdp" and params["method"] == "Runtime.callFunctionOn" and params["params"]["functionDeclaration"] == _TARGET_FACTS:
+                facts = {"tag": "a", "type": "", "href": "https://example.com/next", "attached": True, "frame_url": "https://example.com/"}
+                return {"result": {"value": {**facts, **(change if self.pressed else {})}}}
+            result = await super().request(method, params, **kwargs)
+            if method == "cdp" and params["params"].get("type") == "mousePressed":
+                self.pressed = True
+            return result
+
+    async def scenario():
+        chrome = Rewrites()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        tools.require_authorization = True
+        output = await _authorized(tools, "click", pageId=1, uid="1_3", includeSnapshot=False)
+        assert _inputs(chrome) == [("mousePressed", "left", 60), ("mouseReleased", "left", 0)]
+        assert output.action_outcome["status"] == "uncertain"
+    asyncio.run(scenario())
+
+
+def test_a_refused_key_releases_its_modifier_and_is_not_sent():
+    async def scenario():
+        chrome = _ChangesOnPress()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        tools.require_authorization = True
+        output = await _authorized(tools, "press_key", pageId=1, key="Shift+Tab", includeSnapshot=False)
+        assert _inputs(chrome) == [("rawKeyDown", "Shift", None), ("keyUp", "Shift", None)]
+        assert output.action_outcome["status"] == "uncertain"
+    asyncio.run(scenario())
+
+
+def test_a_refused_first_press_sends_nothing():
+    async def scenario():
+        chrome = _ChangesOnPress()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        tools.require_authorization = True
+        arguments = {"pageId": 1, "key": "Tab", "includeSnapshot": False}
+        context = (await tools.call("__monaw_action_context", {"tool_name": "press_key", "arguments": arguments})
+                   ).structured_content["browser_action_context"]
+        chrome.pressed = True
+        with pytest.raises(ToolError):
+            await tools.call("press_key", {**arguments, "__monaw_authorization": context})
+        assert _inputs(chrome) == []
+    asyncio.run(scenario())
+
+
+def test_an_interrupted_drag_lets_go_without_dropping():
+    """The drop stays strictly checked; a refused one is released off both targets."""
+    async def scenario():
+        chrome = _ChangesOnPress()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        tools.require_authorization = True
+        output = await _authorized(tools, "drag", pageId=1, from_uid="1_3", to_uid="1_5", includeSnapshot=False)
+        assert _inputs(chrome) == [("mousePressed", "left", 60), ("mouseReleased", "left", 0)]
+        assert output.action_outcome["status"] == "uncertain"
+    asyncio.run(scenario())
+
+
+class _FailedLoad(FakeChrome):
+    async def request(self, method, params=None, **kwargs):
+        if method == "cdp" and params["method"] == "Page.navigate":
+            self.calls.append((params["method"], params["params"]))
+            return {"frameId": "F1", "errorText": "net::ERR_NAME_NOT_RESOLVED"}
+        if method == "cdp" and params["method"] == "Page.getNavigationHistory":
+            return {"currentIndex": 0, "entries": [{"id": 1, "url": "https://example.com/"}]}
+        return await super().request(method, params, **kwargs)
+
+
+@pytest.mark.parametrize("name", ["navigate_page", "new_page"])
+def test_a_page_that_did_not_load_is_an_error_without_page_text(name):
+    chrome = _FailedLoad()
+    chrome.tabs[0]["title"] = "Chrome does not allow automation on this page"
+    output = _run(BrowserTools(chrome), name, url="https://missing.example/")
+    assert output.is_error is True
+    assert "ERR_NAME_NOT_RESOLVED" in output.lines[0]
+    assert chrome.tabs[0]["title"] not in "\n".join(output.lines)
+    # Chrome confirmed the result, so the run does not need a manual review.
+    assert output.action_outcome["status"] == "executed"
+    assert output.action_outcome["verification"]["passed"] is False
+
+
+def test_going_back_without_history_is_an_error():
+    chrome = _FailedLoad()
+    with pytest.raises(ToolError, match="no previous page"):
+        _run(BrowserTools(chrome), "navigate_page", type="back")
+    assert not any(method == "Page.navigateToHistoryEntry" for method, _ in chrome.calls)
+
+
+class _DialogReply(FakeChrome):
+    error = "No dialog is showing"
+
+    async def request(self, method, params=None, **kwargs):
+        if method == "cdp" and params["method"] == "Page.handleJavaScriptDialog":
+            if self.error:
+                raise ExtensionError("chrome_error", self.error)
+            self.emit("Page.javascriptDialogOpening", {"type": "confirm", "message": "Second"})
+            return {}
+        return await super().request(method, params, **kwargs)
+
+
+def _with_dialog(error):
+    chrome = _DialogReply()
+    chrome.error = error
+    tools = BrowserTools(chrome)
+    _run(tools, "take_snapshot")
+    chrome.emit("Page.javascriptDialogOpening", {"type": "confirm", "message": "First"})
+    return tools
+
+
+def test_a_dialog_that_was_already_closed_is_not_reported_as_answered():
+    tools = _with_dialog("No dialog is showing")
+    with pytest.raises(ToolError, match="already closed; nothing was accepted"):
+        _run(tools, "handle_dialog", action="accept")
+    assert tools.pages.session(7).dialog is None
+
+
+def test_a_failed_dialog_answer_is_not_success_and_keeps_the_dialog():
+    tools = _with_dialog("Internal error")
+    output = _run(tools, "handle_dialog", action="accept")
+    assert output.action_outcome["status"] == "uncertain"
+    assert not any("Successfully" in line for line in output.lines)
+    assert tools.pages.session(7).dialog is not None
+
+
+def test_answering_a_dialog_keeps_the_next_one_open():
+    tools = _with_dialog("")
+    _run(tools, "handle_dialog", action="accept", includeSnapshot=False)
+    assert tools.pages.session(7).dialog["message"] == "Second"
+
+
+def test_script_exceptions_are_returned_as_data_not_error_text():
+    class Throws(FakeChrome):
+        async def request(self, method, params=None, **kwargs):
+            if method == "cdp" and params["params"].get("userGesture"):
+                return {"exceptionDetails": {"exception": {"description": "TypeError: x is null"}}}
+            return await super().request(method, params, **kwargs)
+
+    output = _run(BrowserTools(Throws()), "evaluate_script", function="() => x.y")
+    assert output.is_error is True
+    assert "TypeError" not in "\n".join(output.lines)
+    assert output.structured_content["script_exception"] == "TypeError: x is null"
+
+
+def test_stop_ends_a_fill_after_the_current_input():
+    async def scenario():
+        chrome = FakeChrome()
+        chrome.tree = [dict(node) for node in chrome.tree]
+        chrome.tree[1]["childIds"] = [*chrome.tree[1]["childIds"], "8"]
+        chrome.tree.append(_ax(8, "textbox", "Second", backend=15, parent=2))
+        typing, reply = asyncio.Event(), asyncio.Event()
+        request = chrome.request
+
+        async def slow(method, params=None, **kwargs):
+            result = await request(method, params, **kwargs)
+            if method == "cdp" and params["method"] == "Input.insertText":
+                typing.set()
+                await reply.wait()
+            return result
+
+        chrome.request = slow
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        fields = [node.uid for node in tools.pages.session(7).nodes.values() if node.role == "textbox"]
+        call = asyncio.create_task(tools.call("fill_form", {
+            "pageId": 1, "elements": [{"uid": uid, "value": f"value {uid}"} for uid in fields]}, call_id="fill"))
+        await asyncio.wait_for(typing.wait(), 5)
+        await tools.stop("fill")
+        output = await asyncio.wait_for(call, 5)
+        assert [args["text"] for method, args in chrome.calls if method == "Input.insertText"] == [f"value {fields[0]}"]
+        assert output.is_error and output.action_outcome["status"] == "uncertain"
+        assert output.action_outcome["action_executed"] is True
+        # The server stays usable for the next request.
+        assert (await tools.call("list_pages", {})).lines
+    asyncio.run(scenario())
+
+
+def test_stop_during_a_press_waits_for_the_release():
+    async def scenario():
+        chrome = FakeChrome()
+        pressed, reply = asyncio.Event(), asyncio.Event()
+        request = chrome.request
+
+        async def slow(method, params=None, **kwargs):
+            result = await request(method, params, **kwargs)
+            if method == "cdp" and params["params"].get("type") == "rawKeyDown":
+                pressed.set()
+                await reply.wait()
+            return result
+
+        chrome.request = slow
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        call = asyncio.create_task(tools.call("press_key", {"pageId": 1, "key": "Control+a"}, call_id="press"))
+        await asyncio.wait_for(pressed.wait(), 5)
+        stop = asyncio.create_task(tools.stop("press"))
+        await asyncio.sleep(0.05)
+        reply.set()
+        await stop
+        await asyncio.wait_for(call, 5)
+        assert _inputs(chrome) == [("rawKeyDown", "Control", None), ("keyUp", "Control", None)]
+    asyncio.run(scenario())
+
+
+def test_a_call_stopped_before_its_turn_never_starts():
+    async def scenario():
+        chrome = FakeChrome()
+        tools = BrowserTools(chrome)
+        await tools.call("take_snapshot", {"pageId": 1})
+        await tools.stop("late")
+        with pytest.raises(ToolError, match="Stopped by the user"):
+            await tools.call("click", {"pageId": 1, "uid": "1_3"}, call_id="late")
+        assert _inputs(chrome) == []
+    asyncio.run(scenario())

@@ -25,7 +25,7 @@ Supported mutating tool results include `structuredContent.action_outcome`, also
 
 - `executed`: input was dispatched; no requested application-level condition was verified.
 - `verified`: a fixed read-only observation established the requested condition.
-- `failed` with `action_executed: true`: input was dispatched but the requested postcondition was not observed. This is not permission to repeat the input.
+- `failed` with `action_executed: true`: input was dispatched but the requested postcondition was not observed. This is not permission to repeat the input. The run stops for review, unless the page, its frames, and every address the action names are on this computer (`localhost` or a loopback address): then the model gets the result and can inspect the page.
 - `uncertain`: a response, connection or observation was lost after dispatch, or a batch stopped after a material context change. Reconcile the current page before continuing.
 
 `expected_effect` accepts URL change/equality, element appearance/disappearance, value equality, dialog opening/closing and observable download start. Its optional timeout is bounded to ten seconds. Verifiers do not execute caller-supplied JavaScript. Field values, submitted content and raw error payloads are not included in verification diagnostics. A lost input reply can still resolve to `verified` when an independent read proves the exact requested effect; the action is never replayed to obtain that proof. The trusted parent adapter links the outcome to the existing Durable Journal operation, preserving uncertainty across recovery.

@@ -230,6 +230,11 @@ def register_tools(registry, settings) -> None:
         if status is None:
             return _json({"ok": False, "status": "error", "error": f"MCP server '{cfg.name}' not found"})
         refreshed = _refresh_server_tools(registry, cfg)
+        if not refreshed.get("ok"):
+            # No "status": the restart did run, and an error status would mark its effect unknown.
+            return _json({"ok": False, "server": status, "refresh": refreshed,
+                          "error": f"MCP server '{cfg.name}' did not start: "
+                                   f"{refreshed.get('last_error') or refreshed.get('error') or 'unknown error'}"})
         return _json({"ok": True, "status": "ok", "server": status, "refresh": refreshed})
 
     def mcp_reconnect_server(server_name: str) -> str:

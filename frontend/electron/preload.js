@@ -9,7 +9,10 @@ const backendBaseUrl = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(
   ? backendBaseUrlCandidate
   : ''
 const credentialIds = new Set(['openai', 'google', 'tavily', 'keenable', 'telegramBot'])
+const localCredentialId = /^local:[a-z0-9]{1,32}$/
 const windowActions = new Set(['minimize', 'toggle-maximize', 'close'])
+const closeBehaviors = new Set(['auto', 'ask', 'minimize', 'quit'])
+const closeAnswers = new Set(['shown', 'cancel', 'minimize', 'quit'])
 
 function windowAction(value) {
   if (typeof value !== 'string' || !windowActions.has(value)) {
@@ -26,7 +29,7 @@ function onWindowMaximized(listener) {
 }
 
 function credentialId(value) {
-  if (typeof value !== 'string' || !credentialIds.has(value)) {
+  if (typeof value !== 'string' || !(credentialIds.has(value) || localCredentialId.test(value))) {
     throw new TypeError('Unsupported credential id')
   }
   return value
@@ -66,6 +69,34 @@ function mcpCredential(input) {
 }
 
 const electronAPI = Object.freeze({
+  isCompanion: process.argv.includes('--monaw-companion'),
+  showCompanion: () => ipcRenderer.invoke('companion:show'),
+  closeCompanion: () => ipcRenderer.invoke('companion:close'),
+  expandCompanion: (expanded, height) => {
+    if (typeof expanded !== 'boolean' || (height !== undefined && !Number.isInteger(height))) throw new TypeError('Invalid companion size')
+    return ipcRenderer.invoke('companion:expand', expanded, height)
+  },
+  moveCompanion: (phase) => {
+    if (!['start', 'move', 'end'].includes(phase)) throw new TypeError('Invalid companion move')
+    return ipcRenderer.invoke('companion:move', phase)
+  },
+  openMainFromCompanion: (conversationId = '') => ipcRenderer.invoke('companion:open-main', optionalString(conversationId, 'conversation id', 128)),
+  companionDisplays: () => ipcRenderer.invoke('companion:displays'),
+  captureCompanionScreen: (displayId) => ipcRenderer.invoke('companion:capture', safeString(displayId, 'display id', 128)),
+  ackCompanionHandoff: (id) => ipcRenderer.invoke('companion:ack-handoff', safeString(id, 'conversation id', 128)),
+  takeCompanionHandoff: () => ipcRenderer.invoke('companion:take-handoff'),
+  onCompanionHidden: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid companion listener')
+    const handler = () => listener()
+    ipcRenderer.on('companion:hidden', handler)
+    return () => ipcRenderer.removeListener('companion:hidden', handler)
+  },
+  onCompanionHandoff: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid handoff listener')
+    const handler = () => listener()
+    ipcRenderer.on('companion:handoff', handler)
+    return () => ipcRenderer.removeListener('companion:handoff', handler)
+  },
   updateStatus: () => ipcRenderer.invoke('updates:status'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),
@@ -88,9 +119,27 @@ const electronAPI = Object.freeze({
   applyStoredCredentials: () => ipcRenderer.invoke('credentials:apply'),
   changeMcpCredential: (input) => ipcRenderer.invoke('mcp:credential', mcpCredential(input)),
   selectDirectory: (defaultPath) => ipcRenderer.invoke('dialog:select-directory', optionalString(defaultPath, 'default path')),
+  selectReport: (defaultPath) => ipcRenderer.invoke('dialog:select-report', optionalString(defaultPath, 'default path')),
   setTheme: (value) => ipcRenderer.invoke('theme:set', theme(value)),
   writeClipboardText: (text) => ipcRenderer.invoke('clipboard:write-text', safeString(text, 'clipboard text')),
+  openAttachment: (id, conversationId = '') => ipcRenderer.invoke('files:open',
+    safeString(id, 'file id', 128), optionalString(conversationId, 'conversation id', 128)),
   windowControl: (action) => ipcRenderer.invoke('window:control', windowAction(action)),
+  getCloseBehavior: () => ipcRenderer.invoke('window:get-close-behavior'),
+  setCloseBehavior: (value) => {
+    if (!closeBehaviors.has(value)) throw new TypeError('Invalid close behavior')
+    return ipcRenderer.invoke('window:set-close-behavior', value)
+  },
+  onCloseRequested: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid close listener')
+    const handler = () => listener()
+    ipcRenderer.on('window:close-requested', handler)
+    return () => ipcRenderer.removeListener('window:close-requested', handler)
+  },
+  answerClose: (answer, remember) => {
+    if (!closeAnswers.has(answer)) throw new TypeError('Invalid close answer')
+    return ipcRenderer.invoke('window:answer-close', answer, Boolean(remember))
+  },
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   onWindowMaximized,
   clearAppCache: () => ipcRenderer.invoke('storage:clear-app-cache'),

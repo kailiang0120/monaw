@@ -890,6 +890,54 @@ def test_resolve_unknown_when_current_read_permission_is_revoked_stays_needs_rev
     ]
 
 
+def test_user_can_close_a_run_whose_action_cannot_be_checked(runs_api_context):
+    context = runs_api_context
+    client, journal, run_id = context["client"], context["journal"], context["run"].run_id
+    opaque = _prepare_opaque_recovery(context)
+    url = f"/api/runs/{run_id}/acknowledge"
+    chat = {"message": "Continue", "conversation_id": context["conversation_id"]}
+
+    blocked = client.post("/api/chat", json=chat, headers=_headers())
+    assert blocked.status_code == 409
+    assert "checked it" in blocked.text
+    assert client.post("/api/chat/jobs", json=chat, headers=_headers()).status_code == 409
+
+    seen = client.get(f"/api/runs/{run_id}", headers=_headers()).json()
+    assert "acknowledge" in seen["available_actions"] and "stop" not in seen["available_actions"]
+    stale = client.post(url, json={"expected_revision": 0}, headers=_headers(idempotency_key="ack-stale"))
+    assert stale.status_code in {409, 422}
+    body = {"expected_revision": seen["revision"], "expected_attempt": seen["attempt"]}
+    assert client.post(url, json=body, headers=_headers(profile_id="other", idempotency_key="ack-other")).status_code == 404
+    assert journal.snapshot(run_id)["status"] == "needs_review"
+
+    done = client.post(url, json=body, headers=_headers(idempotency_key="ack-ok"))
+    assert done.status_code == 202, done.text
+    assert (done.json()["run"]["status"], done.json()["run"]["reason_code"]) == ("cancelled", "user_reviewed")
+    # The record still says what Monaw knows: nobody proved that the action worked.
+    assert journal.load_operation(run_id, opaque["operation_id"])["status"] == "needs_review"
+    assert not journal.conversation_needs_review(context["conversation_id"])
+    following = create_durable_run(
+        conversation_id=context["conversation_id"], execution_source="desktop", principal_id=PROFILE_ID,
+        control_session_id=NEW_SESSION_ID, workspace_dir=str(context["workspace"]), db=context["db"],
+    )
+    assert journal.snapshot(following.run_id)["status"] == "running"
+    again = client.post(url, json=body, headers=_headers(idempotency_key="ack-again"))
+    assert again.status_code == 409
+
+
+def test_a_running_run_cannot_be_acknowledged(runs_api_context):
+    context = runs_api_context
+    run_id = context["run"].run_id
+    snapshot = context["journal"].snapshot(run_id)
+    response = context["client"].post(
+        f"/api/runs/{run_id}/acknowledge",
+        json={"expected_revision": snapshot["revision"], "expected_attempt": snapshot["attempt"]},
+        headers=_headers(idempotency_key="ack-running"),
+    )
+    assert response.status_code == 409
+    assert context["journal"].snapshot(run_id)["status"] == "running"
+
+
 def test_resolve_rejects_opaque_stale_unauthorized_and_skip_requests(
     runs_api_context, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

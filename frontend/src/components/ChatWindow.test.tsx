@@ -14,7 +14,7 @@ class ControlledResizeObserver implements ResizeObserver {
   }
 
   observe(target: Element) {
-    if (target.classList.contains('max-w-3xl')) ControlledResizeObserver.contentObserver = this
+    if (target.classList.contains('chat-column')) ControlledResizeObserver.contentObserver = this
     if (target.getAttribute('aria-label') === 'Chat transcript') ControlledResizeObserver.viewportObserver = this
   }
 

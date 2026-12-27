@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ConversationHistoryDialog } from './ConversationHistoryDialog'
-import { ChevronDown, ChevronRight, Clock3, Folder, Loader2, MessageSquare, Moon, Plus, RefreshCw, Search, Settings, SquarePen, Sun, Trash2 } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import type { Conversation, ScheduledTask } from '../lib/api/types'
 import { useInlineRename } from '../hooks/useInlineRename'
 import { ScheduledTasksList } from './scheduling/ScheduledTasksList'
@@ -14,7 +14,6 @@ interface Props {
   activeId: string | null
   collapsed: boolean
   onToggleCollapsed: () => void
-  // Here rather than in the title bar, away from the window buttons.
   onNewChat: (workspaceDir?: string) => void
   onSelect: (id: string) => void
   onDiscoverConversation?: (conversation: Conversation) => void
@@ -72,7 +71,6 @@ function workspaceLabel(dir: string): string {
   return parts[parts.length - 1] || dir
 }
 
-/** Chats by working folder, the most recently active folder first. */
 function groupByWorkspace(conversations: Conversation[]): WorkspaceGroup[] {
   const groups = new Map<string, WorkspaceGroup & { latest: string }>()
   for (const c of conversations) {
@@ -86,7 +84,6 @@ function groupByWorkspace(conversations: Conversation[]): WorkspaceGroup[] {
   return [...groups.values()].sort((a, b) => b.latest.localeCompare(a.latest))
 }
 
-// Which groups are folded is a per-window convenience; it may be unavailable.
 function loadFoldedWorkspaces(): Set<string> {
   try {
     const saved = JSON.parse(window.localStorage.getItem(FOLDED_WORKSPACES_KEY) || '[]')
@@ -170,7 +167,6 @@ export function Sidebar({
     startInlineEdit(c.id, c.title)
   }
 
-  // Keyboard focus follows the row when rename finishes.
   const rowButtons = useRef(new Map<string, HTMLButtonElement>())
   const pendingFocus = useRef<string | null>(null)
   const setRowButton = (id: string, element: HTMLButtonElement | null) => {
@@ -194,16 +190,12 @@ export function Sidebar({
     return (
       <div
         key={c.id}
-        className={`group relative rounded-lg px-2.5 py-2 transition-colors ${
-          active
-            ? 'border border-accent-border bg-accent-soft text-st-text'
-            : 'border border-transparent text-st-text-faint hover:border-st-border hover:bg-st-hover hover:text-st-text'
-        }`}
+        className={`sidebar-chat-row ${active ? 'sidebar-chat-row--active' : ''}`}
       >
-        <div className="flex items-center gap-2">
+        <div className="ui-flex ui-center ui-gap-2">
           {isEditing ? (
             <>
-              <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-st-text-faint'}`} />
+              <Icon name="chat" size={14} className="ui-shrink-0" />
               <input
                 ref={editInputRef}
                 value={editValue}
@@ -225,7 +217,7 @@ export function Sidebar({
                     cancelEdit()
                   }
                 }}
-                className="min-w-0 flex-1 rounded bg-st-hover px-1 py-0 text-[11px] leading-snug text-st-text outline-none ring-1 ring-st-focus"
+                className="sidebar-chat-rename"
               />
             </>
           ) : (
@@ -240,51 +232,51 @@ export function Sidebar({
               onKeyDown={(e) => {
                 if (e.key === 'F2' && onRename) { e.preventDefault(); startEdit(c) }
               }}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded-md text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+              className="sidebar-chat-main"
             >
               {c.running
-                ? <Loader2 size={12} aria-label="Running" className="shrink-0 animate-spin text-accent-light" />
-                : <MessageSquare size={12} className={`shrink-0 ${active ? 'text-accent-light' : 'text-st-text-faint'}`} />}
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[11px] leading-snug text-st-text">{c.title}</span>
-                <span className="block text-[10px] leading-tight tabular-nums text-st-text-faint opacity-75 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                ? <Spinner size={12} label="Running" />
+                : <Icon name="chat" size={14} className="ui-shrink-0" />}
+              <span className="ui-min-w-0 ui-flex-1">
+                <span className="sidebar-chat-title">{c.title}</span>
+                <span className="sidebar-chat-time">
                   {formatTimestamp(c.created_at)}
                 </span>
               </span>
             </button>
           )}
           {!isEditing && (
-            <div className="flex shrink-0 items-center gap-0.5">
+            <div className="ui-flex ui-shrink-0 ui-center ui-gap-1">
               {active && onRefreshConversation && (
                 <button
                   type="button"
                   onClick={() => onRefreshConversation(c.id)}
-                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint transition-all hover:bg-accent-soft hover:text-accent-light focus:outline-none focus:ring-2 focus:ring-st-focus"
+                  className="sidebar-row-action"
                   aria-label={`Refresh ${c.title}`}
                   title="Refresh chat"
                 >
-                  <RefreshCw size={11} />
+                  <Icon name="refresh" size={13} />
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => onDelete(c.id)}
-                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-st-danger-soft hover:text-st-danger group-hover:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-danger-border"
+                className="sidebar-row-action sidebar-row-action--reveal sidebar-row-action--danger"
                 aria-label={`Delete ${c.title}`}
+                title="Delete chat and the files uploaded to it"
                 disabled={Boolean(feedback?.pending)}
               >
-                <Trash2 size={11} />
+                <Icon name="delete" size={13} />
               </button>
             </div>
           )}
         </div>
-        <ItemFeedback feedback={feedback} className="pl-5" />
+        <ItemFeedback feedback={feedback} className="ui-mt-1" />
       </div>
     )
   }
 
   const groups = groupByDate(conversations)
-  // With chats in two or more workspaces, the list groups by workspace instead of by date.
   const workspaceGroups = groupByWorkspace(conversations)
   const [foldedWorkspaces, setFoldedWorkspaces] = useState<Set<string>>(loadFoldedWorkspaces)
   const [expandedWorkspaces, setExpandedWorkspaces] = useState<Set<string>>(new Set())
@@ -299,45 +291,39 @@ export function Sidebar({
     if (!next.delete(dir)) next.add(dir)
     return next
   })
-  const ThemeIcon = theme === 'light' ? Moon : Sun
+  const themeIcon = theme === 'light' ? 'moon' : 'sun'
   const nextThemeLabel = theme === 'light' ? 'Switch to dark mode' : 'Switch to light mode'
 
   return (
-    <aside
-      className={`sidebar-surface relative flex h-full shrink-0 flex-col overflow-hidden border-r border-st-border bg-st-nav transition-[width] duration-[220ms] ease-in-out ${
-        collapsed ? 'w-14' : 'w-64'
-      }`}
-    >
-      {/* ── Collapsed icon strip ─────────────────────────────── */}
+    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`}>
+      {/* Collapsed icon strip */}
       <div
         ref={collapsedPanel}
-        className={`absolute inset-0 flex w-14 flex-col items-center px-2 py-3 transition-opacity duration-[160ms] ease-in-out ${
-          collapsed ? 'opacity-100 delay-[70ms]' : 'pointer-events-none opacity-0'
-        }`}
+        className={`sidebar-panel sidebar-panel--collapsed ${collapsed ? 'sidebar-panel--visible' : 'sidebar-panel--hidden'}`}
       >
         <button
           type="button"
           onClick={onToggleCollapsed}
-          className="ghost-button h-9 w-9 rounded-xl"
+          className="icon-btn"
           aria-label="Scheduled tasks"
           title="Scheduled tasks"
         >
-          <Clock3 size={15} />
+          <Icon name="clock" size={16} />
         </button>
         <button
           type="button"
           onClick={() => onNewChat()}
-          className="ghost-button mt-1 h-9 w-9 rounded-xl"
+          className="icon-btn"
           aria-label="New chat"
           title="New chat"
           tabIndex={collapsed ? 0 : -1}
         >
-          <SquarePen size={15} />
+          <Icon name="edit" size={16} />
         </button>
-        <button type="button" onClick={() => setHistoryOpen(true)} className="ghost-button mt-1 h-9 w-9 rounded-xl" aria-label="Search chats">
-          <Search size={15} />
+        <button type="button" onClick={() => setHistoryOpen(true)} className="icon-btn" aria-label="Search chats">
+          <Icon name="search" size={16} />
         </button>
-        <div className="sidebar-scroll mt-2 flex flex-1 flex-col items-center gap-1 overflow-y-auto">
+        <div className="sidebar-scroll sidebar-strip-list">
           {conversations.slice(0, 14).map((c) => {
             const active = c.id === activeId
             return (
@@ -345,52 +331,43 @@ export function Sidebar({
                 key={c.id}
                 type="button"
                 onClick={() => onSelect(c.id)}
-                className={`flex h-8 w-9 items-center justify-center rounded-lg border transition-colors ${
-                  active
-                    ? 'border-accent-border bg-accent-soft text-accent-light'
-                    : 'border-st-border bg-st-sunken text-st-text-faint hover:border-st-border-strong hover:text-st-text-muted'
-                }`}
+                className={`sidebar-strip-item ${active ? 'sidebar-strip-item--active' : ''}`}
                 aria-label={c.running ? `${c.title} (running)` : c.title}
                 title={c.running ? `${c.title} · running` : c.title}
               >
-                {c.running ? <Loader2 size={13} className="animate-spin text-accent-light" /> : <MessageSquare size={13} />}
+                {c.running ? <Spinner size={12} /> : <Icon name="chat" size={16} />}
               </button>
             )
           })}
         </div>
-        <div className="flex flex-col gap-1">
+        <div className="ui-col ui-gap-1">
           <button
             type="button"
             onClick={onToggleTheme}
-            className="ghost-button h-9 w-9 rounded-xl"
+            className="icon-btn"
             aria-label={nextThemeLabel}
             title={nextThemeLabel}
           >
-            <ThemeIcon size={15} />
+            <Icon name={themeIcon} size={16} />
           </button>
           <button
             type="button"
             onClick={onOpenSettings}
-            className="ghost-button h-9 w-9 rounded-xl"
+            className="icon-btn"
             aria-label="Open settings"
             title="Open settings"
           >
-            <Settings size={15} />
+            <Icon name="settings" size={16} />
           </button>
         </div>
       </div>
 
-      {/* ── Expanded full sidebar ─────────────────────────────── */}
+      {/* Expanded full sidebar */}
       <div
         ref={expandedPanel}
-        className={`absolute inset-0 flex w-64 flex-col transition-[opacity,transform] duration-[180ms] ease-out ${
-          collapsed
-            ? 'pointer-events-none opacity-0'
-            : 'opacity-100 delay-[80ms] animate-slide-in-panel'
-        }`}
+        className={`sidebar-panel sidebar-panel--expanded ${collapsed ? 'sidebar-panel--hidden' : 'sidebar-panel--visible'}`}
       >
-        {/* Scheduled stays put; only the chat list below scrolls. */}
-        <div className="sidebar-scroll max-h-[40%] shrink-0 overflow-y-auto px-2 pt-2">
+        <div className="sidebar-scroll sidebar-scheduled">
           <ScheduledTasksList
             tasks={scheduledTasks}
             actionFeedback={actionFeedback}
@@ -402,70 +379,70 @@ export function Sidebar({
             onRunNow={onRunScheduledTask}
           />
         </div>
-        <div className="shrink-0 px-2 py-2">
+        <div className="sidebar-top-actions">
           <button
             type="button"
             onClick={() => onNewChat()}
-            className="flex w-full items-center gap-2 rounded-lg border border-st-border bg-st-surface/80 px-3 py-2 text-[13px] font-medium text-st-text transition-colors hover:border-accent-border hover:bg-accent-soft"
+            className="sidebar-new-chat"
             aria-label="New chat"
             tabIndex={collapsed ? -1 : 0}
           >
-            <SquarePen size={14} />
+            <Icon name="edit" size={16} />
             New chat
           </button>
-          <button type="button" onClick={() => setHistoryOpen(true)} className="ghost-button mt-1 min-h-8 w-full justify-start gap-2 rounded-lg px-3 text-xs">
-            <Search size={14} />
+          <button type="button" onClick={() => setHistoryOpen(true)} className="sidebar-search-btn">
+            <Icon name="search" size={16} />
             Search chats
           </button>
         </div>
-        <div className="sidebar-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-
+        <div className="sidebar-scroll sidebar-list">
           {conversations.length === 0 ? (
-            <p className="px-2 py-3 text-[11px] text-st-text-faint">
+            <p className="sidebar-empty">
               Conversations will appear here after the first response.
             </p>
           ) : workspaceGroups.length > 1 ? (
             workspaceGroups.map((group) => {
               const folded = foldedWorkspaces.has(group.dir)
               const showAll = expandedWorkspaces.has(group.dir)
-              // A group shows its newest chats; the open chat and running ones always show.
               const visible = showAll ? group.chats : group.chats.filter(
                 (c, index) => index < WORKSPACE_GROUP_PREVIEW || c.id === activeId || c.running,
               )
               const hidden = group.chats.length - visible.length
               return (
-                <div key={group.dir || 'default'} className="mb-2">
-                  <div className="group/ws flex items-center gap-1 pr-1">
+                <div key={group.dir || 'default'} className="sidebar-group">
+                  <div className="sidebar-ws-head">
                     <button
                       type="button"
                       onClick={() => toggleFolded(group.dir)}
                       aria-expanded={!folded}
                       title={group.dir || 'The default workspace folder'}
-                      className="flex min-w-0 flex-1 items-center gap-1 rounded-md px-1 py-1 text-left text-[10px] font-semibold uppercase tracking-[0.12em] text-st-text-faint hover:text-st-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+                      className="sidebar-ws-toggle"
                     >
-                      {folded ? <ChevronRight size={11} className="shrink-0" /> : <ChevronDown size={11} className="shrink-0" />}
-                      {group.chats.some((c) => c.running) ? <Loader2 size={11} className="shrink-0 animate-spin text-accent-light" /> : <Folder size={11} className="shrink-0" />}
-                      <span className="truncate">{group.label}</span>
-                      <span className="shrink-0 font-normal tabular-nums text-st-text-faint">{group.chats.length}</span>
+                      <Icon name={folded ? 'chevron-right' : 'chevron-down'} size={13} className="ui-shrink-0" />
+                      {group.chats.some((c) => c.running)
+                        ? <Spinner size={11} />
+                        : <Icon name="folder" size={13} className="ui-shrink-0" />}
+                      <span className="ui-truncate">{group.label}</span>
+                      <span className="sidebar-ws-count">{group.chats.length}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => onNewChat(group.dir)}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-st-text-faint opacity-0 transition-all hover:bg-accent-soft hover:text-accent-light group-hover/ws:opacity-100 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+                      className="sidebar-ws-add"
                       aria-label={`New chat in ${group.label}`}
                       title={`New chat in ${group.label}`}
                     >
-                      <Plus size={12} />
+                      <Icon name="add" size={14} />
                     </button>
                   </div>
                   {!folded && (
-                    <div className="space-y-px">
+                    <div className="ui-stack-1">
                       {visible.map(renderConversation)}
                       {(hidden > 0 || showAll) && group.chats.length > WORKSPACE_GROUP_PREVIEW && (
                         <button
                           type="button"
                           onClick={() => toggleExpanded(group.dir)}
-                          className="w-full rounded-md px-2 py-1 text-left text-[10px] text-st-text-faint hover:text-st-text-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+                          className="sidebar-show-more"
                         >
                           {showAll ? 'Show fewer' : `Show ${hidden} more`}
                         </button>
@@ -478,11 +455,9 @@ export function Sidebar({
           ) : (
             Object.entries(groups).map(([group, convs]) =>
               convs.length === 0 ? null : (
-                <div key={group} className="mb-3">
-                  <p className="px-2 pb-1 pt-1 text-[9px] font-semibold uppercase tracking-[0.16em] text-st-text-faint">
-                    {group}
-                  </p>
-                  <div className="space-y-px">
+                <div key={group} className="sidebar-group">
+                  <p className="sidebar-group-heading">{group}</p>
+                  <div className="ui-stack-1">
                     {convs.map(renderConversation)}
                   </div>
                 </div>
@@ -491,29 +466,27 @@ export function Sidebar({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="border-t border-st-border p-2">
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="ghost-button h-8 min-w-0 flex-1 justify-start rounded-lg px-2.5 text-sm"
-            >
-              <Settings size={16} />
-              Settings
-            </button>
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="ghost-button h-8 w-8 shrink-0 rounded-lg"
-              aria-label={nextThemeLabel}
-              title={nextThemeLabel}
-            >
-              <ThemeIcon size={14} />
-            </button>
-          </div>
+        <div className="sidebar-footer">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="sidebar-footer-settings"
+          >
+            <Icon name="settings" size={16} />
+            Settings
+          </button>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="icon-btn"
+            aria-label={nextThemeLabel}
+            title={nextThemeLabel}
+          >
+            <Icon name={themeIcon} size={16} />
+          </button>
         </div>
       </div>
+
       {historyOpen && (
         <ConversationHistoryDialog
           onClose={() => setHistoryOpen(false)}

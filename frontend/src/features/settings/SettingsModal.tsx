@@ -1,21 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Activity,
-  AlertCircle,
-  Bot,
-  CheckCircle2,
-  Container,
-  Globe2,
-  HardDrive,
-  Info,
-  KeyRound,
-  Save,
-  Shield,
-  UserRound,
-  Wrench,
-  X,
-  type LucideIcon,
-} from 'lucide-react'
+import { Icon, type IconName } from '../../components/ui/Icon'
 import { Dropdown } from '../../components/Dropdown'
 import { DialogShell, DiscardConfirmBar } from '../../components/ui/DialogShell'
 import { PageHeader, SearchInput } from '../../components/ui/Panel'
@@ -64,6 +48,7 @@ import {
 } from './settingsConfig'
 import { FOOTER_COPY, PAGE_COPY, type SettingsPageId } from './settingsCopy'
 import { StorageSettings } from './StorageSettings'
+import { AppearanceSettingsTab } from './tabs/AppearanceSettingsTab'
 import { BrowserSettingsTab } from './tabs/BrowserSettingsTab'
 import { ConnectionsSettingsTab } from './tabs/ConnectionsSettingsTab'
 import { IdentitySettingsTab } from './tabs/IdentitySettingsTab'
@@ -71,6 +56,7 @@ import { ModelSettingsTab } from './tabs/ModelSettingsTab'
 import { PermissionsSettingsTab } from './tabs/PermissionsSettingsTab'
 import { ToolsSkillsTab, type ToolsTab } from './tabs/ToolsSkillsTab'
 import { useSettingsDraft } from './useSettingsDraft'
+import { localServicesProblem } from './localServices'
 
 interface Props {
   onClose: () => void
@@ -82,25 +68,26 @@ interface Props {
 
 type SettingsTab = SettingsPageId
 
-const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
-  about: Info,
-  identity: UserRound,
-  apiKeys: KeyRound,
-  model: Bot,
-  tools: Wrench,
-  browser: Globe2,
-  permissions: Shield,
-  sandbox: Container,
-  execution: Activity,
-  observability: Activity,
-  storage: HardDrive,
+const TAB_ICONS: Record<SettingsTab, IconName> = {
+  appearance: 'palette',
+  about: 'info',
+  identity: 'user',
+  apiKeys: 'key',
+  model: 'bot',
+  tools: 'wrench',
+  browser: 'globe',
+  permissions: 'shield',
+  sandbox: 'box',
+  execution: 'pulse',
+  observability: 'pulse',
+  storage: 'database',
 }
 
 /**
  * Group pages by what the user is trying to configure.
  */
 const NAV_GROUPS: Array<{ id: string; label: string; items: SettingsTab[] }> = [
-  { id: 'general', label: 'General', items: ['identity', 'apiKeys', 'about'] },
+  { id: 'general', label: 'General', items: ['appearance', 'identity', 'apiKeys', 'about'] },
   { id: 'intelligence', label: 'Intelligence', items: ['model'] },
   { id: 'capabilities', label: 'Capabilities', items: ['tools', 'browser'] },
   { id: 'safety', label: 'Safety', items: ['permissions', 'sandbox'] },
@@ -122,6 +109,7 @@ export function SettingsModal({
   const {
     draft,
     isDirty,
+    savedLocalServices,
     secrets: connectionSecretValues,
     clearedSecrets: connectionClearedSecrets,
     saving,
@@ -472,7 +460,7 @@ export function SettingsModal({
 
   const handleSave = async () => {
     if (!draft || !isDirty || saving) return
-    if (duplicateMcpServerNames(draft.mcp.servers).length > 0) return
+    if (duplicateMcpServerNames(draft.mcp.servers).length > 0 || localServicesProblem(draft.llm.local_services)) return
     keepEditing()
     const outcome = await saveDraft(modelOptions)
     if (!mountedRef.current || outcome === 'failed') return
@@ -561,21 +549,21 @@ export function SettingsModal({
         ariaLabel="Settings"
         onClose={onClose}
         remountKey={Boolean(draft)}
-        className="relative w-full max-w-md px-5 py-4"
+        className="settings-loading-surface"
       >
         <button
           type="button"
           onClick={onClose}
-          className="st-btn st-btn-ghost st-btn-icon st-settings-close"
+          className="st-btn st-btn-icon st-settings-close"
           aria-label="Close settings"
         >
-          <X size={15} aria-hidden="true" />
+          <Icon name="close" size={16} />
         </button>
         {loadError ? (
-          <div role="alert" className="pr-8">
-            <p className="st-label" style={{ color: 'var(--st-danger)' }}>Settings failed to load.</p>
-            <p className="st-desc mt-1">{loadError}</p>
-            <div className="mt-3 flex items-center gap-2">
+          <div role="alert" style={{ paddingRight: '2.5rem' }}>
+            <p className="st-label ui-danger-text">Settings failed to load.</p>
+            <p className="st-desc ui-mt-1">{loadError}</p>
+            <div className="ui-mt-3 ui-flex ui-center ui-gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -592,7 +580,7 @@ export function SettingsModal({
             </div>
           </div>
         ) : (
-          <p className="st-desc pr-8" role="status">Loading settings…</p>
+          <p className="st-desc" style={{ paddingRight: '2.5rem' }} role="status">Loading settings…</p>
         )}
       </DialogShell>
     )
@@ -601,6 +589,7 @@ export function SettingsModal({
   const browserSkill = draft.available_skills.find((skill) => skill.name === 'browser-use')
   const browserSkillEnabled = !!draft.tools.skills['browser-use'] && (browserSkill?.available ?? true)
   const duplicateMcpNames = duplicateMcpServerNames(draft.mcp.servers)
+  const servicesProblem = localServicesProblem(draft.llm.local_services)
   const connectionSecretStatuses: ConnectionSecretStatuses = {
     openai: draft.api_keys.has_openai_key,
     google: draft.api_keys.has_google_key,
@@ -609,17 +598,19 @@ export function SettingsModal({
     telegramBot: Boolean(draft.api_keys.has_telegram_bot_token),
   }
 
-  const footerMessage = duplicateMcpNames.length > 0
-    ? { icon: AlertCircle, tone: 'danger' as const, text: FOOTER_COPY.duplicateMcp }
+  const footerMessage: { icon: IconName; tone: 'danger' | 'ok' | 'warn' | 'neutral'; text: string } = duplicateMcpNames.length > 0
+    ? { icon: 'error', tone: 'danger', text: FOOTER_COPY.duplicateMcp }
+    : servicesProblem
+    ? { icon: 'error', tone: 'danger', text: servicesProblem }
     : saveError
-      ? { icon: AlertCircle, tone: 'danger' as const, text: saveError }
+      ? { icon: 'error', tone: 'danger', text: saveError }
       : saved
-        ? { icon: CheckCircle2, tone: 'ok' as const, text: FOOTER_COPY.saved }
+        ? { icon: 'success', tone: 'ok', text: FOOTER_COPY.saved }
         : isDirty
-          ? { icon: AlertCircle, tone: 'warn' as const, text: FOOTER_COPY.dirty }
+          ? { icon: 'error', tone: 'warn', text: FOOTER_COPY.dirty }
           : customInstructionsDirty
-            ? { icon: AlertCircle, tone: 'warn' as const, text: 'Unsaved custom instructions. Click Apply in Personalization to save.' }
-            : { icon: CheckCircle2, tone: 'neutral' as const, text: FOOTER_COPY.clean }
+            ? { icon: 'error', tone: 'warn', text: 'Unsaved custom instructions. Click Apply in Personalization to save.' }
+            : { icon: 'success', tone: 'neutral', text: FOOTER_COPY.clean }
 
   return (
     <DialogShell
@@ -627,20 +618,20 @@ export function SettingsModal({
       onClose={requestClose}
       onEscape={() => (confirmDiscard ? keepEditing() : requestClose())}
       remountKey={Boolean(draft)}
-      className="relative flex h-[min(86vh,820px)] w-full max-w-[960px] overflow-hidden"
+      className="settings-modal-surface"
     >
       <button
         type="button"
         onClick={requestClose}
-        className="st-btn st-btn-ghost st-btn-icon st-settings-close"
+        className="st-btn st-btn-icon st-settings-close"
         aria-label="Close settings"
       >
-        <X size={15} />
+        <Icon name="close" size={16} />
       </button>
 
-      {/* ------------------------------------------------------ navigation */}
-      <aside className="st-nav hidden h-full w-52 shrink-0 flex-col p-3 md:flex">
-        <div className="mb-3 flex h-7 items-center gap-2 px-1">
+      {/* navigation */}
+      <aside className="st-nav">
+        <div className="ui-mb-3 ui-flex ui-center ui-gap-2 ui-px-1" style={{ height: 'var(--control)' }}>
           <h2 className="st-title">Settings</h2>
         </div>
 
@@ -649,15 +640,15 @@ export function SettingsModal({
           onChange={setNavQuery}
           placeholder="Search settings"
           ariaLabel="Search settings"
-          className="mb-3"
+          className="ui-mb-3"
         />
 
-        <nav className="st-scroll-hidden min-h-0 flex-1 overflow-y-auto">
+        <nav className="st-nav-scroll">
           {visibleTabs ? (
             visibleTabs.length === 0 ? (
-              <p className="st-hint px-1 py-2">No settings match “{navQuery}”.</p>
+              <p className="st-hint ui-px-1 ui-py-2">No settings match “{navQuery}”.</p>
             ) : (
-              <div className="space-y-0.5">
+              <div className="ui-stack-1">
                 {visibleTabs.map((tab) => (
                   <NavItem
                     key={tab}
@@ -670,9 +661,9 @@ export function SettingsModal({
             )
           ) : (
             NAV_GROUPS.map((group) => (
-              <div key={group.id} className="mb-3">
-                <p className="st-group-label mb-1.5 px-1">{group.label}</p>
-                <div className="space-y-0.5">
+              <div key={group.id} className="ui-mb-3">
+                <p className="st-group-label">{group.label}</p>
+                <div className="ui-stack-1">
                   {group.items.map((tab) => (
                     <NavItem
                       key={tab}
@@ -688,13 +679,12 @@ export function SettingsModal({
         </nav>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* ------------------------------------------------ compact header */}
-        <header className="st-divider-b flex items-center gap-3 py-3 pl-5 pr-14 md:hidden">
+      <div className="st-settings-body">
+        <header className="st-settings-mobile-head">
           <h2 className="st-title">Settings</h2>
         </header>
 
-        <div className="st-divider-b px-4 py-3 md:hidden">
+        <div className="st-settings-mobile-picker">
           <Dropdown<SettingsTab>
             ariaLabel="Settings section"
             value={activeTab}
@@ -703,9 +693,9 @@ export function SettingsModal({
           />
         </div>
 
-        {/* ---------------------------------------------------- page body */}
-        <div ref={scrollRef} className="st-scroll st-page-container min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          <div className="mx-auto w-full max-w-[46rem]">
+        <div ref={scrollRef} className="st-scroll st-page-container">
+          <div className="st-settings-content">
+            {activeTab === 'appearance' && <AppearanceSettingsTab />}
             {activeTab === 'about' && <AboutSettings />}
             {activeTab === 'model' && (
               <ModelSettingsTab
@@ -718,6 +708,7 @@ export function SettingsModal({
             {activeTab === 'apiKeys' && (
               <ConnectionsSettingsTab
                 draft={draft}
+                savedLocalServices={savedLocalServices}
                 modelOptions={modelOptions}
                 openaiAccount={openaiAccount}
                 openaiAccountBusy={openaiAccountBusy}
@@ -830,8 +821,7 @@ export function SettingsModal({
           </div>
         </div>
 
-        {/* --------------------------------------------------------- footer */}
-        <footer className="st-divider-t flex items-center justify-between gap-3 px-5 py-3.5">
+        <footer className="st-settings-footer">
           {confirmDiscard ? (
             <DiscardConfirmBar
               message="Close settings and lose your unsaved changes?"
@@ -841,33 +831,33 @@ export function SettingsModal({
             />
           ) : (
             <>
-              <p className="st-desc flex items-center gap-1.5" role={saveError ? 'alert' : undefined}>
-                <footerMessage.icon
-                  size={14}
-                  className="shrink-0"
-                  style={{
-                    color: footerMessage.tone === 'ok'
-                      ? 'var(--st-ok)'
+              <p className="st-desc ui-flex ui-center ui-gap-2" role={saveError ? 'alert' : undefined}>
+                <Icon
+                  name={footerMessage.icon}
+                  size={15}
+                  className={
+                    footerMessage.tone === 'ok'
+                      ? 'ui-shrink-0 ui-ok-text'
                       : footerMessage.tone === 'warn'
-                        ? 'var(--st-warn)'
+                        ? 'ui-shrink-0 ui-warn-text'
                         : footerMessage.tone === 'danger'
-                          ? 'var(--st-danger)'
-                          : 'var(--st-text-faint)',
-                  }}
+                          ? 'ui-shrink-0 ui-danger-text'
+                          : 'ui-shrink-0 ui-ink-2'
+                  }
                 />
-                {footerMessage.text}
+                <span>{footerMessage.text}</span>
               </p>
-              <div className="flex items-center gap-2">
+              <div className="ui-flex ui-center ui-gap-2">
                 <button type="button" onClick={requestClose} className="st-btn st-btn-ghost">
                   Cancel
                 </button>
                 <button
                   type="button"
                   onClick={handleSave}
-                  disabled={!isDirty || saving || duplicateMcpNames.length > 0}
+                  disabled={!isDirty || saving || duplicateMcpNames.length > 0 || Boolean(servicesProblem)}
                   className="st-btn st-btn-primary"
                 >
-                  <Save size={13} />
+                  <Icon name="save" size={14} />
                   {saving ? 'Saving…' : saved && !isDirty ? 'Saved' : 'Save changes'}
                 </button>
               </div>
@@ -879,8 +869,6 @@ export function SettingsModal({
   )
 }
 
-/* ------------------------------------------------------------ small parts --- */
-
 function NavItem({
   tab,
   active,
@@ -890,7 +878,6 @@ function NavItem({
   active: boolean
   onSelect: () => void
 }) {
-  const Icon = TAB_ICONS[tab]
   return (
     <button
       type="button"
@@ -898,8 +885,8 @@ function NavItem({
       aria-current={active ? 'page' : undefined}
       className="st-nav-item"
     >
-      <Icon size={14} className="st-nav-icon" />
-      <span className="truncate">{PAGE_COPY[tab].label}</span>
+      <Icon name={TAB_ICONS[tab]} size={16} className="st-nav-icon" />
+      <span className="ui-truncate">{PAGE_COPY[tab].label}</span>
     </button>
   )
 }

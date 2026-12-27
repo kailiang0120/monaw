@@ -254,7 +254,9 @@ def _validated_desktop_window(target: dict, get_window_rect, ActionType, is_bloc
         return None
     if target.get("process_create_time") is None or is_blocked_process_alias(process_name):
         return None
-    if not process_name and any(blocked in title for blocked in ("command prompt", "powershell", "windows terminal")):
+    from app.skills.computer_use.screen_redaction import _BLOCKED_TITLE_PATTERNS
+
+    if not process_name and any(blocked in title for blocked in _BLOCKED_TITLE_PATTERNS):
         return None
     decision = resolve_permission(ActionType.READ, target_app=process_name, consume_once_grants=False)
     if decision.blocked or decision.requires_access_grant or decision.requires_confirmation:
@@ -278,7 +280,7 @@ def _validated_desktop_window(target: dict, get_window_rect, ActionType, is_bloc
     if is_blocked_process_alias(current_process):
         return None
     current_title = str(window.get("title") or "").casefold()
-    if not current_process and any(blocked in current_title for blocked in ("command prompt", "powershell", "windows terminal")):
+    if not current_process and any(blocked in current_title for blocked in _BLOCKED_TITLE_PATTERNS):
         return None
     return window
 

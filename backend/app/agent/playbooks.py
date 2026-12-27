@@ -1684,6 +1684,25 @@ def mark_trace_blocker(run_id: str, trigger_intent: str, reason: str) -> None:
         trace["compile_blocker"] = trace["compile_blocker"] or reason
 
 
+def validate_compilable_trace(trace: dict, intent: str = "") -> list[str]:
+    """Use the same completeness check for the reply preview and the actual compiler."""
+    if trace.get("compile_blocker"):
+        raise ValueError(f"This run cannot be compiled: {trace['compile_blocker']}")
+    steps = trace.get("steps", [])
+    if not steps:
+        raise ValueError("Run has no supported actions to compile")
+    tools = [step["tool"] for step in steps]
+    if all(name == "mcp__chrome-devtools__new_page" for name in tools) and re.search(
+        r"\b(extract|read|scrape|summari[sz]e|compare|check|collect|list|export|download|verify|report)\b"
+        r"|提取|核对|读取|总结|检查|导出|下载|抓取|对比|查询|报表",
+        f"{trace['trigger_intent']} {intent}", re.I,
+    ):
+        raise ValueError("Only opening the page was recorded. Data extraction and its output are missing.")
+    validate_playbook({"name": "Eligibility check", "trigger_intent": trace["trigger_intent"],
+                       "parameters_schema": {"type": "object", "properties": {}}, "steps": steps})
+    return tools
+
+
 def get_successful_trace(run_id: str) -> dict | None:
     with _TRACE_LOCK:
         trace = _TRACES.get(run_id)

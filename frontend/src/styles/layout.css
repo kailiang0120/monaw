@@ -1,0 +1,188 @@
+/* ============================================================================
+   Monaw — Semantic Layout Helpers (Living Ink tokens, zero Tailwind)
+   ========================================================================== */
+
+/* App shell */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--ground);
+  color: var(--ink);
+}
+
+.app-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-main-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Flexbox helpers */
+.ui-flex { display: flex; }
+.ui-inline-flex { display: inline-flex; }
+.ui-col { display: flex; flex-direction: column; }
+.ui-wrap { flex-wrap: wrap; }
+.ui-nowrap { flex-wrap: nowrap; }
+.ui-center { align-items: center; }
+.ui-start { align-items: flex-start; }
+.ui-end { align-items: flex-end; }
+.ui-stretch { align-items: stretch; }
+.ui-baseline { align-items: baseline; }
+.ui-justify-center { justify-content: center; }
+.ui-justify-between { justify-content: space-between; }
+.ui-justify-end { justify-content: flex-end; }
+.ui-justify-start { justify-content: flex-start; }
+.ui-flex-1 { flex: 1 1 0%; min-width: 0; }
+.ui-flex-auto { flex: 1 1 auto; }
+.ui-shrink-0 { flex-shrink: 0; }
+.ui-grow { flex-grow: 1; }
+
+/* Grid helpers */
+.ui-grid { display: grid; }
+.ui-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ui-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ui-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ui-grid-auto { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--col-min, 15rem)), 1fr)); }
+.ui-col-span-full { grid-column: 1 / -1; }
+
+@media (max-width: 40rem) {
+  .ui-grid-2,
+  .ui-grid-3,
+  .ui-grid-4 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Sizing */
+.ui-w-full { width: 100%; }
+.ui-h-full { height: 100%; }
+.ui-min-w-0 { min-width: 0; }
+.ui-min-h-0 { min-height: 0; }
+.ui-max-w-full { max-width: 100%; }
+
+/* Positioning & overflow */
+.ui-relative { position: relative; }
+.ui-absolute { position: absolute; }
+.ui-fixed { position: fixed; }
+.ui-inset-0 { inset: 0; }
+.ui-overflow-hidden { overflow: hidden; }
+.ui-overflow-y-auto { overflow-y: auto; }
+.ui-overflow-x-auto { overflow-x: auto; }
+.ui-block { display: block; }
+.ui-inline { display: inline; }
+.ui-inline-block { display: inline-block; }
+.ui-hidden { display: none; }
+
+/* Spacing using Living Ink tokens */
+.ui-gap-1 { gap: var(--space-1); }
+.ui-gap-2 { gap: var(--space-2); }
+.ui-gap-3 { gap: var(--space-3); }
+.ui-gap-4 { gap: var(--space-4); }
+.ui-gap-5 { gap: var(--space-5); }
+
+.ui-p-0 { padding: 0; }
+.ui-p-1 { padding: var(--space-1); }
+.ui-p-2 { padding: var(--space-2); }
+.ui-p-3 { padding: var(--space-3); }
+.ui-p-4 { padding: var(--space-4); }
+.ui-p-5 { padding: var(--space-5); }
+
+.ui-px-1 { padding-inline: var(--space-1); }
+.ui-px-2 { padding-inline: var(--space-2); }
+.ui-px-3 { padding-inline: var(--space-3); }
+.ui-px-4 { padding-inline: var(--space-4); }
+.ui-px-5 { padding-inline: var(--space-5); }
+
+.ui-py-1 { padding-block: var(--space-1); }
+.ui-py-2 { padding-block: var(--space-2); }
+.ui-py-3 { padding-block: var(--space-3); }
+.ui-py-4 { padding-block: var(--space-4); }
+
+.ui-mt-1 { margin-top: var(--space-1); }
+.ui-mt-2 { margin-top: var(--space-2); }
+.ui-mt-3 { margin-top: var(--space-3); }
+.ui-mt-4 { margin-top: var(--space-4); }
+.ui-mb-1 { margin-bottom: var(--space-1); }
+.ui-mb-2 { margin-bottom: var(--space-2); }
+.ui-mb-3 { margin-bottom: var(--space-3); }
+.ui-mb-4 { margin-bottom: var(--space-4); }
+.ui-mx-auto { margin-inline: auto; }
+.ui-ml-auto { margin-left: auto; }
+
+.ui-stack-1 { display: flex; flex-direction: column; gap: var(--space-1); }
+.ui-stack-2 { display: flex; flex-direction: column; gap: var(--space-2); }
+.ui-stack-3 { display: flex; flex-direction: column; gap: var(--space-3); }
+.ui-stack-4 { display: flex; flex-direction: column; gap: var(--space-4); }
+.ui-stack-5 { display: flex; flex-direction: column; gap: var(--space-5); }
+
+/* Typography */
+.ui-text-s { font-size: var(--text-s); line-height: 1.45; }
+.ui-text-control { font-size: var(--text-control); line-height: 1.4; }
+.ui-text-m { font-size: var(--text-m); line-height: var(--leading); }
+.ui-text-l { font-size: var(--text-l); line-height: var(--leading-tight); }
+.ui-text-xl { font-size: var(--text-xl); line-height: var(--leading-tight); }
+.ui-font-regular { font-weight: var(--weight-regular); }
+.ui-font-medium { font-weight: var(--weight-medium); }
+.ui-font-strong { font-weight: var(--weight-strong); }
+.ui-mono { font-family: var(--font-mono); }
+.ui-tabular { font-variant-numeric: tabular-nums; }
+.ui-text-left { text-align: left; }
+.ui-text-center { text-align: center; }
+.ui-text-right { text-align: right; }
+.ui-truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-nowrap-text { white-space: nowrap; }
+.ui-pre-wrap { white-space: pre-wrap; }
+.ui-break-words { overflow-wrap: anywhere; }
+.ui-break-all { word-break: break-all; }
+.ui-full-measure { max-width: none; }
+
+/* Ink & status colour helpers (token-only) */
+.ui-ink { color: var(--ink); }
+.ui-ink-2 { color: var(--ink-2); }
+.ui-accent-text { color: var(--accent); }
+.ui-ok-text { color: var(--ok); }
+.ui-info-text { color: var(--info); }
+.ui-warn-text { color: var(--warn); }
+.ui-danger-text { color: var(--danger); }
+
+/* Surface & border helpers */
+.ui-border { border: 1px solid var(--line); }
+.ui-border-strong { border: 1px solid var(--line-strong); }
+.ui-border-t { border-top: 1px solid var(--line); }
+.ui-border-b { border-bottom: 1px solid var(--line); }
+.ui-border-r { border-right: 1px solid var(--line); }
+.ui-radius { border-radius: var(--radius); }
+.ui-bg-ground { background: var(--ground); }
+.ui-bg-sunken { background: var(--sunken); }
+.ui-bg-raised { background: var(--raised); }
+
+/* Accessibility */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Electron drag regions */
+.drag-region { -webkit-app-region: drag; }
+.no-drag { -webkit-app-region: no-drag; }
+
+/* Overlay anchor below custom app bar */
+.below-app-bar { top: var(--app-bar-height, 44px) !important; }

@@ -231,6 +231,7 @@ class Database:
                     (conv_id,),
                 ).fetchall()
             }
+            self._detach_report_exports(conn, conv_id)
             deleted = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
             if deleted.rowcount <= 0:
                 return False
@@ -283,6 +284,7 @@ class Database:
         "id",
         "title",
         "prompt",
+        "workflow_binding",
         "schedule_kind",
         "cron_expr",
         "interval_seconds",
@@ -313,7 +315,7 @@ class Database:
         set(_SCHEDULED_TASK_COLUMNS) - {"id", "created_at", "config_revision"}
     )
     _SCHEDULED_TASK_CONFIG_COLS = frozenset({
-        "title", "prompt", "schedule_kind", "cron_expr", "interval_seconds", "run_at",
+        "title", "prompt", "workflow_binding", "schedule_kind", "cron_expr", "interval_seconds", "run_at",
         "timezone", "enabled", "overlap_policy", "notify_telegram", "telegram_chat_id",
         "reuse_conversation", "owner_principal_id", "permission_profile_id", "permission_profile_snapshot",
         "workspace_dir", "model_provider", "model_name", "model_reasoning_effort",
@@ -326,6 +328,7 @@ class Database:
     def create_scheduled_task(self, fields: dict[str, Any]) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
         values = {
+            "workflow_binding": "",
             "cron_expr": "",
             "interval_seconds": 0,
             "run_at": "",
@@ -469,11 +472,13 @@ class Database:
             cur = self.conn.execute(
                 """INSERT INTO scheduled_task_runs
                    (task_id, conversation_id, idempotency_key, lease_owner, lease_expires_at,
-                    started_at, finished_at, status, error, config_revision, task_snapshot, manual, scheduled_for, coalesced)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    started_at, finished_at, status, error, config_revision, task_snapshot, manual, scheduled_for, coalesced,
+                    workflow_binding, business_date)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (task_id, conversation_id, key, "" if reason else lease_owner, "" if reason else lease_expires_at,
                  now_iso, now_iso if reason else "", "skipped" if reason else "queued", reason,
-                 current["config_revision"], "" if reason else json.dumps(current), manual, values["scheduled_for"], values["coalesced"]),
+                 current["config_revision"], "" if reason else json.dumps(current), manual, values["scheduled_for"],
+                 values["coalesced"], current["workflow_binding"], values.get("business_date", "")),
             )
             if not manual:
                 self.conn.execute(
@@ -831,6 +836,33 @@ class Database:
             self.conn.execute("VACUUM")
             self.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
+    def report_output_undone(self, run_id: str, operation_id: str) -> bool:
+        return bool(self.fetchone(
+            """SELECT 1 FROM run_operations WHERE run_id=? AND related_operation_id=?
+               AND operation_kind='undo' AND status='verified'""", (run_id, operation_id)))
+
+    def _detach_report_exports(self, conn: sqlite3.Connection, conversation_id: str) -> None:
+        """Keep historical downloads and the final Undo state after chat deletion."""
+        reports = conn.execute(
+            """SELECT r.id, json_extract(r.result, '$.export_run.operation_id') AS operation_id
+               FROM agent_runs a JOIN report_runs r ON r.id=a.run_id
+               WHERE a.conversation_id=? AND json_extract(r.result, '$.export_run.run_id')=a.run_id""",
+            (conversation_id,)).fetchall()
+        for row in reports:
+            undone = self.report_output_undone(row["id"], row["operation_id"])
+            conn.execute("UPDATE report_runs SET result=json_patch(result, ?) WHERE id=?",
+                         (json.dumps({"export_run": None, "output_undone": undone}), row["id"]))
+
+    def prune_report_results(self, *, max_age_days: int | None = None) -> dict[str, int]:
+        """Forget source rows and findings independently of verified definitions and user files."""
+        with self.transaction() as conn:
+            if max_age_days is None:
+                count = conn.execute("DELETE FROM report_runs").rowcount
+            else:
+                cutoff = datetime.now(timezone.utc) - timedelta(days=max(1, int(max_age_days)))
+                count = conn.execute("DELETE FROM report_runs WHERE created_at < ?", (cutoff.isoformat(),)).rowcount
+        return {"report_results_deleted": count}
+
     def clear_scheduled_task_outputs(self) -> dict[str, int]:
         with self._lock:
             row = self.conn.execute(
@@ -922,11 +954,12 @@ class Database:
                     cursor = conn.execute(
                         """INSERT INTO messages (
                             conversation_id, role, content, thinking, status,
-                            response_duration_ms, attachments_json, created_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                            response_duration_ms, attachments_json, notice, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                         (conv_id, message["role"], message["content"], message.get("thinking", ""),
                          message.get("status", "complete"), message.get("response_duration_ms"),
-                         json.dumps(message["attachments"], ensure_ascii=False) if message.get("attachments") else "", now),
+                         json.dumps(message["attachments"], ensure_ascii=False) if message.get("attachments") else "",
+                         message.get("notice", ""), now),
                     )
                     message_id = cursor.lastrowid
                     covered_message_ids.append(int(message_id))
@@ -1087,6 +1120,7 @@ class Database:
                    response_duration_ms,
                    COALESCE(attachments_json, '') AS attachments_json,
                    provider_history_json,
+                   notice,
                    created_at
             FROM messages
             WHERE conversation_id = ?
@@ -1113,9 +1147,9 @@ class Database:
                 """
                 INSERT OR IGNORE INTO messages_archive (
                     id, conversation_id, role, content, thinking, status,
-                    response_duration_ms, attachments_json, provider_history_json, created_at, archived_at
+                    response_duration_ms, attachments_json, provider_history_json, notice, created_at, archived_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -1128,6 +1162,7 @@ class Database:
                         row["response_duration_ms"],
                         row["attachments_json"],
                         row["provider_history_json"],
+                        row["notice"],
                         row["created_at"],
                         now,
                     )
@@ -1153,9 +1188,9 @@ class Database:
                     """
                     INSERT INTO messages (
                         id, conversation_id, role, content, thinking, status,
-                        response_duration_ms, attachments_json, provider_history_json, created_at
+                        response_duration_ms, attachments_json, provider_history_json, notice, created_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         row["id"],
@@ -1167,6 +1202,7 @@ class Database:
                         row["response_duration_ms"],
                         row["attachments_json"] if "attachments_json" in row.keys() else "",
                         row["provider_history_json"],
+                        row["notice"],
                         row["created_at"],
                     ),
                 )

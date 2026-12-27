@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 from functools import wraps
 
+from app.agent.image_budget import WINDOW_PIXELS, shrink_file
 from app.agent.output_workspace import configured_screenshots_dir
 from app.agent.controller_policy import (
     ActionType,
@@ -1413,6 +1414,15 @@ def _uia_interact_app(alias: str, action: str, params: dict[str, Any], *, _bypas
 
 # ── Strategy 3: Coordinate click fallback ─────────────────────────────────────
 
+_MOUSE_BUTTON_EVENTS = {"left": (0x0002, 0x0004), "right": (0x0008, 0x0010), "middle": (0x0020, 0x0040)}
+
+
+def _mouse_button_events(button: str) -> tuple[int, int]:
+    """Return the Win32 (down, up) event flags for a mouse button."""
+    if button not in _MOUSE_BUTTON_EVENTS:
+        raise ValueError(f"Unknown mouse button: {button!r}. Use left, right or middle.")
+    return _MOUSE_BUTTON_EVENTS[button]
+
 
 @physical_pixels
 def _screen_click(x: int, y: int, button: str = "left", *, target_hwnd: int = 0, _bypass_gate: bool = False) -> str:
@@ -1437,6 +1447,7 @@ def _screen_click(x: int, y: int, button: str = "left", *, target_hwnd: int = 0,
             return pending
 
     try:
+        down, up = _mouse_button_events(button)
         check_cancelled()
         ctypes.windll.user32.SetCursorPos(x, y)
         cancellable_sleep(0.05)
@@ -1444,13 +1455,6 @@ def _screen_click(x: int, y: int, button: str = "left", *, target_hwnd: int = 0,
         if target_error:
             return json.dumps({"status": "blocked", "reason_code": "target_focus_changed", "error": target_error})
 
-        MOUSEEVENTF_LEFTDOWN = 0x0002
-        MOUSEEVENTF_LEFTUP = 0x0004
-        MOUSEEVENTF_RIGHTDOWN = 0x0008
-        MOUSEEVENTF_RIGHTUP = 0x0010
-
-        down = MOUSEEVENTF_RIGHTDOWN if button == "right" else MOUSEEVENTF_LEFTDOWN
-        up = MOUSEEVENTF_RIGHTUP if button == "right" else MOUSEEVENTF_LEFTUP
         check_cancelled()
         ctypes.windll.user32.mouse_event(down, 0, 0, 0, 0)
         try:
@@ -1899,7 +1903,8 @@ def _focus_target_window(
         if int(win32gui.GetForegroundWindow()) == hwnd:
             return None
         try:
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
+            if win32gui.IsIconic(hwnd):
+                win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
         except Exception:
             pass
         try:
@@ -1980,16 +1985,21 @@ _VK_MAP: dict[str, int] = {
 KEYEVENTF_KEYUP = 0x0002
 
 
-def _vk_for_key(key: str) -> int:
-    """Return the VK code for a key name. Handles single chars and mapped names."""
+def _vks_for_key(key: str) -> list[int]:
+    """Return the VK codes to hold for a key name or character, modifiers first."""
     k = key.lower().strip()
     if k in _VK_MAP:
-        return _VK_MAP[k]
-    if len(k) == 1:
-        import win32api
-        vk = win32api.VkKeyScan(k) & 0xFF
-        return vk
-    raise ValueError(f"Unknown key: {key!r}")
+        return [_VK_MAP[k]]
+    k = "+" if k == "plus" else k
+    if len(k) != 1:
+        raise ValueError(f"Unknown key: {key!r}")
+    import win32api
+    scan = int(win32api.VkKeyScan(k))
+    # The high byte is Shift 1, Ctrl 2, Alt 4; anything above that is a
+    # layout-specific shift this function cannot press.
+    if scan < 0 or scan >> 8 & ~7:
+        raise ValueError(f"Key {key!r} cannot be typed with the current keyboard layout.")
+    return [vk for bit, vk in ((1, 0x10), (2, 0x11), (4, 0x12)) if scan >> 8 & bit] + [scan & 0xFF]
 
 
 def _ctrl_hotkey(
@@ -2050,11 +2060,14 @@ def _ctrl_hotkey(
         if target_error:
             return _keyboard_blocked_result(target_error, keys=keys)
 
-        parts = [p.strip() for p in keys.split("+") if p.strip()]
-        if not parts:
+        parts = [p.strip() for p in keys.split("+")]
+        if not any(parts):
             return json.dumps({"status": "error", "error": "No keys provided."})
 
-        vk_codes = [_vk_for_key(p) for p in parts]
+        try:
+            vk_codes = list(dict.fromkeys(vk for part in parts for vk in _vks_for_key(part)))
+        except ValueError as exc:
+            return json.dumps({"status": "error", "reason_code": "unsupported_key", "error": str(exc), "keys": keys}, ensure_ascii=False)
 
         pressed = []
         try:
@@ -2230,7 +2243,7 @@ def _ctrl_window_action(
 
 @physical_pixels
 def _ctrl_scroll(direction: str = "down", clicks: int = 3, x: int = -1, y: int = -1, *, target_hwnd: int = 0, _bypass_gate: bool = False) -> str:
-    """Scroll the mouse wheel. direction: up|down. clicks: scroll steps (default 3)."""
+    """Scroll the mouse wheel. direction: up|down|left|right. clicks: scroll steps (default 3)."""
     if not _bypass_gate and not is_screen_fallback_allowed():
         return json.dumps({
             "status": "blocked",
@@ -2252,7 +2265,10 @@ def _ctrl_scroll(direction: str = "down", clicks: int = 3, x: int = -1, y: int =
     try:
         check_cancelled()
         MOUSEEVENTF_WHEEL = 0x0800
+        MOUSEEVENTF_HWHEEL = 0x1000
         WHEEL_DELTA = 120
+        if direction not in {"up", "down", "left", "right"}:
+            return json.dumps({"status": "error", "error": f"Unknown scroll direction: {direction!r}. Use up, down, left or right."})
 
         if (x, y) != (-1, -1):
             ctypes.windll.user32.SetCursorPos(x, y)
@@ -2262,8 +2278,9 @@ def _ctrl_scroll(direction: str = "down", clicks: int = 3, x: int = -1, y: int =
             return json.dumps({"status": "blocked", "reason_code": "target_focus_changed", "error": target_error})
         check_cancelled()
 
-        delta = WHEEL_DELTA * clicks if direction == "up" else -(WHEEL_DELTA * clicks)
-        ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta & 0xFFFFFFFF, 0)
+        wheel = MOUSEEVENTF_WHEEL if direction in {"up", "down"} else MOUSEEVENTF_HWHEEL
+        delta = WHEEL_DELTA * clicks if direction in {"up", "right"} else -(WHEEL_DELTA * clicks)
+        ctypes.windll.user32.mouse_event(wheel, 0, 0, delta & 0xFFFFFFFF, 0)
 
         _audit.log("controller.scroll", data={"direction": direction, "clicks": clicks})
         return json.dumps({"status": "ok", "direction": direction, "clicks": clicks, "method": "scroll"})
@@ -2296,13 +2313,7 @@ def _ctrl_double_click(x: int, y: int, button: str = "left", *, target_hwnd: int
             return pending
 
     try:
-        MOUSEEVENTF_LEFTDOWN = 0x0002
-        MOUSEEVENTF_LEFTUP = 0x0004
-        MOUSEEVENTF_RIGHTDOWN = 0x0008
-        MOUSEEVENTF_RIGHTUP = 0x0010
-        down = MOUSEEVENTF_RIGHTDOWN if button == "right" else MOUSEEVENTF_LEFTDOWN
-        up = MOUSEEVENTF_RIGHTUP if button == "right" else MOUSEEVENTF_LEFTUP
-
+        down, up = _mouse_button_events(button)
         completed_clicks = 0
         for _ in range(2):
             check_cancelled()
@@ -2470,14 +2481,7 @@ def _ctrl_drag(start_x: int, start_y: int, end_x: int, end_y: int, button: str =
             return pending
 
     try:
-        MOUSEEVENTF_LEFTDOWN = 0x0002
-        MOUSEEVENTF_LEFTUP = 0x0004
-        MOUSEEVENTF_RIGHTDOWN = 0x0008
-        MOUSEEVENTF_RIGHTUP = 0x0010
-        MOUSEEVENTF_MOVE = 0x0001
-
-        btn_down = MOUSEEVENTF_LEFTDOWN if button != "right" else MOUSEEVENTF_RIGHTDOWN
-        btn_up = MOUSEEVENTF_LEFTUP if button != "right" else MOUSEEVENTF_RIGHTUP
+        btn_down, btn_up = _mouse_button_events(button)
 
         check_cancelled()
         ctypes.windll.user32.SetCursorPos(start_x, start_y)
@@ -2545,7 +2549,7 @@ def _ctrl_list_processes(filter_name: str = "") -> str:
 
         results.sort(key=lambda p: p["memory_mb"], reverse=True)
         _audit.log("controller.list_processes", data={"filter": filter_name, "count": len(results)})
-        return json.dumps({"status": "ok", "count": len(results), "processes": results[:50]})
+        return json.dumps({"status": "ok", "count": len(results), "processes": results})
 
     except ImportError:
         return json.dumps({
@@ -2602,7 +2606,7 @@ def _ctrl_screenshot_region(x: int, y: int, width: int, height: int, *, _above_h
         return json.dumps({"status": "error", "error": str(e)})
 
 
-def _ctrl_screenshot_window(title: str = "", hwnd: int = 0) -> str:
+def _ctrl_screenshot_window(title: str = "", hwnd: int = 0, max_pixels: int = WINDOW_PIXELS) -> str:
     """Capture one window through PrintWindow without sampling the desktop."""
     dec = _gate(ActionType.READ)
     if dec.blocked:
@@ -2641,7 +2645,9 @@ def _ctrl_screenshot_window(title: str = "", hwnd: int = 0) -> str:
             origin_y=int(captured_rect["y"]),
             above_hwnd=target_hwnd,
         )
-        payload = {"status": "ok", "path": str(filepath),
+        # Only after redaction: private pixels must never be blended into the smaller picture.
+        size = shrink_file(filepath, max_pixels)
+        payload = {"status": "ok", "path": str(filepath), **size,
                    "region": {"x": captured_rect["x"], "y": captured_rect["y"],
                               "width": width, "height": height},
                    "size_kb": round(filepath.stat().st_size / 1024, 1),
@@ -2659,8 +2665,8 @@ def _ctrl_screenshot_window(title: str = "", hwnd: int = 0) -> str:
             "y": int(rect.get("y", 0)),
         }
         payload["coordinate_hint"] = (
-            "For window screenshot pixels, absolute_x = coordinate_origin.x + image_x "
-            "and absolute_y = coordinate_origin.y + image_y."
+            "Give computer_functions_act the x and y of a pixel in this picture and its state_id. "
+            "Monaw converts them to the window."
         )
     return json.dumps(payload, ensure_ascii=False)
 

@@ -104,3 +104,20 @@ def test_disallowed_http_endpoint_never_opens_transport_or_control_dispatch(monk
     result = json.loads(registry.get_tool("mcp_refresh_tools")["callable"](server_name=cfg.name))
     assert result["reason_code"] == "mcp_destination_not_allowed"
     assert contacts == []
+
+
+def test_reconnect_reports_a_server_that_did_not_start(monkeypatch):
+    from app.agent import controller_policy
+    settings = AgentSettings()
+    settings.mcp.servers = [MCPServerConfig(name="server", command="fixture")]
+    settings.permissions.mode = "full_access"
+    monkeypatch.setattr(controller_policy, "_load_runtime_settings", lambda: settings)
+    monkeypatch.setattr(tools, "_mcp_available", lambda: False)
+    monkeypatch.setattr(tools, "reconnect_runtime_mcp_server",
+                        lambda *_a, **_k: {"name": "server", "connected": False, "state": "failed"})
+    monkeypatch.setattr(tools, "_refresh_server_tools", lambda *_a: {"ok": False, "last_error": "command not found"})
+    registry = ToolRegistry()
+    tools.register_tools(registry, settings)
+    result = json.loads(registry.get_tool("mcp_reconnect_server")["callable"](server_name="server"))
+    assert result["ok"] is False
+    assert "command not found" in result["error"]

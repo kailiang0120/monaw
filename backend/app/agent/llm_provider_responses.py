@@ -270,9 +270,14 @@ def extract_openai_response_tool_calls(response: Any, tool_call_factory: Callabl
 
 
 def openai_response_provider_messages(response: Any) -> list[dict]:
+    """Every item the next request must replay, in order.
+
+    What the model told the user belongs here too. Without it, the model does
+    not know it already announced a step and announces it again with each call.
+    """
     messages: list[dict] = []
     for item in openai_response_output_items(response):
         item_type = obj_get(item, "type", "")
-        if item_type in {"function_call", "reasoning"}:
+        if item_type in {"function_call", "message", "reasoning"}:
             messages.append(obj_to_dict(item))
     return messages

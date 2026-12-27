@@ -1,7 +1,18 @@
+import atexit
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# Tests must never touch the developer's own Monaw. The app reads these when it is first
+# imported, so they are set here, before any test module loads.
+_TEST_HOME = Path(tempfile.mkdtemp(prefix="monaw-tests-")).resolve()
+os.environ["MONAW_HOME"] = str(_TEST_HOME)
+os.environ["AGENT_RUNTIME_DIR"] = str(_TEST_HOME / "runtime")
+os.environ["AGENT_WORKSPACE_DIR"] = str(_TEST_HOME / "workspace")
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
 
 os.environ.setdefault("MONAW_CONTROL_SECRET", "test-control-secret-that-is-at-least-32-characters")
 # Never launch the built-in Chrome DevTools MCP server through npx from tests.
@@ -37,12 +48,14 @@ TEST_GROUPS = {
         "test_approval_injection.py",
         "test_execution_resume.py",
         "test_harness_completion.py",
+        "test_visual_check.py",
         "test_harness_evaluations.py",
         "test_task_progress.py",
         "test_iteration_budget.py",
         "test_job_manager.py",
         "test_llm_client_schema.py",
         "test_sensitive_url_redaction.py",
+        "test_prompt_cache_prefix.py",
         "test_provider_contracts.py",
         "test_retry.py",
         "test_run_events.py",
@@ -59,6 +72,7 @@ TEST_GROUPS = {
         "test_durable_journal.py",
         "test_durable_recovery.py",
         "test_live_context_budget.py",
+        "test_local_models.py",
         "test_tool_registry_enhanced.py",
         "test_builtin_mcp.py",
         "test_turn_loop.py",
@@ -89,12 +103,15 @@ TEST_GROUPS = {
     "skills": {
         "test_background_capture.py",
         "test_computer_state.py",
+        "test_image_budget.py",
         "test_computer_input.py",
         "test_browser_fetch.py",
         "test_browser_extension_bridge.py",
         "test_browser_extension_install.py",
         "test_browser_extension_tools.py",
         "test_playbooks.py",
+        "test_report_workflows.py",
+        "test_report_export_undo.py",
         "test_browser_locator_metadata.py",
         "test_browser_playbook_real_chrome.py",
         "test_browser_real_chrome.py",
@@ -104,9 +121,11 @@ TEST_GROUPS = {
         "test_local_chrome_launch.py",
         "test_exec_tool.py",
         "test_filesystem_tools.py",
+        "test_file_preview.py",
         "test_file_mutation_preview.py",
         "test_file_mutation_evidence.py",
         "test_file_mutation_integration.py",
+        "test_file_edit_verification.py",
         "test_file_mutation_undo.py",
         "test_p7_process_recovery.py",
         "test_mcp_bridge.py",
@@ -118,6 +137,7 @@ TEST_GROUPS = {
         "test_memory_review.py",
         "test_memory_embeddings.py",
         "test_storage_usage.py",
+        "test_screen_snapshots.py",
         "test_memory_store.py",
         "test_memory_archive.py",
         "test_memory_context_management.py",
@@ -189,6 +209,15 @@ def isolate_browser_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(extension_common, "installed_extension_dir", lambda: tmp_path / "browser-extension")
     monkeypatch.setattr(extension_common, "status_file", lambda: tmp_path / "browser-extension-status.json")
     yield
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings():
+    """Start every test from default settings, not from what an earlier test saved."""
+    from app.agent.runtime_paths import RUNTIME_DIR
+
+    assert RUNTIME_DIR.is_relative_to(_TEST_HOME), "Tests must not use the developer's own Monaw folder"
+    (RUNTIME_DIR / "settings.json").unlink(missing_ok=True)
 
 
 @pytest.fixture(autouse=True)

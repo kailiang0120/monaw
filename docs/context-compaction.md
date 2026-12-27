@@ -9,7 +9,8 @@ generated summaries, and is included in every task request.
 | Original task goal | The original saved text, outside the summary. It is saved before the first model request, including when no plan or tool result exists yet. Existing secret redaction still applies. |
 | Current progress | Every outcome's ID, acceptance criteria, targets, status, reason, and evidence references. Done, pending, failed, blocked, and waiting-for-user states are retained. |
 | User requests and corrections for an open task | Exact saved user messages and applied steering since the task's history boundary. They are restored directly from message storage, independently of the generated summary, until the task completes or is explicitly replaced. |
-| Failed or paused turns in the active task | Their complete saved requests, applied steering, assistant responses, final statuses, and all saved tool inputs and outputs. No five-result limit or result-preview truncation applies to protected turns. |
+| Failed or paused turns in the active task | Their complete saved requests, applied steering, assistant responses, final statuses, and every tool step that did not succeed. Steps that succeeded are also restored in full while they fit. |
+| Successful steps of those turns, when the request does not fit | Each long input or result is cut to its first 1,500 and last 500 characters. If that is still too large, a generated summary replaces them. The originals stay in saved tool history. |
 | Failed tool rounds in the running turn | The call and all sibling results stay together and are excluded from shortening and summarization for the rest of that turn. |
 | Current user instructions and latest tool round | Live compaction preserves instructions and does not split a tool-call/result round. Successful large observations may be shortened when the context budget requires it. |
 | Older completed conversation and successful observations | Eligible for a generated background summary. Long successful tool results may use bounded excerpts; their originals remain in saved tool history. |
@@ -56,8 +57,8 @@ restoration allows up to 1,000 messages, counting both the uncompacted suffix an
 the earlier retained user inputs. Exceeding that guard pauses restoration rather
 than shortening the suffix. Live context also reserves room for the
 model's reply and counts the system prompt, tool schemas, messages, and images.
-If protected material cannot fit, Monaw pauses with a context-budget error.
-It does not silently shorten that material or send an oversized model request.
+If instructions, failure records, and the latest tool round alone cannot fit, Monaw
+pauses with a context-budget error. It does not silently shorten that material or send an oversized model request.
 Using a model with a larger context or reducing selected tools can help with
 the token limit; the saved transcript remains available if the task needs to be
 split into a new chat.

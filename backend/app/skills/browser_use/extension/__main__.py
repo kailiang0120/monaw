@@ -25,7 +25,7 @@ from .common import configured_port, installed_extension_dir, manifest_version, 
 from .install import ensure_pairing_port, write_connection_status
 from .session import ToolError
 from .tools_schema import TOOL_DEFINITIONS
-from .toolset import ActionPreflightError, BrowserTools, ToolOutput
+from .toolset import BrowserTools, ToolOutput
 
 logger = logging.getLogger("monaw.browser_extension")
 
@@ -66,6 +66,30 @@ def _error(message: str, action_id: str = "") -> types.CallToolResult:
     return types.CallToolResult(content=[types.TextContent(type="text", text=message)], isError=True, structuredContent=structured)
 
 
+# Openings of Monaw's own messages, for the checks that raise them without a code.
+_REASON_BY_PREFIX = {
+    "stale_element:": "browser_stale_element",
+    "page_disconnected:": "browser_stale_element",
+    "target_obscured:": "browser_element_not_ready",
+    "unsafe_visual_fallback:": "browser_visual_target_unavailable",
+    "inaccessible_frame:": "browser_frame_inaccessible",
+}
+_REASON_BY_BRIDGE_CODE = {
+    "extension_port_unavailable": "browser_extension_port_unavailable",
+    "extension_timeout": "browser_chrome_not_responding",
+    "extension_not_connected": "browser_connection_unavailable",
+    "extension_disconnected": "browser_connection_unavailable",
+}
+
+
+def _preflight_reason(exc: ToolError | ExtensionError) -> str:
+    if isinstance(exc, ExtensionError):
+        return _REASON_BY_BRIDGE_CODE.get(exc.code, "")
+    if exc.reason_code:
+        return exc.reason_code
+    return next((code for prefix, code in _REASON_BY_PREFIX.items() if str(exc).startswith(prefix)), "")
+
+
 def build_server(tools: BrowserTools, ensure_listening) -> Server:
     server: Server = Server("monaw-chrome-extension")
 
@@ -75,6 +99,9 @@ def build_server(tools: BrowserTools, ensure_listening) -> Server:
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict[str, Any]) -> types.CallToolResult:
+        if name == "__monaw_stop":
+            await tools.stop(str(arguments.get("call_id") or ""))
+            return types.CallToolResult(content=[])
         try:
             # Authorization metadata is added by the trusted parent adapter and
             # deliberately absent from the model's public input schema.
@@ -85,23 +112,22 @@ def build_server(tools: BrowserTools, ensure_listening) -> Server:
                 raise ToolError("Unknown browser tool.")
             jsonschema.validate(checked_args, definition["inputSchema"])
             await ensure_listening()
-            return _result(await tools.call(name, arguments or {}))
+            call_id = (arguments.get("call_id") if name == "__monaw_action_context"
+                       else (arguments.get("__monaw_authorization") or {}).get("action_id"))
+            return _result(await tools.call(name, arguments or {}, call_id=str(call_id or "")))
         except jsonschema.ValidationError:
             return _error("Browser arguments do not match the tool schema.")
-        except ActionPreflightError as exc:
-            if name == "__monaw_action_context" and exc.reason_code in {"locator_not_found", "locator_ambiguous"}:
+        except (ToolError, ExtensionError) as exc:
+            reason_code = _preflight_reason(exc)
+            if name == "__monaw_action_context" and reason_code:
                 return types.CallToolResult(
                     content=[types.TextContent(type="text", text=str(exc))],
                     isError=True,
                     structuredContent={"action_preflight_failure": {
-                        "reason_code": exc.reason_code,
+                        "reason_code": reason_code,
                         "action_executed": False,
                     }},
                 )
-            return _error(str(exc), str((arguments.get("__monaw_authorization") or {}).get("action_id") or ""))
-        except ToolError as exc:
-            return _error(str(exc), str((arguments.get("__monaw_authorization") or {}).get("action_id") or ""))
-        except ExtensionError as exc:
             return _error(str(exc), str((arguments.get("__monaw_authorization") or {}).get("action_id") or ""))
 
     return server

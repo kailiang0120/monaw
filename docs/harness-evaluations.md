@@ -19,7 +19,9 @@ One completion repair is allowed before an unfinished task pauses with
 model request.
 
 `file_change` outcomes require successful evidence from the native file verifier
-for every target. Paths come from the authenticated operation snapshot; copying
+for every target. A command, copy, or rename has no such evidence, so its target
+counts once `fs_stat`, `fs_read`, `fs_hash`, or `preview_file` finds the file after
+its last change in this task. Paths come from the authenticated operation snapshot; copying
 a file proves the destination change, not a change to its source. Tool-supplied
 verification labels and invented evidence IDs cannot establish that proof. A
 later recorded mutation reopens a completed outcome for the same path and
@@ -31,9 +33,11 @@ mistaken kind can be corrected with a reason while retaining its criteria and
 targets. The correction is recorded. This avoids forcing repeated file edits
 just to repair a planning mistake. Existing work cannot become an `answer`
 outcome, including through an intermediate kind; add a separate delivery outcome.
-Answer-only outcomes cannot claim file targets. Shell, MCP, and other effects without native
-file verification use general outcomes and independent checks. This is task
+Answer-only outcomes cannot claim file targets. Other shell, MCP, and external
+effects use general outcomes and independent checks. This is task
 tracking, not another permission system or proof of arbitrary semantic correctness.
+The same command may run at most twice in a row in one turn. Changing a file with
+a file tool lets it run again, so editing and rebuilding is not cut short.
 The model still judges whether results satisfy the requested outcome. Changes
 made outside recorded native operations are not continuously monitored.
 

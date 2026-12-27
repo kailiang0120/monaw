@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
 import type { ScheduleKind } from '../../lib/api/types'
+import { Icon } from '../ui/Icon'
 import { SegmentedControl } from '../ui/Panel'
 import { CronHelper } from './CronHelper'
 import { DateTimePicker } from './DateTimePicker'
@@ -94,7 +94,7 @@ export function ScheduleEditor({
   }
 
   return (
-    <div className="space-y-3">
+    <div className="ui-stack-3">
       <SegmentedControl
         ariaLabel="Schedule frequency"
         fullWidth
@@ -111,27 +111,35 @@ export function ScheduleEditor({
               type="button"
               aria-expanded={rawCronOpen}
               onClick={() => setRawCronOpen((value) => !value)}
-              className="st-btn st-btn-ghost -ml-2"
+              className="st-btn st-btn-ghost"
             >
-              <ChevronDown size={12} className={`transition-transform ${rawCronOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+              <Icon
+                name="chevron-down"
+                size={12}
+                className="st-disclosure-chevron"
+                style={{ transform: rawCronOpen ? 'rotate(180deg)' : undefined }}
+              />
               {rawCronOpen ? 'Hide custom expression' : 'Write a custom expression'}
             </button>
             {rawCronOpen && (
-              <div className="mt-2 grid grid-cols-5 gap-2">
+              <div
+                className="ui-mt-2 ui-grid ui-gap-2"
+                style={{ gridTemplateColumns: 'repeat(5, minmax(0, 1fr))' }}
+              >
                 {CRON_FIELDS.map(({ label, placeholder, hint }, index) => (
-                  <div key={label} className="space-y-1">
-                    <p className="st-hint text-center">{label}</p>
+                  <div key={label} className="ui-stack-1">
+                    <p className="st-hint ui-text-center">{label}</p>
                     <input
                       value={cronDraftParts[index]}
                       aria-label={`Cron ${label.toLowerCase()}`}
                       onChange={(event) => updateCronField(index, event.target.value)}
                       onBlur={() => finalizeCronField(index)}
-                      className="st-input text-center font-mono"
+                      className="st-input ui-text-center ui-mono"
                       placeholder={placeholder}
                       spellCheck={false}
                       autoComplete="off"
                     />
-                    <p className="st-hint text-center text-[0.625rem]">{hint}</p>
+                    <p className="st-hint ui-text-center" style={{ fontSize: 10 }}>{hint}</p>
                   </div>
                 ))}
               </div>
@@ -141,17 +149,15 @@ export function ScheduleEditor({
       )}
 
       {scheduleKind === 'interval' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="st-stepper"
-            style={{ border: '1px solid var(--st-border-strong)', background: 'var(--st-surface-sunken)' }}
-          >
+        <div className="ui-flex ui-wrap ui-center ui-gap-2">
+          <div className="st-stepper">
             <button
               type="button"
               disabled={interval.value <= 1}
               onClick={() => adjustValue(-1)}
               aria-label="Decrease interval"
               className="st-btn st-btn-ghost st-btn-icon"
+              style={{ border: 0 }}
             >
               −
             </button>
@@ -164,14 +170,15 @@ export function ScheduleEditor({
                 const next = Math.max(1, Number(event.target.value) || 1)
                 onIntervalSecondsChange(intervalToSeconds(next, interval.unit))
               }}
-              className="st-stepper-input [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-              style={{ color: 'var(--st-text)' }}
+              className="st-stepper-input st-input-number"
+              style={{ width: '3.5rem', border: 0, textAlign: 'center', color: 'var(--ink)' }}
             />
             <button
               type="button"
               onClick={() => adjustValue(1)}
               aria-label="Increase interval"
               className="st-btn st-btn-ghost st-btn-icon"
+              style={{ border: 0 }}
             >
               +
             </button>
@@ -179,9 +186,8 @@ export function ScheduleEditor({
 
           <SegmentedControl
             ariaLabel="Interval unit"
-            className="flex-1"
+            className="ui-flex-1"
             fullWidth
-            itemClassName="capitalize"
             value={interval.unit}
             onChange={(unit) => onIntervalSecondsChange(intervalToSeconds(interval.value, unit))}
             options={UNITS.map((unit) => ({ value: unit, label: unit }))}
@@ -193,7 +199,7 @@ export function ScheduleEditor({
 
       {scheduleKind !== 'interval' && (
         <div>
-          <p className="st-hint mb-1.5">Times are interpreted in this timezone</p>
+          <p className="st-hint ui-mb-1">Times are interpreted in this timezone</p>
           <TimezoneSelect value={timezone} onChange={onTimezoneChange} />
         </div>
       )}

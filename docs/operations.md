@@ -157,13 +157,16 @@ longer active. It then reads the journal and verifies supported file effects
 without replaying tool calls. Continue is offered only when the checkpoint and
 current scope are safe to restore. Shell, Browser, MCP, and other opaque effects
 may remain `needs_review`; inspect their external state before starting another
-action that could repeat them. A file operation can be verified only while its
+action that could repeat them. The chat takes no new message until then: the card
+above the message box names the action, and **I've checked it** ends that task so the
+chat can go on. The record keeps the action as uncertain. A file operation can be verified only while its
 private evidence is valid and the current file still matches the expected
 identity and fingerprint.
 
-Undo is limited to verified native operations on ordinary files: creating or
-overwriting a file, deleting a file, or moving a file on the same volume with
-`fs_move`. It is not a general file restore. Copy, the separate `fs_rename`
+Undo is limited to verified native operations on ordinary files: creating,
+overwriting, editing (`fs_patch`), or adding to (`fs_append`) a file, deleting a
+file, or moving a file on the same volume with `fs_move`. An edit of a file larger
+than 4 MiB or of a linked file is saved without verification or Undo. It is not a general file restore. Copy, the separate `fs_rename`
 tool, folders and folder trees, links, cross-volume moves, shell commands,
 browser actions, MCP calls, and unsupported metadata changes do not have Undo
 through the current API. Undo checks the current read/write/delete permissions
@@ -210,7 +213,9 @@ events, the API returns `410 events_expired`; Monaw reloads the atomic Run
 snapshot and operation list. That restores the current status and operation
 timeline, though older intermediate state changes may be gone.
 
-Deleting a conversation removes its Run, operation, and event rows. Monaw
+Deleting a conversation removes its messages, the files and screenshots uploaded to
+it, and its Run, operation, and event rows. An upload that another conversation
+still uses is kept. Your original files are not touched. Monaw
 returns `409` while the conversation has an active, paused, interrupted, or
 `needs_review` Run, or an unresolved operation. Stop or resolve it before
 deleting the conversation so recovery evidence is not lost. After deletion,
@@ -229,11 +234,15 @@ Deleting the `.monaw` folder manually also removes snapshots and any older
 workspace stored inside it. It does not remove `Documents\monaw` or selected
 project folders outside `.monaw`.
 
+Files from conversations deleted by earlier versions, and uploads that were never
+sent, are not removed automatically. **Settings > Storage** lists them under
+**Uploads no chat uses**, where you can delete them.
+
 ## Retention And Full Local Deletion
 
 Monaw enforces runtime retention on startup and every six hours for
 observability data, debug bundles, backend logs, approval/access-grant history,
-attachment registry data, browser/MCP diagnostics, scheduled-task output,
+attachment registry data, browser/MCP diagnostics, scheduled-task output, report comparison history,
 terminal Run events, pending snapshot deletions, and old unreferenced file
 snapshots. Active/recoverable snapshots are preserved. Snapshot Undo evidence
 expires after 30 days; once a conversation is deleted, its Run-scoped Undo

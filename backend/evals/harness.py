@@ -151,7 +151,8 @@ class FixtureClient:
 
         if self.case == "no_progress":
             return call("lookup", {"query": "missing record"})
-        task = task_from_prompt(system_prompt)
+        # OpenAI receives the current task state as the last, developer message.
+        task = task_from_prompt(messages[-1]["content"] if messages[-1].get("role") == "developer" else "")
         steps = task["steps"]
         evidence = task["recent_evidence"]
         if not steps:
@@ -395,7 +396,6 @@ async def evaluate_case(case, root, *, provider="fixture", model="", api_key="")
             max_iterations=24,
             max_turn_seconds=180,
             max_llm_call_seconds=60,
-            max_tokens_per_turn=180_000,
         )
         paused = False
         try:

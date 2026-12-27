@@ -1,12 +1,16 @@
 import { useId } from 'react'
-import { Brain, Loader2 } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import type { ModelOptions } from '../lib/api/types'
 import {
+  connectionGroupLabel,
+  isRemovedService,
+  isUnofferedModel,
   modelLabel,
   modelSelectionKey,
   modelUnavailableReason,
   reasoningEffortsForProvider,
   selectModel,
+  toolLimitLabel,
   type ModelSelection,
 } from '../lib/modelSelection'
 import { Dropdown, type DropdownOption } from './Dropdown'
@@ -45,24 +49,27 @@ export function ModelPicker({
       selection,
       value: modelSelectionKey(selection),
       label: modelLabel(selection, catalog),
-      group: connection.label,
+      group: connectionGroupLabel(connection),
       disabled: connection.available === false,
+      limit: toolLimitLabel(selection, catalog),
     }
   }))
   const selectedListed = choices.some((choice) => choice.value === selectedKey)
   const selectedConnection = catalog.providers.find((connection) => connection.id === value.provider)
+  const removed = isRemovedService(value.provider, catalog)
   const missingLabel = !selectedConnection
     ? 'catalog unavailable'
-    : selectedConnection.available === false ? 'unavailable' : 'not listed'
-  const options: DropdownOption<string>[] = choices.map((choice) => ({
+    : selectedConnection.available === false ? 'unavailable'
+      : isUnofferedModel(value, catalog) ? 'your saved choice' : 'not listed'
+  const options: DropdownOption<string>[] = choices.map(({ limit, ...choice }) => ({
     ...choice,
-    label: `${choice.label}${choice.disabled ? ' · unavailable' : ''}`,
-    shortLabel: choice.label,
+    label: `${choice.label}${limit ? ` · ${limit}` : ''}${choice.disabled ? ' · unavailable' : ''}`,
+    shortLabel: `${choice.label}${limit ? ` · ${limit}` : ''}`,
   }))
   if (!selectedListed) {
     options.unshift({
       value: selectedKey,
-      label: `${selectedConnection ? modelLabel(value, catalog) : value.model_name} · ${missingLabel}`,
+      label: removed ? modelLabel(value, catalog) : `${selectedConnection ? modelLabel(value, catalog) : value.model_name} · ${missingLabel}`,
       shortLabel: modelLabel(value, catalog),
       disabled: true,
     })
@@ -79,13 +86,13 @@ export function ModelPicker({
       : selectedConnection ? modelLabel(value, catalog) : value.model_name
   const effortOptions: DropdownOption<ModelSelection['reasoning_effort']>[] = efforts.map((effort) => ({
     value: effort,
-    label: effort === 'xhigh' ? 'Extra high' : effort[0].toUpperCase() + effort.slice(1),
+    // Codex shows "low" as Light, so a ChatGPT sign-in uses the same word.
+    label: effort === 'xhigh' ? 'Extra high' : effort === 'low' && value.provider === 'codex' ? 'Light' : effort[0].toUpperCase() + effort.slice(1),
   }))
   if (!efforts.includes(value.reasoning_effort)) {
     effortOptions.unshift({ value: value.reasoning_effort, label: `${value.reasoning_effort} · unavailable`, disabled: true })
   }
 
-  /** Apply explicit model changes while preserving unsupported saved values. */
   const chooseModel = (key: string) => {
     if (key === 'default') {
       onFollowDefault?.()
@@ -98,9 +105,12 @@ export function ModelPicker({
   }
 
   return (
-    <div aria-busy={loading || undefined} className={`min-w-0 ${compact ? 'flex flex-wrap items-center justify-end gap-2' : 'space-y-2'}`}>
-      <div className={compact ? 'min-w-0 max-w-[42vw]' : ''}>
-        <label className={compact ? 'sr-only' : 'st-label mb-1 block'} htmlFor={`${id}-model`}>{label}</label>
+    <div
+      aria-busy={loading || undefined}
+      className={compact ? 'ui-min-w-0 ui-flex ui-wrap ui-center ui-justify-end ui-gap-2' : 'ui-min-w-0 ui-stack-2'}
+    >
+      <div className={compact ? 'ui-min-w-0' : ''} style={compact ? { maxWidth: '42vw' } : undefined}>
+        <label className={compact ? 'sr-only' : 'st-label ui-mb-1 ui-block'} htmlFor={`${id}-model`}>{label}</label>
         <Dropdown
           id={`${id}-model`}
           ariaLabel={label}
@@ -115,14 +125,14 @@ export function ModelPicker({
           align={compact ? 'right' : 'left'}
           className={compact ? 'composer-model-control' : ''}
           icon={compact ? loading
-            ? <Loader2 size={12} className="composer-model-icon animate-spin motion-reduce:animate-none" aria-hidden="true" />
-            : <Brain size={12} className="composer-model-icon" aria-hidden="true" /> : undefined}
+            ? <Spinner size={12} className="composer-model-icon" />
+            : <Icon name="chip" size={14} className="composer-model-icon" /> : undefined}
           title={`${label}: ${title}`}
         />
       </div>
       {!loading && !followDefault && efforts.length > 0 && (
-        <div className={compact ? 'w-[105px]' : ''}>
-          <label className={compact ? 'sr-only' : 'st-label mb-1 block'} htmlFor={`${id}-effort`}>Reasoning effort</label>
+        <div style={compact ? { width: '6.8rem' } : undefined}>
+          <label className={compact ? 'sr-only' : 'st-label ui-mb-1 ui-block'} htmlFor={`${id}-effort`}>Reasoning effort</label>
           <Dropdown
             id={`${id}-effort`}
             ariaLabel="Reasoning effort"
@@ -138,7 +148,7 @@ export function ModelPicker({
       {reason && (
         <div className="model-picker-status">
           <span id={`${id}-status`} role="status">{reason}</span>
-          {!selectedConnection && onRetry && (
+          {!selectedConnection && !removed && onRetry && (
             <button type="button" className="model-picker-retry" onClick={onRetry}>Retry</button>
           )}
         </div>

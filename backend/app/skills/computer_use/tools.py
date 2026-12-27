@@ -18,9 +18,11 @@ from app.agent.controller_policy import (
     is_screen_fallback_allowed,
     resolve_permission,
 )
+from app.agent.durable.operation_execution import without_effect
 from app.agent.execution_resume import register_executor
 from app.agent.tool_cancellation import check_cancelled, cancellation_requested, cancellable_sleep, ToolCancelled
 from app.agent.conversation_workspace import workspace_path
+from app.agent.image_budget import SHARP_PIXELS
 from app.agent.run_context import current_interactive
 from app.agent.settings_store import load_agent_settings
 from app.skills.computer_use import desktop_runtime, window_ops
@@ -266,6 +268,7 @@ def _computer_functions_get_window_state(
     include_screenshot: bool | None = None,
     include_text: bool = True,
     limit: int = 100,
+    sharp: bool = False,
 ) -> str:
     target = _resolve_window(window=window, hwnd=hwnd, title=title, app=app)
     if target.get("status") != "ok":
@@ -300,6 +303,7 @@ def _computer_functions_get_window_state(
             window_ops._ctrl_screenshot_window(
                 title=str(selected.get("title") or ""),
                 hwnd=int(selected.get("hwnd") or 0),
+                **({"max_pixels": SHARP_PIXELS} if sharp else {}),
             ),
             {"status": "error", "error": "Invalid screenshot response."},
         )
@@ -353,6 +357,43 @@ def _resolve_window(
 def _map_window_point(window: dict[str, Any], x: float, y: float) -> tuple[int, int]:
     rect = dict(window.get("rect") or {})
     return int(rect.get("x", 0)) + round(float(x)), int(rect.get("y", 0)) + round(float(y))
+
+
+def _pointer_actions(actions: list[dict[str, Any]], state: ComputerWindowState | None) -> list[dict[str, Any]] | dict[str, Any]:
+    """Turn pixels of the observed picture into window pixels, or return an error before any input.
+
+    The picture is often smaller than the window, so its pixels are not the window's.
+    """
+    picture = state.screenshot if state is not None else {}
+    if picture.get("status") != "ok" or not picture.get("image_width") or not picture.get("image_height"):
+        return actions
+    sent = (picture["image_width"], picture["image_height"])
+    factors = (picture["original_width"] / sent[0], picture["original_height"] / sent[1])
+    converted = []
+    for index, action in enumerate(actions):
+        kind = str(action.get("type") or "").strip().lower()
+        mode = str(action.get("coordinate_mode") or "screenshot").strip().lower()
+        if kind not in {"click", "scroll", "drag"} or mode not in {"screenshot", "image", "region", "window", "window_relative"}:
+            converted.append(action)
+            continue
+        if mode in {"window", "window_relative"} and factors != (1, 1):
+            return {"status": "error", "reason_code": "ambiguous_coordinates", "action_index": index,
+                    "error": "The picture is smaller than the window, so window pixels could be mistaken for picture pixels. "
+                             "Omit coordinate_mode to use the picture's pixels, or use absolute with a control's bounds. No input was sent."}
+        action = dict(action)
+        for key in ("x", "y", "from_x", "from_y", "to_x", "to_y"):
+            if key not in action:
+                continue
+            axis = 0 if key.endswith("x") else 1
+            value = float(action[key])
+            if not 0 <= value < sent[axis]:
+                return {"status": "error", "reason_code": "coordinates_outside_picture", "action_index": index,
+                        "error": f"{key} must be inside the {sent[0]} x {sent[1]} picture. No input was sent."}
+            # The middle of the picture's pixel, so a rounded point never drifts to one side.
+            action[key] = (value + 0.5) * factors[axis] - 0.5
+        action["coordinate_mode"] = "window"
+        converted.append(action)
+    return converted
 
 
 def _action_batch_budget_error(actions: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -423,8 +464,11 @@ def _normalize_key_chord(keys: str) -> str:
         "return": "enter",
         "escape": "esc",
     }
-    parts = [part.strip().lower() for part in str(keys or "").replace("+", " + ").split("+")]
-    return "+".join(aliases.get(part, part) for part in parts if part)
+    parts = [part.strip().lower() for part in str(keys or "").split("+")]
+    # "+" also separates keys, so "+" and "ctrl++" end in two empty parts.
+    if parts[-2:] == ["", ""]:
+        parts[-2:] = ["plus"]
+    return "+".join(aliases.get(part, part) for part in parts)
 
 
 def _element_params_from_state(state_id: str, element_index: int, window: dict[str, Any], *, state: ComputerWindowState | None = None) -> dict[str, Any]:
@@ -484,6 +528,7 @@ def _permission_for_batch(
     # batch targets; otherwise approving "a batch on notepad" launches anything.
     needed: list[tuple[ActionType, str]] = []
     launch_aliases: list[str] = []
+    launch_args = False
     for action in actions:
         kind = str(action.get("type") or "").strip().lower()
         if kind in {"click", "scroll", "drag", "select_option", "invoke", "secondary_action"}:
@@ -493,6 +538,7 @@ def _permission_for_batch(
         elif kind == "launch_app":
             alias = str(action.get("app") or action.get("alias") or "")
             launch_aliases.append(alias)
+            launch_args = launch_args or bool(str(action.get("args") or "").strip(", "))
             needed.append((ActionType.LAUNCH_APP, alias))
 
     # Evaluate every action before asking for confirmation: approval replays
@@ -528,6 +574,12 @@ def _permission_for_batch(
         if decision.requires_confirmation and confirmation is None:
             confirmation = decision
         explicit_confirmation = explicit_confirmation or getattr(decision, "explicit_confirmation", False)
+    if launch_args and confirmation is None:
+        # launch_app asks for this once the batch is already running, when it is
+        # too late to pause, so ask before any action starts.
+        exec_decision = resolve_permission(ActionType.EXEC)
+        if exec_decision.requires_confirmation:
+            confirmation = exec_decision
 
     from app.agent.action_security import attest_action, authorize_action
     from app.agent.action_security.models import digest
@@ -802,6 +854,9 @@ def _computer_functions_act(
                 params = _element_params_from_state(state_id, action["expect"]["element_index"], selected, state=state)
                 if params.get("status") in {"error", "blocked"}:
                     return json.dumps(params, ensure_ascii=False)
+        pointer_actions = _pointer_actions(actions, state)
+        if isinstance(pointer_actions, dict):
+            return finish("error", **{key: value for key, value in pointer_actions.items() if key != "status"})
         launch_targets = [str(action.get("app") or action.get("alias") or "") for action in actions if action["type"] == "launch_app"]
         target_app = launch_targets[0] if launch_only and len(set(launch_targets)) == 1 else "multiple_apps" if launch_only else ""
         pending = _permission_for_batch(actions, selected, target_app=target_app, state_id=state_id, skip_confirmation=_bypass_gate)
@@ -856,7 +911,7 @@ def _computer_functions_act(
                         results.append({**error, "action_index": index, "action_type": kind})
                         return finish("error", reason_code=error.get("reason_code"))
             started_input = True
-            result = _dispatch_batch_action(kind, action, selected, state_id, state, _bypass_gate)
+            result = _dispatch_batch_action(kind, pointer_actions[index], selected, state_id, state, _bypass_gate)
             result.update({"action_index": index, "action_type": kind})
             if result.get("status") in {"ok", "launched", "focused"}:
                 result["input_completed"] = True
@@ -913,6 +968,7 @@ def _computer_functions_list_processes(sort_by: str = "memory", limit: int = 20)
         return json.dumps(data, ensure_ascii=False)
     reverse = sort_by != "name"
     key = "memory_mb" if sort_by == "memory" else "name"
+    data["total"] = len(data["processes"])
     data["processes"] = sorted(data.get("processes", []), key=lambda item: item.get(key, 0), reverse=reverse)[
         : max(1, min(int(limit or 20), 100))
     ]
@@ -938,6 +994,7 @@ def _terminate_process(name_or_pid: str, force: bool = False, *, expected_proces
         protected_pids = {os.getpid(), os.getppid()}
         killed: list[dict[str, Any]] = []
         refused: list[dict[str, Any]] = []
+        failed: list[dict[str, Any]] = []
         for proc in psutil.process_iter(["pid", "name"]):
             try:
                 pid = proc.info["pid"]
@@ -961,11 +1018,13 @@ def _terminate_process(name_or_pid: str, force: bool = False, *, expected_proces
                     continue
                 proc.kill() if force else proc.terminate()
                 killed.append({"pid": pid, "name": name})
-            except (psutil.NoSuchProcess, psutil.AccessDenied):
+            except psutil.AccessDenied:
+                failed.append({"pid": pid, "name": name, "reason_code": "access_denied"})
+            except psutil.NoSuchProcess:
                 continue
         _audit.log(
             "computer_functions.kill_process",
-            data={"target": target, "force": force, "count": len(killed), "refused": len(refused)},
+            data={"target": target, "force": force, "count": len(killed), "refused": len(refused), "failed": len(failed)},
         )
         if refused and not killed:
             return json.dumps(
@@ -977,7 +1036,29 @@ def _terminate_process(name_or_pid: str, force: bool = False, *, expected_proces
                 },
                 ensure_ascii=False,
             )
-        return json.dumps({"status": "ok", "killed": killed, "refused": refused}, ensure_ascii=False)
+        if failed and not killed:
+            return without_effect(json.dumps(
+                {
+                    "status": "error",
+                    "reason_code": "process_access_denied",
+                    "error": f"Windows denied access; nothing was terminated: {target}",
+                    "failed": failed,
+                },
+                ensure_ascii=False,
+            ))
+        if not killed:
+            return without_effect(json.dumps(
+                {
+                    "status": "error",
+                    "reason_code": "process_not_found",
+                    "error": f"No matching process is running: {target}",
+                },
+                ensure_ascii=False,
+            ))
+        return json.dumps(
+            {"status": "ok", "killed": killed, "refused": refused, **({"failed": failed} if failed else {})},
+            ensure_ascii=False,
+        )
     except ImportError:
         return json.dumps({
             "status": "error",
@@ -1129,6 +1210,7 @@ def register_tools(registry, _settings=None) -> None:
                         "title": {"type": "string", "default": ""},
                         "app": {"type": "string", "default": ""},
                         "include_screenshot": {"type": "boolean", "description": "Omit for automatic fallback. Set true when the tree cannot identify the target, or false to forbid screenshots for this observation."},
+                        "sharp": {"type": "boolean", "default": False, "description": "Only when the user asked for a sharper picture. It uses more tokens."},
                         "include_text": {"type": "boolean", "default": True, "description": "Read UIA controls and text. Leave enabled for normal tasks."},
                         "limit": {"type": "integer", "default": 100},
                     },
@@ -1165,7 +1247,7 @@ def register_tools(registry, _settings=None) -> None:
                                     "clicks": {"type": "integer", "minimum": 1, "maximum": 2},
                                     "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
                                     "amount": {"type": "integer", "minimum": 1},
-                                    "coordinate_mode": {"type": "string", "description": "Default window. Coordinates use physical pixels."},
+                                    "coordinate_mode": {"type": "string", "description": "Omit it to use pixels of the state's screenshot, or of the window if the state has none. absolute uses physical screen pixels, like control bounds."},
                                     "expect": {
                                         "type": "object", "required": ["type"],
                                         "properties": {

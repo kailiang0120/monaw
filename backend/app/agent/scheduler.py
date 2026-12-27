@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import ctypes
 import inspect
 import hashlib
 import json
@@ -8,11 +9,12 @@ import logging
 import uuid
 from copy import copy
 from collections.abc import AsyncIterator, Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.agent.database import get_db
+from app.agent.harness.run_outcome import with_notice
 from app.agent.harness.workers import unfinished_conversation_ids
 from app.agent.ui_events import publish_ui_event
 from app.agent.notification_outbox import claim_notification, finish_notification, record_delivered_chunk
@@ -62,6 +64,34 @@ def _parse_datetime(value: str, *, tz_name: str = "UTC") -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
+def local_timezone_name() -> str:
+    """This computer's IANA zone name, or "" when Windows cannot supply one."""
+    try:
+        icu = ctypes.WinDLL("icu")  # Ships with Windows 10 1903 and later.
+        # The host lookup notices a zone changed while Monaw runs; older versions lack it.
+        lookup = getattr(icu, "ucal_getHostTimeZone", None) or icu.ucal_getDefaultTimeZone
+        name = ctypes.create_unicode_buffer(128)
+        error = ctypes.c_int(0)
+        lookup(name, len(name), ctypes.byref(error))
+        return ZoneInfo(name.value).key if error.value <= 0 and name.value else ""
+    except (AttributeError, OSError, ValueError, ZoneInfoNotFoundError):
+        return ""
+
+
+def require_timezone(name: str) -> str:
+    """Return a known zone name for a new or changed schedule, or raise ValueError.
+
+    Tasks already saved with an unknown zone keep the UTC fallback in ``_zoneinfo``.
+    """
+    value = str(name or "").strip() or "UTC"
+    try:
+        ZoneInfo(value)
+    except (OSError, ValueError, ZoneInfoNotFoundError):
+        example = local_timezone_name() or "Asia/Kuala_Lumpur"
+        raise ValueError(f"Unknown time zone '{value}'. Use an IANA name such as '{example}'.") from None
+    return value
+
+
 def _zoneinfo(name: str) -> ZoneInfo:
     try:
         return ZoneInfo(str(name or "UTC"))
@@ -72,9 +102,11 @@ def _zoneinfo(name: str) -> ZoneInfo:
 def telegram_chat_allowed(chat_id: str) -> bool:
     """Only deliver scheduled output to Telegram users/chats the owner allowlisted."""
     try:
-        target = int(str(chat_id or "").strip())
         from app.integrations.telegram.bridge import telegram_authorization_from_settings
+        from app.integrations.telegram.session import split_telegram_chat_key
 
+        # The allowlist covers a whole chat, so a topic follows its chat.
+        target = int(split_telegram_chat_key(chat_id)[0])
         authorization = telegram_authorization_from_settings()
     except Exception:
         return False
@@ -82,6 +114,18 @@ def telegram_chat_allowed(chat_id: str) -> bool:
         return True
     # A private chat's id equals the user's id, so allowed users count too.
     return target in authorization.allowed_chat_ids or target in authorization.allowed_user_ids
+
+
+def only_allowed_telegram_chat() -> str:
+    """The allowlisted chat when there is exactly one, so nobody has to name it; else ""."""
+    try:
+        from app.integrations.telegram.bridge import telegram_authorization_from_settings
+
+        authorization = telegram_authorization_from_settings()
+    except Exception:
+        return ""
+    targets = authorization.allowed_chat_ids | authorization.allowed_user_ids
+    return str(next(iter(targets))) if len(targets) == 1 else ""
 
 
 def set_scheduled_task_service(service: "ScheduledTaskService | None") -> None:
@@ -327,7 +371,14 @@ class ScheduledTaskService:
             suffix = "shared" if row["reuse_conversation"] else uuid.uuid4().hex[:12]
             if row["reuse_conversation"] and row.get("workspace_dir"):
                 suffix += "_" + hashlib.sha256(row["workspace_dir"].encode()).hexdigest()[:12]
+            day = ""
+            if row.get("workflow_binding"):
+                from app.agent.report_workflows import WorkflowBinding
+                binding = WorkflowBinding.model_validate_json(row["workflow_binding"])
+                local_day = occurrence.astimezone(_zoneinfo(row["timezone"])).date()
+                day = (local_day + timedelta(days=binding.date_offset)).isoformat()
             return {
+                "business_date": day,
                 "conversation_id": f"sched_{task_id[:40]}_{suffix}",
                 "conversation_title": f"Scheduled: {row['title']}",
                 "scheduled_for": "" if manual_key else _iso_utc(occurrence),
@@ -366,7 +417,8 @@ class ScheduledTaskService:
             ):
                 continue
             row = json.loads(record["task_snapshot"])
-            run = {"run_id": record["id"], "conversation_id": record["conversation_id"], "manual": bool(record["manual"])}
+            run = {"run_id": record["id"], "conversation_id": record["conversation_id"], "manual": bool(record["manual"]),
+                   "business_date": record["business_date"]}
             task = asyncio.create_task(self._run_prepared_task(row, run), name=f"scheduled-task-run-{record['id']}")
             self._run_tasks[record["id"]] = task
             self._track_inflight(str(record["task_id"]), task)
@@ -473,6 +525,25 @@ class ScheduledTaskService:
                     settings.llm.provider = settings.model_provider
                     settings.llm.model_name = settings.model_name
                     settings.llm.reasoning_effort = settings.reasoning_effort
+            replay = {}
+            if row.get("workflow_binding"):
+                from app.agent.report_workflows import WorkflowBinding
+                binding = WorkflowBinding.model_validate_json(row["workflow_binding"])
+
+                def check_lease():
+                    # A cancelled to_thread reader can finish after its task lost ownership.
+                    # Check again in the same transaction that publishes the result.
+                    active = get_db().fetchone(
+                        """SELECT 1 FROM scheduled_task_runs
+                           WHERE id=? AND status='running' AND cancel_requested=0
+                             AND lease_owner=? AND lease_expires_at>? AND finished_at=''""",
+                        (run_id, self._lease_owner, _iso_utc(_utc_now())),
+                    )
+                    if not active:
+                        raise ValueError("This scheduled batch was cancelled or its lease expired.")
+
+                replay = {"workflow_binding": binding, "business_date": date.fromisoformat(run["business_date"]),
+                          "workflow_guard": check_lease}
             async for event in self.runner(
                 message=str(row.get("prompt") or ""),
                 conversation_id=conversation_id,
@@ -488,6 +559,7 @@ class ScheduledTaskService:
                 ),
                 interactive=False,
                 durable_run_id=f"scheduled-{run_id}",
+                **replay,
             ):
                 event_name = str(event.get("event") or "")
                 data = event.get("data") if isinstance(event.get("data"), dict) else {}
@@ -501,7 +573,10 @@ class ScheduledTaskService:
                     elif token:
                         final_text_truncated = True
                 elif event_name == "done":
-                    done_summary = str(data.get("summary") or "").strip()
+                    # Run history and Telegram show only this text, so it carries the reply's limit.
+                    done_summary = with_notice(str(data.get("summary") or "").strip(), data)
+                    if replay and data.get("notify") is False:
+                        row = {**row, "notify_telegram": 0}
                     if data.get("status") == "error" or data.get("incomplete"):
                         status = "failed"
                         error_text = str(data.get("reason_code") or "scheduled task ended incomplete")
@@ -625,6 +700,7 @@ class ScheduledTaskService:
         error: str,
     ) -> None:
         from app.integrations.telegram.service import get_telegram_bot
+        from app.integrations.telegram.session import split_telegram_chat_key
 
         bot = get_telegram_bot()
         if bot is None:
@@ -638,12 +714,24 @@ class ScheduledTaskService:
         chunks = row.get("_notification_chunks") or self._notification_chunks(
             row, final_text=final_text, status=status, error=error,
         )
-        chat_id = str(row.get("telegram_chat_id") or "").strip()
+        chat_id, thread_id = split_telegram_chat_key(str(row.get("telegram_chat_id") or ""))
+        target: dict[str, Any] = {"chat_id": chat_id}
+        if thread_id is not None:
+            target["message_thread_id"] = thread_id
         for index in range(int(row.get("_notification_next_chunk") or 0), len(chunks)):
             chunk = chunks[index]
-            result = bot.send_message(chat_id=chat_id, text=chunk)
-            if inspect.isawaitable(result):
-                await result
+            try:
+                result = bot.send_message(**target, text=chunk)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                # The topic was deleted, or was only a reply thread. The chat itself is still right.
+                if "message_thread_id" not in target or "thread not found" not in str(exc).lower():
+                    raise
+                del target["message_thread_id"]
+                result = bot.send_message(**target, text=chunk)
+                if inspect.isawaitable(result):
+                    await result
             if row.get("_notification_run_id"):
                 record_delivered_chunk(get_db(), row["_notification_run_id"], self._lease_owner, index + 1)
 

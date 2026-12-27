@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, ChevronDown, ChevronRight, Loader2, SquareTerminal, Wrench, XCircle } from 'lucide-react'
+import { Icon, Spinner } from '../ui/Icon'
+import { Disclosure } from '../ui/Panel'
 import { BrowserVerificationStatus } from '../BrowserVerificationStatus'
 import { ExecutionEnvironment, runsOnHost } from '../ExecutionEnvironment'
 import { FileChangePreview, type FileChangePreviewData } from '../FileChangePreview'
@@ -7,7 +8,8 @@ import type { ActivityItem, ToolCall } from '../../hooks/useChat'
 import { fetchMessageToolCalls } from '../../lib/api/conversations'
 import type { ExecutionEnvironment as Environment } from '../../lib/api/types'
 import { browserActionOutcome } from '../../lib/browserAction'
-import { isBrowserTool, toolDisplayName } from '../../lib/toolNames'
+import { isBrowserTool, toolPhrase } from '../../lib/toolNames'
+import { toolResultSentence } from '../../lib/toolResult'
 
 export type DisplayActivity =
   | { id: string; type: 'progress'; content: string }
@@ -105,7 +107,7 @@ function callRanOnHost(toolCall: ToolCall): boolean {
 
 function HostBadge() {
   return (
-    <span className="status-pill h-5 shrink-0 rounded-md border-st-warn-border bg-st-warn-soft text-st-warn">
+    <span className="st-badge st-badge-warn ui-shrink-0">
       On your PC
     </span>
   )
@@ -127,19 +129,40 @@ function toolCallStatus(toolCall: ToolCall): 'running' | 'error' | 'finished' | 
   return done ? 'finished' : 'waiting'
 }
 
-function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatus> }) {
-  if (status === 'running') {
-    return <Loader2 className="shrink-0 animate-spin text-accent-light" size={13} aria-hidden />
-  }
-  if (status === 'error') {
-    return <XCircle className="shrink-0 text-st-danger" size={13} aria-hidden />
-  }
-  if (status === 'finished') {
-    return <Check className="shrink-0 text-st-ok" size={13} aria-hidden />
-  }
-  return <Wrench className="shrink-0 text-st-text-faint" size={13} aria-hidden />
+/** Why a call did not finish. Refused, stopped and timed-out calls did not simply fail. */
+function toolCallFailure(toolCall: ToolCall): string {
+  const output = toolCall.output ?? ''
+  // History may cut the output, so read the first fields rather than parse it.
+  const field = (name: string) => output.slice(0, 2_000).match(new RegExp(`"${name}"\\s*:\\s*"([a-z_]+)"`))?.[1] ?? ''
+  const status = field('status') || String(toolCall.status || '').toLowerCase()
+  const reason = field('reason_code')
+  if (reason === 'approval_timed_out') return 'No approval in time'
+  if (reason === 'approval_unavailable') return 'Could not ask for approval'
+  if (/time(?:d_?)?out/.test(reason) || status === 'timeout') return 'Timed out'
+  if (status === 'cancelled') return 'Stopped'
+  if (status === 'blocked') return 'Blocked'
+  if (status === 'denied') return reason === 'user_denied' ? 'You rejected' : 'Refused'
+  return 'Failed'
 }
 
+function ToolTabStatusIcon({ status }: { status: ReturnType<typeof toolCallStatus> }) {
+  if (status === 'running') {
+    return <Spinner size={13} />
+  }
+  if (status === 'error') {
+    return <Icon name="error" className="ui-shrink-0 ui-danger-text" size={13} />
+  }
+  if (status === 'finished') {
+    return <Icon name="check" className="ui-shrink-0 ui-ok-text" size={13} />
+  }
+  return <Icon name="wrench" className="ui-shrink-0 ui-ink-2" size={13} />
+}
+
+// Text the backend keeps out of chat history, such as commands and file contents.
+const HIDDEN_TEXT = '[OMITTED]'
+const PREVIEW_FIELDS = ['command', 'cmd', 'code', 'url', 'path', 'source', 'query', 'content', 'selector', 'text', 'expression', 'title', 'name', 'app', 'page', 'action']
+
+/** One readable detail of the call. Never raw JSON; that is in the opened row. */
 function toolInputSummary(toolCall: ToolCall): string {
   const raw = toolCall.input || ''
   const browser = isBrowserTool(toolCall.tool)
@@ -150,61 +173,133 @@ function toolInputSummary(toolCall: ToolCall): string {
         // Only a numeric tab ID is safe to include in the folded row.
         return Number.isSafeInteger(parsed.pageId) ? `Tab ${parsed.pageId}` : ''
       }
-      const preview = parsed.command || parsed.cmd || parsed.code || parsed.url || parsed.path || parsed.query || parsed.content || parsed.selector || parsed.text || parsed.action || ''
-      if (typeof preview === 'string' && preview.length > 0) {
-        return preview.replace(/\s+/g, ' ').trim()
-      }
+      const preview = PREVIEW_FIELDS.map((field) => parsed[field])
+        .find((value) => typeof value === 'string' && value.trim() && value !== HIDDEN_TEXT)
+      return preview ? preview.replace(/\s+/g, ' ').trim() : ''
     }
   } catch { /* not JSON */ }
   // Truncated history may contain part of a typed value or a URL with credentials.
-  if (browser) return ''
+  if (browser || /^\s*[{[]/.test(raw) || raw === 'Tool input omitted') return ''
   return raw.length > 180 ? `${raw.slice(0, 177)}...` : raw
 }
 
-function toolCallActivityLabel(toolCall: ToolCall): string {
-  const summary = toolInputSummary(toolCall)
+/** What the call does in plain words, and the detail it acts on. */
+function toolCallActivity(toolCall: ToolCall): { action: string; detail: string } {
+  const detail = toolInputSummary(toolCall)
   const status = toolCallStatus(toolCall)
-  if (toolCall.status === 'interrupted' && toolCall.output === undefined) return `No result for ${toolDisplayName(toolCall.tool)}`
-  if (/^exec(?:_|$)/.test(toolCall.tool) && summary && summary !== '{}') {
-    const verb = status === 'running' ? 'Running' : status === 'error' ? 'Failed' : 'Ran'
-    return `${verb} ${summary}`
+  // A visible command says more than "a command".
+  const command = /^exec(?:_start)?$/.test(toolCall.tool) && detail !== ''
+  if (toolCall.status === 'interrupted' && toolCall.output === undefined) {
+    return { action: `No result: ${toolPhrase(toolCall.tool, 'action')}`, detail }
   }
-  const verb = status === 'running' ? 'Using' : status === 'error' ? 'Failed' : 'Used'
-  return `${verb} ${toolDisplayName(toolCall.tool)}${summary && summary !== '{}' ? ` · ${summary}` : ''}`
+  if (status === 'error') {
+    return { action: command ? `${toolCallFailure(toolCall)}:` : `${toolCallFailure(toolCall)}: ${toolPhrase(toolCall.tool, 'action')}`, detail }
+  }
+  if (command) return { action: status === 'running' ? 'Running' : 'Ran', detail }
+  return { action: toolPhrase(toolCall.tool, status === 'running' ? 'doing' : 'done'), detail }
+}
+
+/** Browser steps name an action, then the tab: "browser · open page · Tab 7". */
+function separator(toolCall: ToolCall): string {
+  return isBrowserTool(toolCall.tool) ? ' · ' : ' '
+}
+
+function toolCallActivityLabel(toolCall: ToolCall): string {
+  const { action, detail } = toolCallActivity(toolCall)
+  return detail ? `${action}${separator(toolCall)}${detail}` : action
+}
+
+/** The action in ordinary text, with the path, command or address set apart. */
+function ToolCallLabel({ toolCall }: { toolCall: ToolCall }) {
+  const { action, detail } = toolCallActivity(toolCall)
+  return <>{action}{detail && <>{separator(toolCall)}<span className="ui-mono">{detail}</span></>}</>
+}
+
+/** A shorter pause between steps is normal and not worth a changing label. */
+const PREPARING_AFTER_MS = 4_000
+/** A model can think or write for minutes without a word. From here on, count the wait so it does not look stuck. */
+const COUNT_AFTER_S = 20
+
+function waitedLabel(seconds: number): string {
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
 
 export function ToolActivityGroup({
   messageId,
   toolCalls,
+  live = false,
+  answering = false,
 }: {
   messageId: string
   toolCalls: ToolCall[]
+  /** The reply is still running: name the step at work, not only the count. */
+  live?: boolean
+  /** Reply text is arriving, so the work after the last step is already visible. */
+  answering?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
+  // Writing a large file takes the model minutes before the next step appears. Do not look stuck on the last one.
+  const between = live && !answering && !toolCalls.some((call) => call.pending)
+  const [preparing, setPreparing] = useState(false)
+  useEffect(() => {
+    setPreparing(false)
+    if (!between) return
+    const timer = window.setTimeout(() => setPreparing(true), PREPARING_AFTER_MS)
+    return () => window.clearTimeout(timer)
+  }, [between, toolCalls.length])
+  const [waited, setWaited] = useState(0)
+  useEffect(() => {
+    setWaited(0)
+    if (!between) return
+    const since = Date.now()
+    const timer = window.setInterval(() => setWaited(Math.floor((Date.now() - since) / 1000)), 1000)
+    return () => window.clearInterval(timer)
+  }, [between, toolCalls.length])
   const allCommands = toolCalls.every((call) => /^exec(?:_|$)/.test(call.tool))
   const hasCommand = toolCalls.some((call) => call.tool === 'exec' || call.tool === 'exec_start')
   // Repeat the host badge here: the rows below are hidden until the group opens.
   const onHost = toolCalls.some(callRanOnHost)
   const label = `${toolCalls.length} tool ${toolCalls.length === 1 ? 'call' : 'calls'}`
+  // Parallel calls can finish out of order, so prefer one that is still running.
+  const step = live ? toolCalls.filter((call) => call.pending).pop() ?? toolCalls[toolCalls.length - 1] : undefined
+  const stepLabel = step && toolCallActivityLabel(step)
 
   return (
-    <div className="text-xs">
+    <div className="ui-text-s">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex w-full min-w-0 max-w-[482px] items-center gap-2 rounded-md py-1.5 pr-2 text-left text-st-text-muted hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
+        className="ui-flex ui-w-full ui-min-w-0 ui-center ui-gap-2 ui-radius ui-py-1 ui-text-left ui-ink-2"
+        style={{ border: 0, background: 'transparent', paddingInline: 0 }}
       >
-        {allCommands ? <SquareTerminal size={14} className="shrink-0" aria-hidden />
-          : <Wrench size={14} className="shrink-0" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+        <Icon name={allCommands ? 'terminal' : 'wrench'} size={14} className="ui-shrink-0" />
+        {step && preparing ? (
+          <>
+            <span className="ui-min-w-0 ui-truncate">Preparing the next step…</span>
+            {waited >= COUNT_AFTER_S && <span aria-hidden="true" className="ui-shrink-0 ui-ink-2 ui-tabular">{waitedLabel(waited)}</span>}
+            <Spinner size={13} />
+            <span className="ui-shrink-0 ui-ml-auto">{label}</span>
+          </>
+        ) : step ? (
+          <>
+            <span className="ui-min-w-0 ui-truncate" title={stepLabel}><ToolCallLabel toolCall={step} /></span>
+            <ToolTabStatusIcon status={toolCallStatus(step)} />
+            <span className="ui-shrink-0 ui-ml-auto">{label}</span>
+          </>
+        ) : <span className="ui-min-w-0 ui-flex-1 ui-truncate" title={label}>{label}</span>}
         {onHost && <HostBadge />}
-        <ChevronDown size={13} className={`shrink-0 ${expanded ? 'rotate-180' : ''}`} aria-hidden />
+        <Icon
+          name="chevron-down"
+          size={13}
+          className="ui-shrink-0"
+          style={expanded ? { transform: 'rotate(180deg)' } : undefined}
+        />
       </button>
       {expanded && (
-        <div className="mt-1">
-          {hasCommand && <p className="mb-1 text-st-text-muted">Check Changes for file edits made by shell commands.</p>}
-          <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} />
+        <div className="ui-mt-1">
+          {hasCommand && <p className="ui-mb-1 ui-ink-2">Check Changes for file edits made by shell commands.</p>}
+          <ToolCallScroller key={messageId} messageId={messageId} toolCalls={toolCalls} active={live} />
         </div>
       )}
     </div>
@@ -250,6 +345,7 @@ export function ToolCallScroller({
             status: toolCall.status,
             previewOnly: toolCall.preview_only ?? false,
             onHost: toolCall.on_host ?? false,
+            browserOutcome: toolCall.browser_outcome ?? undefined,
           }]),
         ))
       })
@@ -261,7 +357,7 @@ export function ToolCallScroller({
   }, [loadingDetails, numericMessageId])
 
   return (
-    <ol className="space-y-1" aria-label="Tool calls">
+    <ol className="ui-stack-1" aria-label="Tool calls" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
       {resolvedCalls.map((toolCall, index) => {
         const key = toolCallKey(toolCall, index)
         const status = toolCallStatus(toolCall)
@@ -269,12 +365,13 @@ export function ToolCallScroller({
         const label = toolCallActivityLabel(toolCall)
         const environment = isExpanded && toolCall.output !== undefined ? toolEnvironment(toolCall.output) : undefined
         const filePreview = isExpanded ? readFileChangePreview(toolCall.output) : null
-        const outcome = browserActionOutcome(toolCall.tool, toolCall.output)
+        const outcome = toolCall.browserOutcome ?? browserActionOutcome(toolCall.tool, toolCall.output)
 
         return (
           <li
             key={key}
-            className={`min-w-0 overflow-hidden rounded-lg border ${isExpanded ? 'mb-2 border-st-border bg-st-sunken' : 'border-transparent'}`}
+            className={isExpanded ? 'tool-activity-card ui-min-w-0 ui-mb-2' : 'ui-min-w-0 ui-overflow-hidden ui-radius'}
+            style={isExpanded ? { marginTop: 0 } : undefined}
           >
             <button
               type="button"
@@ -283,41 +380,56 @@ export function ToolCallScroller({
                 setDetailsError('')
                 setExpandedId(isExpanded ? null : key)
               }}
-              className="flex w-full min-w-0 items-center gap-2 px-2 py-1.5 text-left transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-st-focus"
+              className="ui-flex ui-w-full ui-min-w-0 ui-center ui-gap-2 ui-px-2 ui-py-1 ui-text-left ui-ink-2"
+              style={{ border: 0, background: 'transparent' }}
               title={label}
             >
-              {/^(?:exec|exec_)/.test(toolCall.tool)
-                ? <SquareTerminal size={13} className="shrink-0 text-st-text-faint" aria-hidden />
-                : <Wrench size={13} className="shrink-0 text-st-text-faint" aria-hidden />}
-              <span className="min-w-0 flex-1 truncate font-mono text-xs text-st-text-muted">{label}</span>
+              <Icon
+                name={/^(?:exec|exec_)/.test(toolCall.tool) ? 'terminal' : 'wrench'}
+                size={13}
+                className="ui-shrink-0 ui-ink-2"
+              />
+              <span className="ui-min-w-0 ui-flex-1 ui-truncate ui-text-s ui-ink-2"><ToolCallLabel toolCall={toolCall} /></span>
               {callRanOnHost(toolCall) && <HostBadge />}
               {outcome && !toolCall.pending ? <BrowserVerificationStatus outcome={outcome} /> : <ToolTabStatusIcon status={status} />}
-              <span className="shrink-0 text-st-text-faint" aria-hidden>
-                {isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+              <span className="ui-shrink-0 ui-ink-2" aria-hidden>
+                <Icon name={isExpanded ? 'chevron-down' : 'chevron-right'} size={12} />
               </span>
             </button>
             {isExpanded && (
-              <div className="space-y-3 border-t border-st-border px-2.5 py-2.5">
+              <div className="ui-stack-3 ui-border-t ui-px-3 ui-py-2">
                 {toolCall.previewOnly && loadingDetails && (
-                  <p className="text-[11px] italic text-st-text-faint">Loading full tool details...</p>
+                  <p className="ui-text-s ui-ink-2" style={{ fontStyle: 'italic' }}>Loading full tool details...</p>
                 )}
                 {toolCall.previewOnly && details && (
-                  <p className="text-xs text-st-text-muted">Only a preview is available for this call.</p>
+                  <p className="ui-text-s ui-ink-2">Only a preview is available for this call.</p>
                 )}
                 {detailsError && (
-                  <p className="text-[11px] text-st-warn">{detailsError}</p>
+                  <p className="ui-text-s ui-warn-text">{detailsError}</p>
                 )}
-                {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
                 {toolCall.output !== undefined ? (
                   <>
-                    <ExecutionEnvironment environment={environment} />
+                    {!outcome && (
+                      <p className="ui-text-s ui-ink ui-break-words">
+                        {toolResultSentence(toolCall.tool, toolCall.output, status === 'error')}
+                      </p>
+                    )}
+                    <ExecutionEnvironment environment={environment} compact />
                     <BrowserVerificationStatus outcome={outcome} detail />
                     {filePreview && <FileChangePreview preview={filePreview} />}
-                    <ToolPayloadInline label="Result" value={toolCall.output} />
                   </>
                 ) : toolCall.pending ? (
-                  <p className="text-[11px] italic text-st-text-faint">Running...</p>
+                  <p className="ui-text-s ui-ink-2" style={{ fontStyle: 'italic' }}>Running...</p>
                 ) : null}
+                <Disclosure
+                  summary="Technical details"
+                  summaryClassName="st-disclosure-summary ui-ink-2"
+                  contentClassName="ui-stack-3 ui-px-3 ui-py-2"
+                >
+                  <p className="ui-text-s ui-ink-2">Tool: <span className="ui-mono">{toolCall.tool}</span></p>
+                  {toolCall.input && <ToolPayloadInline label="Input" value={toolCall.input} />}
+                  {toolCall.output !== undefined && <ToolPayloadInline label="Result" value={toolCall.output} />}
+                </Disclosure>
               </div>
             )}
           </li>
@@ -335,14 +447,15 @@ function ToolPayloadInline({ label, value }: { label: string; value: string }) {
   return (
     <div>
       <p className="section-label">{label}</p>
-      <pre className="mt-1 whitespace-pre-wrap break-words rounded-lg border border-st-border bg-st-sunken p-3 font-mono text-xs leading-5 text-st-text-muted">
+      <pre className="ui-mt-1 ui-pre-wrap ui-break-words ui-radius ui-border ui-bg-sunken ui-p-3 ui-mono ui-text-s ui-ink-2">
         {displayValue}
       </pre>
+      {label === 'Input' && value.includes(HIDDEN_TEXT) && <p className="ui-mt-1 ui-text-s ui-ink-2">For privacy, chat history leaves out text marked {HIDDEN_TEXT}.</p>}
       {truncated && (
         <button
           type="button"
           onClick={() => setShowFull(true)}
-          className="mt-1 text-xs text-accent-light hover:underline"
+          className="st-btn st-btn-ghost ui-mt-1"
         >
           {label === 'Input' ? 'Show full input' : 'Show full result'}
         </button>

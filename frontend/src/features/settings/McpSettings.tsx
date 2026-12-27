@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { AlertCircle, Plus } from 'lucide-react'
 import { Dropdown } from '../../components/Dropdown'
 import { Note, SettingsCard, SwitchRow } from '../../components/ui/Panel'
+import { Icon } from '../../components/ui/Icon'
 import { reconnectMCPServer } from '../../lib/api/diagnostics'
 import type { AgentSettings, MCPServerDiagnostics } from '../../lib/api/types'
 import { McpServerCard } from './McpServerCard'
@@ -12,13 +12,10 @@ type Mcp = AgentSettings['mcp']
 type McpServer = Mcp['servers'][number]
 
 interface Props {
-  /** The draft's MCP settings. */
   mcp: Mcp
-  /** Live connection state keyed by saved server name. */
   diagnostics: Record<string, MCPServerDiagnostics>
   onChange: (updater: (mcp: Mcp) => Mcp) => void
   onDiagnostic: (name: string, diagnostic: MCPServerDiagnostics) => void
-  /** Credential operations apply immediately, so they wait for a clean, idle draft. */
   credentialsDisabled: boolean
   onCredentialsChanged: () => Promise<void>
 }
@@ -89,12 +86,12 @@ export function McpSettings({
   }
 
   return (
-    <div role="tabpanel" id="settings-tools-panel-mcp" aria-labelledby="settings-tools-tab-mcp" className="space-y-4" tabIndex={0}>
+    <div role="tabpanel" id="settings-tools-panel-mcp" aria-labelledby="settings-tools-tab-mcp" className="ui-stack-4" tabIndex={0}>
       <SettingsCard
         title="External connections"
         description={MCP_COPY.intro}
         action={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ui-flex ui-wrap ui-center ui-gap-2">
             <Dropdown<MCPServerTemplateKey>
               ariaLabel="Server template"
               value={mcpTemplate}
@@ -103,7 +100,6 @@ export function McpSettings({
               )}
               onChange={setMcpTemplate}
               size="sm"
-              className="min-w-44"
             />
             <button
               type="button"
@@ -111,9 +107,9 @@ export function McpSettings({
                 ...current,
                 servers: [...current.servers, MCP_SERVER_TEMPLATES[mcpTemplate].build()],
               }))}
-              className="st-btn st-btn-primary st-btn-sm"
+              className="st-btn st-btn-primary"
             >
-              <Plus size={13} />
+              <Icon name="add" size={14} />
               Add server
             </button>
           </div>
@@ -127,22 +123,22 @@ export function McpSettings({
       </SettingsCard>
 
       {!mcpFeatureAvailable && (
-        <Note tone="warn" icon={AlertCircle}>
+        <Note tone="warn" icon="error">
           The MCP bridge is built in, but the backend Python environment is missing the mcp package
           {mcpFeatureUnavailableReason ? ` (${mcpFeatureUnavailableReason})` : ''}.
         </Note>
       )}
       {duplicateMcpNames.length > 0 && (
-        <Note tone="danger" icon={AlertCircle}>
+        <Note tone="danger" icon="error">
           MCP server names must be unique. Duplicated: {duplicateMcpNames.join(', ')}
         </Note>
       )}
 
       {mcp.servers.length === 0 ? (
         <SettingsCard>
-          <div className="p-8 text-center">
+          <div className="ui-p-5 ui-text-center">
             <p className="st-label">No external connections</p>
-            <p className="st-desc mx-auto mt-1.5">{MCP_COPY.intro}</p>
+            <p className="st-desc ui-mx-auto ui-mt-2">{MCP_COPY.intro}</p>
           </div>
         </SettingsCard>
       ) : (

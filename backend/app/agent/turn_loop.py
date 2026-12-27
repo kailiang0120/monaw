@@ -9,11 +9,14 @@ import json
 import logging
 from datetime import datetime, timezone
 from collections import defaultdict
+from dataclasses import replace
+from pathlib import Path
 from typing import AsyncIterator, Callable
 
 from app.agent.execution_gate import ExecutionGateService
 from app.agent.iteration_budget import IterationBudget
 from app.agent.llm_client import LLMClient
+from app.agent.llm_provider_requests import join_prompts
 from app.agent.model_usage import ModelUsageBudget, current_model_budget
 from app.agent.conversation_workspace import selected_workspace_dir
 from app.agent.memory_manager import MemoryManager
@@ -50,10 +53,21 @@ from app.agent.harness.model_request import ModelRequestRunner, ModelRequestErro
 from app.agent.harness.turn_transcript import TurnTranscript
 from app.agent.harness.tool_protocol import ToolCallResult
 from app.agent.harness.turn_observer import TurnObserver
-from app.agent.harness.response_policy import TurnResponsePolicy
+from app.agent.harness.response_policy import ResponseDecision, TurnResponsePolicy
+from app.agent.harness.visual_check import PREVIEW_TOOL, VisualCheck
 from app.agent.harness.user_input import REQUEST_USER_INPUT, USER_INPUT_TOOL, user_input_prompt
 from app.agent.harness.task_tools import TASK_PROTOCOL, TaskToolRegistry
+from app.agent.harness.essential_tools import EssentialToolRegistry
+from app.agent.harness.tool_modes import (
+    CHAT_ONLY_PROMPT, NoToolRegistry, context_hint, turn_tool_mode, unread_images_notice,
+)
 from app.agent.harness.context_budget import ContextBudgetExceeded
+from app.agent.local_models import LocalModelError
+from app.agent.screen_snapshots import (
+    LOOK_ONLY_NOTICE, SCREENSHOT_PROMPT, ScreenshotNotSent, look_only, require_sendable, saved_screen_snapshots,
+    screen_snapshots,
+)
+from app.agent.ui_events import publish_ui_event
 from app.agent.durable.turn_run import register_active_lifecycle, unregister_active_lifecycle
 from app.agent.durable.models import is_safe_identifier, sanitize_public_evidence
 from app.agent.turn_text import (
@@ -64,6 +78,7 @@ from app.agent.turn_text import (
     emit_progress_message,
     emit_typewriter_tokens,
     guard_wrap_up_prompt,
+    mid_turn_steering_context,
 )
 
 logger = logging.getLogger(__name__)
@@ -107,8 +122,6 @@ class TurnLoop:
     # tool call was blocked or repeated, or after this many guard blocks in all.
     STUCK_ROUNDS_LIMIT = 3
     GUARD_BLOCKS_LIMIT = 10
-    # Share of max_tokens_per_turn at which the user is told the task will pause.
-    TOKEN_WARNING_FRACTION = 0.8
 
     def __init__(
         self,
@@ -121,7 +134,6 @@ class TurnLoop:
         max_llm_call_seconds: float = 600.0,
         observability: ObservabilityPort | None = None,
         max_parallel_tool_calls: int = 4,
-        max_tokens_per_turn: int = 0,
     ) -> None:
         self.llm_client = llm_client
         self.registry = registry
@@ -133,8 +145,6 @@ class TurnLoop:
         self.max_turn_seconds = max_turn_seconds
         self.max_llm_call_seconds = max_llm_call_seconds
         self.max_parallel_tool_calls = max(1, int(max_parallel_tool_calls))
-        # Model tokens (input and output, as providers report them) per turn; 0 is no limit.
-        self.max_tokens_per_turn = max(0, int(max_tokens_per_turn))
         self.executor = ToolExecutor()
         self.max_identical_calls = 2
         self.execution_gate = ExecutionGateService(executor=self.executor)
@@ -153,6 +163,32 @@ class TurnLoop:
         if limit is None and not current_interactive():
             limit = self.UNATTENDED_MAX_ITERATIONS
         return IterationBudget(max_iterations=limit)
+
+    async def prepare_local_model(self, emit: Callable[[dict], None]) -> bool:
+        """Check the user's model server first, so an offline server fails at once."""
+        if not self.llm_client.context_known:
+            emit_progress_message(emit, f"Checking {self.llm_client.model_name or 'the local model'} on its server…")
+        waiting = False
+        try:
+            async with asyncio.timeout(self.max_llm_call_seconds):
+                while True:
+                    try:
+                        await self.llm_client.prepare()
+                        return True
+                    except LocalModelError as exc:
+                        if exc.reason_code != "local_model_loading":
+                            raise
+                    # The server has started and will be ready soon; only a Stop or the limit ends the wait.
+                    if not waiting:
+                        waiting = True
+                        emit_progress_message(emit, "The local model server is still loading its model. Waiting for it…")
+                    await asyncio.sleep(1)
+        except TimeoutError as exc:
+            raise LocalModelError(
+                f"The local model {self.llm_client.model_name} did not load within {self.max_llm_call_seconds:g} "
+                "seconds. Try again, or choose a smaller model. Nothing was sent to a cloud model.",
+                "local_model_timeout",
+            ) from exc
 
     _describe_tool_step = staticmethod(ToolBatchRunner._describe_tool_step)
 
@@ -176,6 +212,11 @@ class TurnLoop:
         obs_context_token = None
         run_state = lifecycle.state
 
+        def _base_prompt(*, mode: str = "full") -> str:
+            if not callable(system_prompt):
+                return system_prompt
+            return system_prompt() if mode == "full" else system_prompt(mode=mode)
+
         def _put(event: dict) -> None:
             publisher.publish_nowait(event)
 
@@ -189,7 +230,7 @@ class TurnLoop:
         turn_thinking_parts: list[str] = []
         persisted_user_ids: list[int] = []
         obs_usage_total = UsageStats()
-        model_budget = ModelUsageBudget(self.max_tokens_per_turn) if isinstance(self.llm_client, LLMClient) else None
+        model_budget = ModelUsageBudget() if isinstance(self.llm_client, LLMClient) else None
         usage_token = current_model_budget.set(model_budget)
 
         def _turn_usage() -> UsageStats:
@@ -202,6 +243,8 @@ class TurnLoop:
         transcript = TurnTranscript(provider=str(getattr(self.llm_client, "provider", "") or ""))
         response_policy = TurnResponsePolicy()
         task_progress = None
+        visual_check = VisualCheck()
+        unverified_files: list[str] = []
 
         def _current_user_request() -> str:
             applied = [item.message for item in steering.messages if item.applied] if steering is not None else []
@@ -245,6 +288,7 @@ class TurnLoop:
             memory=self.memory, client=self.llm_client, budget=budget, transcript=transcript,
             lifecycle=lifecycle, observer=observer, steering=steering,
             user_request=_current_user_request, progress=lambda: latest_progress_text,
+            visual_check=visual_check,
             max_parallel=self.max_parallel_tool_calls, max_identical_calls=self.max_identical_calls,
             stuck_rounds_limit=self.STUCK_ROUNDS_LIMIT, guard_blocks_limit=self.GUARD_BLOCKS_LIMIT,
         )
@@ -339,6 +383,7 @@ class TurnLoop:
                     **message_kwargs,
                     **continuation_kwargs,
                     **provider_history_kwargs,
+                    **({"notice": lifecycle.notice} if lifecycle.notice else {}),
                     **({"task_progress": task_progress} if task_progress is not None and outcome.status == "complete" else {}),
                     **({"before_commit": before_commit} if before_commit is not None else {}),
                 )
@@ -377,8 +422,57 @@ class TurnLoop:
             self.memory.get_or_create(
                 conversation_id, title=conversation_title_from_prompt(message)
             )
+            tool_mode, chat_only_notice = "full", ""
+            if transcript.provider == "local":
+                shown_status = self.llm_client.local_status()
+                try:
+                    prepared = await _await_or_pause(self.prepare_local_model(_put), lifecycle)
+                except LocalModelError as exc:
+                    final_text = str(exc)
+                    _obs_error(final_text, error_type=exc.reason_code, metadata={"phase": "local_model_check"})
+                    _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", exc.reason_code),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                if prepared is None:
+                    final_text = "Paused at a safe point. Continue to resume from the saved conversation."
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", "user_pause"),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                tool_mode, chat_only_notice = turn_tool_mode(self.llm_client, _base_prompt, self.registry)
+                if self.llm_client.local_status() != shown_status:
+                    publish_ui_event("model_catalog.changed")
+            from app.agent.database import get_db
+
+            shared_screen = (
+                saved_screen_snapshots(get_db(), str(getattr(lifecycle.durable_run, "run_id", "") or ""))
+                if lifecycle.is_continuation else screen_snapshots(attachments)
+            )
+            if shared_screen:
+                try:
+                    require_sendable(self.llm_client, shared_screen)
+                except ScreenshotNotSent as exc:
+                    final_text = str(exc)
+                    _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
+                    await lifecycle.finalize(
+                        TurnOutcome(final_text, "paused", exc.reason_code),
+                        persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),
+                    )
+                    return
+                if look_only(shared_screen):
+                    # What is on the screen must not be able to start anything.
+                    tool_mode, chat_only_notice = "chat", LOOK_ONLY_NOTICE
             open_task_progress = getattr(self.memory, "open_task_progress", None)
-            if callable(open_task_progress):
+            # The saved task plan needs its own tool. Without it, a turn neither starts nor completes a task.
+            if chat_only_notice:
+                tool_runner.registry = NoToolRegistry()
+            elif tool_mode == "essential":
+                tool_runner.registry = EssentialToolRegistry(self.registry, self.llm_client.context_token_limit)
+            elif callable(open_task_progress):
                 task_progress = open_task_progress(
                     conversation_id, message, selected_workspace_dir(), continuation=lifecycle.is_continuation,
                 )
@@ -404,10 +498,12 @@ class TurnLoop:
             tool_runner.initialize_review_history()
 
             def _can_request_input() -> bool:
-                return (steering is not None and steering.can_receive
+                return (tool_mode == "full" and steering is not None and steering.can_receive
                         and current_interactive() and current_execution_source() == "desktop")
 
             def _visible_tools() -> list[dict]:
+                if chat_only_notice:
+                    return []
                 # The shared registry must never dispatch this turn-local control.
                 tools = [tool for tool in tool_runner.registry.get_all_tools(visible_only=True)
                          if tool["name"] != REQUEST_USER_INPUT]
@@ -415,22 +511,47 @@ class TurnLoop:
                     tools.append(USER_INPUT_TOOL)
                 return tools
 
+            def _has_unsolicited_steering() -> bool:
+                if steering is None:
+                    return False
+                return any(
+                    item.applied and item.input_request_id is None and not item.question
+                    for item in steering.messages
+                )
+
             def _current_system_prompt(*, wrap_up: bool = False) -> str:
-                base_prompt = system_prompt() if callable(system_prompt) else system_prompt
+                """Instructions that stay identical between rounds; what changes goes in _turn_state."""
+                base_prompt = _base_prompt(mode=tool_mode)
                 if long_term_context:
                     base_prompt = f"{base_prompt}\n\n{long_term_context}" if base_prompt else long_term_context
                 if recovery_context:
                     base_prompt = f"{base_prompt}\n\n{recovery_context}" if base_prompt else recovery_context
-                if tool_runner.review_state.denials:
-                    base_prompt = f"{base_prompt}\n\n{tool_runner.review_state.instructions()}"
                 if task_progress is not None:
-                    base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}\n{task_progress.context()}"
+                    base_prompt = f"{base_prompt}\n\n{TASK_PROTOCOL}"
+                if shared_screen:
+                    base_prompt = f"{base_prompt}\n\n{SCREENSHOT_PROMPT}" if base_prompt else SCREENSHOT_PROMPT
+                if chat_only_notice:
+                    return f"{base_prompt}\n\n{CHAT_ONLY_PROMPT}" if base_prompt else CHAT_ONLY_PROMPT
+                if tool_mode == "essential":
+                    return base_prompt  # Its instructions include how to finish.
                 return completion_protocol_prompt(base_prompt, can_request_input=not wrap_up and _can_request_input())
+
+            def _turn_state() -> str:
+                """What the model must know now but that the next tool call or message can change."""
+                return join_prompts(
+                    tool_runner.review_state.instructions(),
+                    task_progress.context() if task_progress is not None else "",
+                    mid_turn_steering_context(
+                        message,
+                        tool_calls_completed=len(tool_runner.history),
+                        is_continuation=lifecycle.is_continuation,
+                    ) if _has_unsolicited_steering() else "",
+                )
 
             initial_visible_tools = _visible_tools()
             await self.memory.ensure_context_fits(
                 conversation_id,
-                _current_system_prompt(),
+                join_prompts(_current_system_prompt(), _turn_state()),
                 tools=initial_visible_tools,
                 current_user_message=message,
             )
@@ -452,7 +573,7 @@ class TurnLoop:
                 if steering is not None and checkpoint_ids:
                     steering.user_message_id = checkpoint_ids[0]
             initial_message = {"role": "user", "content": message}
-            initial_images = attachment_image_payloads(attachments)
+            initial_images = attachment_image_payloads(shared_screen if lifecycle.is_continuation else attachments)
             if initial_images:
                 initial_message["images"] = initial_images
                 initial_message["ephemeral"] = True
@@ -495,7 +616,6 @@ class TurnLoop:
             stop_requested = False
             # Pause notices wait until the wrap-up call has had its chance to answer.
             pause_error_event: dict | None = None
-            token_warning_sent = False
             rounds = itertools.count() if budget.max_iterations is None else range(self._max_iterations or budget.max_iterations)
             # Exact intent matches may skip model inference only when the recipe has
             # no unresolved parameters. Every step still uses this TurnLoop's normal
@@ -515,7 +635,8 @@ class TurnLoop:
                     final_text = "The selected playbook is unavailable. No actions were run."
                 else:
                     selected_playbook = book
-            elif not attachments and not lifecycle.is_continuation and not recovery_context:
+            # With fewer tools, a message must not start a recipe that uses the others; the user can still choose one.
+            elif tool_mode == "full" and not attachments and not lifecycle.is_continuation and not recovery_context:
                 book = None
                 try:
                     store = PlaybookStore(get_db())
@@ -523,8 +644,7 @@ class TurnLoop:
                     if book is None and not ambiguous:
                         if not (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested):
                             book = await match_playbook_semantically(message, store, self.llm_client)
-                            if (_apply_steering() or lifecycle.pause_requested or lifecycle.review_requested
-                                    or (self.max_tokens_per_turn and _turn_usage().total_tokens >= self.max_tokens_per_turn)):
+                            if _apply_steering() or lifecycle.pause_requested or lifecycle.review_requested:
                                 book = None
                 except Exception:
                     # A lookup problem is safe to ignore because no replay has started.
@@ -545,7 +665,14 @@ class TurnLoop:
                                                            "match": "selected" if playbook_id else "semantic" if book.get("_semantic_match") else "exact"}})
                 try:
                     effective_parameters = playbook_parameters if playbook_parameters is not None else book.get("_matched_parameters", {})
-                    replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                    # The user recorded these steps, so they may use tools this model is not offered.
+                    model_registry = tool_runner.registry
+                    if tool_mode != "full":
+                        tool_runner.registry = self.registry
+                    try:
+                        replay = await replay_in_turn(book, effective_parameters, tool_runner)
+                    finally:
+                        tool_runner.registry = model_registry
                 except asyncio.CancelledError:
                     with get_db().transaction() as conn:
                         conn.execute("UPDATE playbook_runs SET status='cancelled', finished_at=?, error=? WHERE id=?",
@@ -608,6 +735,12 @@ class TurnLoop:
                     _put({"event": "playbook_complete", "data": {"playbook_id": book["id"], "status": replay["status"],
                                                                      "failed_step": replay.get("failed_step"),
                                                                      "healed_steps": replay.get("healed_steps", [])}})
+            if not completed_normally and not terminal_error:
+                lifecycle.notice = "\n\n".join(note for note in (
+                    chat_only_notice, unread_images_notice(self.llm_client, initial_images),
+                ) if note)
+                if lifecycle.notice:
+                    _put({"event": "progress", "data": {"content": lifecycle.notice, "notice": True}})
             for iteration_index in rounds:
                 if completed_normally or terminal_error:
                     break
@@ -625,45 +758,6 @@ class TurnLoop:
                     break
                 if _apply_steering():
                     response_policy.steered()
-                token_limit = self.max_tokens_per_turn
-                tokens_used = _turn_usage().total_tokens
-                if token_limit and tokens_used >= token_limit:
-                    final_text = (
-                        f"Paused: this task used {tokens_used:,} tokens, over its limit of {token_limit:,}. "
-                        "Continue to resume, or change the limit in Settings > Model."
-                    )
-                    budget_exhausted = True
-                    incomplete_reason_code = "token_budget_exhausted"
-                    logger.warning(
-                        "turn_loop paused: token budget exhausted conversation_id=%s limit=%s used=%s",
-                        conversation_id,
-                        token_limit,
-                        tokens_used,
-                    )
-                    pause_error_event = {
-                        "event": "error",
-                        "data": {
-                            "code": incomplete_reason_code,
-                            "message": final_text,
-                            "limit": token_limit,
-                            "consumed": tokens_used,
-                        },
-                    }
-                    _obs_event(
-                        "guardrail_triggered",
-                        level="warning",
-                        status="error",
-                        error_code=incomplete_reason_code,
-                        error_message=final_text,
-                        metadata={"token_limit": token_limit, "tokens_used": tokens_used},
-                    )
-                    break
-                if token_limit and not token_warning_sent and tokens_used >= token_limit * self.TOKEN_WARNING_FRACTION:
-                    token_warning_sent = True
-                    _put({"event": "progress", "data": {"content": (
-                        f"This task has used {tokens_used:,} of its {token_limit:,}-token limit "
-                        "and will pause when it reaches it."
-                    )}})
                 if not budget.consume():
                     final_text = "Iteration budget exhausted."
                     budget_exhausted = True
@@ -699,7 +793,7 @@ class TurnLoop:
                 try:
                     visible_tools = _visible_tools()
                     model_result = await _await_or_pause(model_runner.request(transcript.snapshot(
-                        tools=visible_tools, system_prompt=_current_system_prompt(),
+                        tools=visible_tools, system_prompt=_current_system_prompt(), turn_state=_turn_state(),
                         metadata={"iteration": iteration_index + 1, "consumed": budget.consumed},
                     )), lifecycle)
                     if model_result is None:
@@ -717,8 +811,7 @@ class TurnLoop:
                         turn_thinking_parts.append(model_runner.reasoning_text)
                     if streamed_answer_text.strip():
                         final_text += f"\n\nPartial response:\n{streamed_answer_text.strip()}"
-                    budget_exhausted = exc.reason_code == "token_budget_exhausted"
-                    terminal_error = not budget_exhausted
+                    terminal_error = True
                     incomplete_reason_code = exc.reason_code
                     _put({"event": "error", "data": {"code": exc.reason_code, "message": final_text}})
                     break
@@ -761,20 +854,37 @@ class TurnLoop:
                     transcript.begin_tool_round(llm_response)
                 decision = response_policy.decide(
                     llm_response, tools_available=bool(visible_tools), history=tool_runner.history,
-                    budget_exhausted=budget.exhausted,
+                    budget_exhausted=budget.exhausted, chat_only=bool(chat_only_notice),
                 )
                 if decision.action == "final" and task_progress is not None:
+                    unverified_files = task_progress.accept_unverified_changes()
                     blocker = task_progress.completion_blocker()
                     if blocker:
-                        from app.agent.harness.response_policy import ResponseDecision
-
                         if task_progress.repair_sent or budget.exhausted:
-                            decision = ResponseDecision("pause", f"Paused: {blocker}", "task_outcomes_incomplete")
+                            decision = ResponseDecision(
+                                # The user still gets the answer; it may hold the only account of the work.
+                                "pause", f"{decision.text}\n\nPaused: {blocker}", "task_outcomes_incomplete",
+                                attachment_paths=decision.attachment_paths)
                         else:
                             task_progress.repair_sent = True
                             decision = ResponseDecision("reprompt", messages=[*decision.messages, {
                                 "role": "user", "content": f"{blocker}\nUse task_plan to update recorded evidence, continue the work, or explicitly report a blocker or missing user input.",
                             }])
+                if (decision.action == "final" and not budget.exhausted
+                        and any(tool.get("name") == PREVIEW_TOOL for tool in visible_tools)):
+                    reminder = visual_check.reminder(
+                        decision.text, decision.attachment_paths,
+                        can_see=bool(getattr(self.llm_client, "supports_vision", False)),
+                    )
+                    if reminder:
+                        decision = ResponseDecision(
+                            "reprompt", messages=[*decision.messages, {"role": "user", "content": reminder}])
+                if decision.action == "final" and unverified_files:
+                    names = ", ".join(dict.fromkeys(Path(path).name for path in unverified_files))
+                    decision = replace(decision, text=(
+                        f"{decision.text}\n\nNote: Monaw saved {names} but could not verify the last change. "
+                        "Check it before you rely on it."
+                    ))
                 for index, call in enumerate(llm_response.tool_calls, 1):
                     if transcript.provider == "gemini" and call.tool_name == FINAL_ANSWER_TOOL_NAME:
                         transcript.add_tool_result(ToolCallResult.from_output(
@@ -990,7 +1100,7 @@ class TurnLoop:
 
                 try:
                     wrap_up_result = await _await_or_pause(model_runner.request(transcript.snapshot(
-                        tools=[], system_prompt=_current_system_prompt(wrap_up=True), tool_choice="none",
+                        tools=[], system_prompt=_current_system_prompt(wrap_up=True), turn_state=_turn_state(), tool_choice="none",
                         stream_reasoning=False, stream_answer=False,
                         metadata={"wrap_up": True, "reason_code": incomplete_reason_code},
                     )), lifecycle)
@@ -1136,11 +1246,11 @@ class TurnLoop:
             _obs_error(str(exc), error_type=type(exc).__name__, metadata={"phase": "turn_loop"})
             context_limit = isinstance(exc, ContextBudgetExceeded)
             reason_code = exc.reason_code if context_limit else "internal_error"
-            failure_text = str(exc) if context_limit else "Paused after an internal error. The saved tool results can be used to continue."
+            failure_text = f"{exc}{context_hint(self.llm_client)}" if context_limit else "Paused after an internal error. The saved tool results can be used to continue."
             partial_text = final_text.strip() or streamed_answer_text.strip() or latest_progress_text.strip()
             if partial_text:
                 failure_text += f"\n\nLast response: {partial_text}"
-            _put({"event": "error", "data": {"code": reason_code, "message": str(exc)}})
+            _put({"event": "error", "data": {"code": reason_code, "message": failure_text if context_limit else str(exc)}})
             await lifecycle.finalize(
                 TurnOutcome(failure_text, "paused" if context_limit else "error", reason_code),
                 persist=_persist_turn, persist_atomic=atomic_persist, usage=_turn_usage(), tool_calls=_tool_calls_for_persist(),

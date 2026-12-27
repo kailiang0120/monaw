@@ -6,7 +6,7 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, Update
 from telegram.error import BadRequest, TelegramError
 from telegram.constants import ChatAction
 from telegram.ext import ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes, MessageHandler, filters
@@ -26,6 +26,7 @@ from app.agent.approval_broker import (
     ticket_validation_error,
 )
 from app.agent.identity import DEFAULT_AGENT_NAME
+from app.agent.model_registry import requested_model
 from app.agent.response_attachments import (
     attachment_handle,
     public_attachment_payload,
@@ -33,7 +34,7 @@ from app.agent.response_attachments import (
     resolve_attachment_path,
 )
 from app.agent.runtime_paths import runtime_path
-from app.agent.settings_store import load_agent_settings
+from app.agent.settings_store import load_agent_settings, telegram_allowlists
 from app.integrations.telegram.agent_bridge import (
     TelegramAgentBridge,
     TelegramEffortSummary,
@@ -68,6 +69,7 @@ TELEGRAM_FILE_DOWNLOAD_TIMEOUT_SECONDS = 120
 TELEGRAM_AUTH_CONFIG_KEY = "telegram_authorization"
 TELEGRAM_CHAT_LOCKS_KEY = "telegram_chat_locks"
 TELEGRAM_PERMISSION_CALLBACK_PREFIX = "monawperm"
+CHAT_BUSY_MESSAGE = "A previous Telegram request is still running for this chat. Please wait for it to finish."
 _UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._ -]+")
 
 
@@ -113,13 +115,14 @@ def _parse_id_set(raw: str, *, setting_name: str) -> frozenset[int]:
 
 
 def telegram_authorization_from_settings() -> TelegramAuthorization:
+    allowed_user_ids, allowed_chat_ids = telegram_allowlists(settings, load_agent_settings(settings))
     authorization = TelegramAuthorization(
         allowed_user_ids=_parse_id_set(
-            settings.telegram_allowed_user_ids,
+            allowed_user_ids,
             setting_name="TELEGRAM_ALLOWED_USER_IDS",
         ),
         allowed_chat_ids=_parse_id_set(
-            settings.telegram_allowed_chat_ids,
+            allowed_chat_ids,
             setting_name="TELEGRAM_ALLOWED_CHAT_IDS",
         ),
         allow_all=bool(settings.telegram_allow_all),
@@ -153,7 +156,7 @@ async def _ensure_authorized(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if chat is not None:
         try:
             await context.bot.send_message(
-                chat_id=chat.id,
+                **_reply_target(update),
                 text="This Telegram chat is not authorized for this agent.",
             )
         except TelegramError:
@@ -203,56 +206,30 @@ def _help_message() -> str:
         "/compact - Compact this chat so future replies use the summary instead of earlier raw history.\n"
         "/new - Start a fresh Telegram conversation session.\n\n"
         "Files and photos are sent to the agent as attachments. Voice and audio messages are transcribed first. "
-        "Permission prompts can be approved or rejected from Telegram or the desktop app."
+        "Actions that need approval are not run from Telegram; ask for them in the Monaw desktop app."
     )
 
 
-def _callback_data(action: str, ticket_id: str) -> str:
-    return f"{TELEGRAM_PERMISSION_CALLBACK_PREFIX}:{action}:{ticket_id}"
+def _permission_notice(event: dict) -> str:
+    """Telegram runs are unattended, so a request for permission is always declined.
 
-
-def _permission_keyboard(event_name: str, ticket_id: str):
-    if event_name == "approval_required":
-        return InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("Approve", callback_data=_callback_data("approve", ticket_id)),
-                InlineKeyboardButton("Reject", callback_data=_callback_data("reject", ticket_id)),
-            ]
-        ])
-    return InlineKeyboardMarkup([
-        [
-            InlineKeyboardButton("Once", callback_data=_callback_data("grant_once", ticket_id)),
-            InlineKeyboardButton("Session", callback_data=_callback_data("grant_session", ticket_id)),
-        ],
-        [
-            InlineKeyboardButton("Always", callback_data=_callback_data("grant_always", ticket_id)),
-            InlineKeyboardButton("Deny", callback_data=_callback_data("grant_deny", ticket_id)),
-        ],
-    ])
-
-
-def _permission_notice(event: dict) -> tuple[str, object | None]:
-    event_name = str(event.get("event") or "")
+    The text carries no buttons: by the time it arrives there is nothing left to approve.
+    """
     data = event.get("data") if isinstance(event.get("data"), dict) else {}
-    ticket_id = str(data.get("ticket_id") or "").strip()
-    if not ticket_id:
-        return ("Permission is required, but no ticket id was provided.", None)
-
-    if event_name == "approval_required":
-        action = str(data.get("action") or "Sensitive action").strip()
+    if event.get("event") == "approval_required":
+        lines = ["Not run: this action needs approval.", f"Action: {str(data.get('action') or 'Sensitive action').strip()}"]
         reason = str(data.get("reason") or "").strip()
-        text = f"Approval required\nTicket: {ticket_id}\nAction: {action}"
         if reason:
-            text += f"\nReason: {reason}"
-        return text, _permission_keyboard(event_name, ticket_id)
-
-    target = str(data.get("display_name") or data.get("target_identifier") or "Unknown target").strip()
-    target_type = str(data.get("target_type") or "target").strip()
-    action_context = str(data.get("action_context") or "").strip()
-    text = f"Access grant required\nTicket: {ticket_id}\nTarget: {target_type} {target}"
-    if action_context:
-        text += f"\nAction: {action_context}"
-    return text, _permission_keyboard(event_name, ticket_id)
+            lines.append(f"Reason: {reason}")
+    else:
+        target = str(data.get("display_name") or data.get("target_identifier") or "Unknown target").strip()
+        target_type = str(data.get("target_type") or "target").strip()
+        lines = ["Not run: Monaw needs permission to use this first.", f"Target: {target_type} {target}"]
+        action_context = str(data.get("action_context") or "").strip()
+        if action_context:
+            lines.append(f"Action: {action_context}")
+    lines.append("Telegram requests cannot be approved. To run it, ask for it in the Monaw desktop app.")
+    return "\n".join(lines)
 
 
 def _telegram_resolved_by(update: Update) -> str:
@@ -264,6 +241,16 @@ def _telegram_resolved_by(update: Update) -> str:
 def _message_thread_id(update: Update) -> int | None:
     message = update.effective_message
     return getattr(message, "message_thread_id", None) if message is not None else None
+
+
+def _reply_target(update: Update) -> dict[str, int]:
+    """Where to answer: the same chat and, in a forum, the same topic."""
+    target = {"chat_id": update.effective_chat.id}
+    # Reply threads in ordinary groups also carry a thread id, but Telegram refuses to send to it.
+    message = getattr(update, "effective_message", None)
+    if getattr(message, "is_topic_message", False):
+        target["message_thread_id"] = message.message_thread_id
+    return target
 
 
 def _chat_title(update: Update) -> str:
@@ -493,11 +480,21 @@ async def register_bot_commands(bot) -> None:
     await bot.set_my_commands(COMMANDS)
 
 
-async def send_response_attachments(bot, chat_id: int | str, attachments: tuple[dict, ...] | list[dict]) -> None:
+async def send_response_attachments(
+    bot,
+    chat_id: int | str,
+    attachments: tuple[dict, ...] | list[dict],
+    *,
+    message_thread_id: int | None = None,
+) -> None:
+    target: dict = {"chat_id": chat_id}
+    if message_thread_id is not None:
+        target["message_thread_id"] = message_thread_id
+
     async def send_document_fallback(path: Path, caption: str) -> None:
         with path.open("rb") as document_handle:
             await bot.send_document(
-                chat_id=chat_id,
+                **target,
                 document=document_handle,
                 filename=path.name,
                 caption=caption,
@@ -518,7 +515,7 @@ async def send_response_attachments(bot, chat_id: int | str, attachments: tuple[
             size = int(attachment.get("size") or 0)
         if size > TELEGRAM_MAX_ATTACHMENT_BYTES:
             await bot.send_message(
-                chat_id=chat_id,
+                **target,
                 text=f"File is too large to send through Telegram: {path.name}",
             )
             continue
@@ -529,7 +526,7 @@ async def send_response_attachments(bot, chat_id: int | str, attachments: tuple[
             if mime_type.startswith("image/") and size <= TELEGRAM_MAX_PHOTO_BYTES:
                 try:
                     with path.open("rb") as photo_handle:
-                        await bot.send_photo(chat_id=chat_id, photo=photo_handle, caption=caption)
+                        await bot.send_photo(**target, photo=photo_handle, caption=caption)
                 except BadRequest as exc:
                     if "photo_invalid_dimensions" not in str(exc).lower():
                         raise
@@ -538,7 +535,7 @@ async def send_response_attachments(bot, chat_id: int | str, attachments: tuple[
                 await send_document_fallback(path, caption)
         except TelegramError as exc:
             await bot.send_message(
-                chat_id=chat_id,
+                **target,
                 text=f"Could not send attachment through Telegram: {path.name}",
             )
 
@@ -558,7 +555,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     start_message = await asyncio.to_thread(_start_message)
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"{start_message}\n\nCurrent chat: {session.title}",
     )
 
@@ -569,7 +566,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not await _ensure_authorized(update, context):
         return
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=_help_message(),
     )
 
@@ -603,7 +600,7 @@ async def status_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     model_source = "Telegram override" if model.is_override else "Desktop default"
     effort_source = "Telegram override" if effort.is_override else "Desktop default"
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=(
             f"Current chat: {session.title}\n"
             f"Model: {_format_model_label(model)}\n"
@@ -630,7 +627,7 @@ async def whoami_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     lines.append("")
     lines.append("Use these ids in Settings -> Connections -> Telegram allowlists.")
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text="\n".join(lines),
     )
 
@@ -650,7 +647,7 @@ async def session_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             _message_thread_id(update),
         )
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=f"Renamed chat: {session.title}" if session is not None else error,
         )
         return
@@ -662,7 +659,7 @@ async def session_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         sender_name=_sender_name(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=(
             f"Current chat: {session.title}\n"
             "Use /session rename <new name> to rename it. Use /resume to list recent chat names."
@@ -690,7 +687,9 @@ def _model_provider_label(provider: str) -> str:
 
 
 def _format_model_label(model: TelegramModelSummary) -> str:
-    return f"{_model_provider_label(model.provider)} - {model.model_name}"
+    label = f"{model.service_name or _model_provider_label(model.provider)} - {model.model_name}"
+    used = requested_model(model.provider, model.model_name)
+    return label if used == model.model_name else f"{label} (now {used})"
 
 
 def _format_effort_label(effort: str) -> str:
@@ -763,7 +762,7 @@ async def resume_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             limit=10,
         )
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=_format_resume_options(options),
         )
         return
@@ -775,7 +774,7 @@ async def resume_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         _message_thread_id(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"Resumed chat: {session.title}" if session is not None else error,
     )
 
@@ -799,7 +798,7 @@ async def models_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             _message_thread_id(update),
         )
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=_format_model_options(options, current),
         )
         return
@@ -811,7 +810,7 @@ async def models_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         _message_thread_id(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"Using model: {_format_model_label(model)}" if model is not None else error,
     )
 
@@ -827,7 +826,7 @@ async def modeldefault_command(update: Update, context: ContextTypes.DEFAULT_TYP
         _message_thread_id(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"Using desktop default model: {_format_model_label(model)}",
     )
 
@@ -851,7 +850,7 @@ async def effort_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             _message_thread_id(update),
         )
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=_format_effort_options(options, current),
         )
         return
@@ -863,7 +862,7 @@ async def effort_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             _message_thread_id(update),
         )
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=f"Using desktop default effort: {_format_effort_label(effort.effort)}",
         )
         return
@@ -875,7 +874,7 @@ async def effort_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         _message_thread_id(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"Using effort: {_format_effort_label(effort.effort)}" if effort is not None else error,
     )
 
@@ -885,24 +884,31 @@ async def compact_command(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
     if not await _ensure_authorized(update, context):
         return
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+    lock = _message_lock(update, context)
+    if lock.locked():
+        await context.bot.send_message(**_reply_target(update), text=CHAT_BUSY_MESSAGE)
+        return
     try:
-        result = await _agent_bridge(context).run_chat_message(
-            chat_id=update.effective_chat.id,
-            thread_id=_message_thread_id(update),
-            chat_title=_chat_title(update),
-            sender_name=_sender_name(update),
-            text="/compact",
-        )
+        async with lock:
+            conversation_id = await _current_conversation(update, context)
+            await context.bot.send_chat_action(**_reply_target(update), action=ChatAction.TYPING)
+            result = await _agent_bridge(context).run_chat_message(
+                chat_id=update.effective_chat.id,
+                thread_id=_message_thread_id(update),
+                chat_title=_chat_title(update),
+                sender_name=_sender_name(update),
+                text="/compact",
+                conversation_id=conversation_id,
+            )
     except Exception as exc:
         logger.exception("Telegram /compact failed.")
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=f"Could not compact this chat: {exc}",
         )
         return
     for chunk in split_telegram_message(result.reply):
-        await context.bot.send_message(chat_id=update.effective_chat.id, text=chunk)
+        await context.bot.send_message(**_reply_target(update), text=chunk)
 
 
 async def new_session(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -918,7 +924,7 @@ async def new_session(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         sender_name=_sender_name(update),
     )
     await context.bot.send_message(
-        chat_id=update.effective_chat.id,
+        **_reply_target(update),
         text=f"Started a new chat: {session.title}",
     )
 
@@ -1007,7 +1013,7 @@ async def permission_callback(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.edit_message_text(text=text)
     except TelegramError:
         logger.exception("Failed to update Telegram permission callback message.")
-        await context.bot.send_message(chat_id=update.effective_chat.id, text=text)
+        await context.bot.send_message(**_reply_target(update), text=text)
 
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1016,10 +1022,11 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not await _ensure_authorized(update, context):
         return
     lock = _message_lock(update, context)
-    if lock.locked():
+    # The photos of one album arrive as separate messages; they take turns instead.
+    if lock.locked() and not getattr(update.effective_message, "media_group_id", None):
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
-            text="A previous Telegram request is still running for this chat. Please wait for it to finish.",
+            **_reply_target(update),
+            text=CHAT_BUSY_MESSAGE,
         )
         return
     async with lock:
@@ -1027,8 +1034,38 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 def _message_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> asyncio.Lock:
+    """Held while the agent works on a request from this chat."""
+    return _chat_lock(update, context, "message")
+
+
+def _command_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> asyncio.Lock:
+    """Held briefly while a command runs, so a message sent after /new uses the new session."""
+    return _chat_lock(update, context, "command")
+
+
+def _in_order(handler):
+    """Run the commands of one chat one at a time, in the order they were sent."""
+    async def run(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        if update.effective_chat is None:
+            return
+        async with _command_lock(update, context):
+            await handler(update, context)
+
+    return run
+
+
+async def _current_conversation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
+    async with _command_lock(update, context):
+        return await asyncio.to_thread(
+            _agent_bridge(context).current_session,
+            update.effective_chat.id,
+            _message_thread_id(update),
+        )
+
+
+def _chat_lock(update: Update, context: ContextTypes.DEFAULT_TYPE, purpose: str) -> asyncio.Lock:
     locks = context.application.bot_data.setdefault(TELEGRAM_CHAT_LOCKS_KEY, {})
-    key = (int(update.effective_chat.id), _message_thread_id(update))
+    key = (int(update.effective_chat.id), _message_thread_id(update), purpose)
     lock = locks.get(key)
     if not isinstance(lock, asyncio.Lock):
         lock = asyncio.Lock()
@@ -1037,13 +1074,10 @@ def _message_lock(update: Update, context: ContextTypes.DEFAULT_TYPE) -> asyncio
 
 
 async def _handle_authorized_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action=ChatAction.TYPING)
+    # Read the session first: a /new sent right after this message must not move it.
+    conversation_id = await _current_conversation(update, context)
+    await context.bot.send_chat_action(**_reply_target(update), action=ChatAction.TYPING)
     bridge = _agent_bridge(context)
-    conversation_id = await asyncio.to_thread(
-        bridge.current_session,
-        update.effective_chat.id,
-        _message_thread_id(update),
-    )
     try:
         prepared = await prepare_telegram_message_input(
             update,
@@ -1052,20 +1086,20 @@ async def _handle_authorized_message(update: Update, context: ContextTypes.DEFAU
         )
     except SpeechToTextNotConfigured as exc:
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=str(exc) or VOICE_INPUT_NOT_CONFIGURED_MESSAGE,
         )
         return
     except Exception as exc:
         logger.exception("Failed to prepare Telegram message input.")
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=f"Could not process this Telegram upload: {exc}",
         )
         return
     if not prepared.text and not prepared.attachments:
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text="Send a text message, photo, file, or voice message.",
         )
         return
@@ -1078,12 +1112,7 @@ async def _handle_authorized_message(update: Update, context: ContextTypes.DEFAU
             return
         if event.get("event") in {"approval_required", "access_grant_required"}:
             pending_notice_sent = True
-            text, reply_markup = _permission_notice(event)
-            await context.bot.send_message(
-                chat_id=update.effective_chat.id,
-                text=text,
-                reply_markup=reply_markup,
-            )
+            await context.bot.send_message(**_reply_target(update), text=_permission_notice(event))
 
     try:
         result = await bridge.run_chat_message(
@@ -1094,25 +1123,26 @@ async def _handle_authorized_message(update: Update, context: ContextTypes.DEFAU
             text=prepared.text,
             attachments=list(prepared.attachments),
             on_event=relay_event,
+            conversation_id=conversation_id,
         )
     except Exception as exc:
         logger.exception("Telegram agent request failed before a response was produced.")
         await context.bot.send_message(
-            chat_id=update.effective_chat.id,
+            **_reply_target(update),
             text=f"Telegram request failed before I could produce a response: {exc}",
         )
         return
 
     try:
         for chunk in split_telegram_message(result.reply):
-            await context.bot.send_message(chat_id=update.effective_chat.id, text=chunk)
+            await context.bot.send_message(**_reply_target(update), text=chunk)
         if result.attachments:
-            await send_response_attachments(context.bot, update.effective_chat.id, result.attachments)
+            await send_response_attachments(context.bot, attachments=result.attachments, **_reply_target(update))
     except Exception as exc:
         logger.exception("Failed to send Telegram agent response.")
         try:
             await context.bot.send_message(
-                chat_id=update.effective_chat.id,
+                **_reply_target(update),
                 text=f"The agent finished, but Telegram delivery failed: {exc}",
             )
         except Exception:
@@ -1130,19 +1160,21 @@ def build_application(token: str | None = None):
             "Set TELEGRAM_ALLOW_ALL=true only for explicitly unsafe local testing."
         )
 
-    application = ApplicationBuilder().token(bot_token).build()
+    # Without this, one long request makes every other chat and /status wait. Requests
+    # in the same chat still run one at a time; see _message_lock.
+    application = ApplicationBuilder().token(bot_token).concurrent_updates(True).build()
     application.bot_data[TELEGRAM_AUTH_CONFIG_KEY] = authorization
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("help", help_command))
-    application.add_handler(CommandHandler("status", status_command))
-    application.add_handler(CommandHandler("whoami", whoami_command))
-    application.add_handler(CommandHandler("session", session_command))
-    application.add_handler(CommandHandler("resume", resume_command))
-    application.add_handler(CommandHandler("models", models_command))
-    application.add_handler(CommandHandler("modeldefault", modeldefault_command))
-    application.add_handler(CommandHandler("effort", effort_command))
+    application.add_handler(CommandHandler("start", _in_order(start)))
+    application.add_handler(CommandHandler("help", _in_order(help_command)))
+    application.add_handler(CommandHandler("status", _in_order(status_command)))
+    application.add_handler(CommandHandler("whoami", _in_order(whoami_command)))
+    application.add_handler(CommandHandler("session", _in_order(session_command)))
+    application.add_handler(CommandHandler("resume", _in_order(resume_command)))
+    application.add_handler(CommandHandler("models", _in_order(models_command)))
+    application.add_handler(CommandHandler("modeldefault", _in_order(modeldefault_command)))
+    application.add_handler(CommandHandler("effort", _in_order(effort_command)))
     application.add_handler(CommandHandler("compact", compact_command))
-    application.add_handler(CommandHandler("new", new_session))
+    application.add_handler(CommandHandler("new", _in_order(new_session)))
     application.add_handler(CallbackQueryHandler(
         permission_callback,
         pattern=rf"^{TELEGRAM_PERMISSION_CALLBACK_PREFIX}:",

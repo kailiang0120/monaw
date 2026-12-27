@@ -95,10 +95,37 @@ class CodexAccountProviderAdapter:
         )
 
 
+class ChatCompletionsProviderAdapter:
+    """Servers the user runs, through the OpenAI Chat Completions API."""
+
+    provider = "local"
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    async def chat_with_tools(
+        self,
+        messages: list[dict],
+        tools: list[dict],
+        system_prompt: str = "",
+        stream_callback: Callable[[str], Awaitable[None]] | None = None,
+        tool_choice: str | dict | None = None,
+        reasoning_callback: Callable[[str], Awaitable[None]] | None = None,
+    ) -> Any:
+        """Tool choice stays automatic: Ollama's API does not accept the parameter."""
+        from app.agent.chat_completions import chat_completions_request
+
+        return await chat_completions_request(
+            self._client, messages, [] if tool_choice == "none" else tools, system_prompt,
+            stream_callback, reasoning_callback,
+        )
+
+
 _ADAPTER_FACTORIES = {
     "gemini_generate_content": GeminiProviderAdapter,
     "openai_responses": partial(OpenAICompatibleProviderAdapter, provider="openai"),
     "chatgpt_account": CodexAccountProviderAdapter,
+    "openai_chat_completions": ChatCompletionsProviderAdapter,
 }
 
 

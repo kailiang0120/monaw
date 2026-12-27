@@ -11,6 +11,7 @@ import yaml
 from app.agent.memory_models import (
     LEGACY_LAYOUT,
     MemoryEntry,
+    MemoryWriteError,
     _FRONT_MATTER_RE,
     _ScopeFile,
     _dump_scope_file,
@@ -65,11 +66,17 @@ class MarkdownRepository:
                 entries = _parse_scope_file(path.read_text(encoding="utf-8"), scope=scope, workspace=workspace, fallback_time=fallback)
             except (OSError, UnicodeDecodeError) as exc:
                 logger.warning("Memory file %s could not be read: %s", path, exc)
-                entries = []
+                return _ScopeFile(scope, path, workspace, [], unreadable=True)
             self._cache[path] = (signature, entries)
             return _ScopeFile(scope, path, workspace, list(entries))
 
     def _save(self, scope_file: _ScopeFile) -> None:
+        if scope_file.unreadable:
+            # Its memories are missing from ``entries``, so saving would erase them.
+            raise MemoryWriteError(
+                f"Nothing was saved because the memory file {scope_file.path} could not be read. "
+                "It was left unchanged. Check that it can be opened and is saved as UTF-8 text, then try again."
+            )
         with self._lock:
             scope_file.path.parent.mkdir(parents=True, exist_ok=True)
             temp = scope_file.path.with_name(f"{scope_file.path.name}.{secrets.token_hex(4)}.tmp")
@@ -93,7 +100,11 @@ class MarkdownRepository:
     def list_workspaces(self) -> list[dict[str, Any]]:
         workspaces: list[dict[str, Any]] = []
         for path in sorted((self.root / "workspaces").glob("*.md")):
-            match = _FRONT_MATTER_RE.match(path.read_text(encoding="utf-8"))
+            try:
+                match = _FRONT_MATTER_RE.match(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError) as exc:
+                logger.warning("Memory file %s could not be read: %s", path, exc)
+                continue
             meta = yaml.safe_load(match.group(1)) if match else {}
             workspace = str((meta or {}).get("workspace") or "")
             if not workspace:

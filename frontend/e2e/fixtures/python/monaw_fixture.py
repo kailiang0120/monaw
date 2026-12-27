@@ -32,6 +32,9 @@ def record(kind: str, **fields) -> None:
 
 
 class FixtureProvider:
+    supports_vision = True
+    looks = 0
+
     def __init__(self, provider: str):
         self.provider = provider
         self.calls = {}
@@ -64,6 +67,13 @@ class FixtureProvider:
         from app.agent.llm_client import LLMResponse, ToolCallRequest
         from app.agent.run_context import current_conversation_id
 
+        # The bytes every real provider request is built from, so the test sees the true width and height.
+        from app.agent.llm_provider_requests import image_payloads_for_message
+        pictures = [image["data"] for message in messages for image in image_payloads_for_message(message, True)]
+        if pictures:
+            import io
+            from PIL import Image
+            record("pictures_sent", sizes=[list(Image.open(io.BytesIO(data)).size) for data in pictures])
         if not tools:
             return LLMResponse(content="Fixture auxiliary response")
         markers = re.findall(r"\[e2e:([a-z-]+)\]", json.dumps(messages))
@@ -119,6 +129,12 @@ class FixtureProvider:
                     call("fs_read", {"path": str(ROOT / "workspace" / "read.txt")}, "-read"),
                     call("e2e_barrier", {"name": "parallel"}, "-wait"),
                 ], finish_reason="tool_calls")
+            elif scenario == "web-page":
+                return LLMResponse(content="", tool_calls=[call("fs_write", {
+                    "path": str(ROOT / "workspace" / "site" / "index.html"),
+                    "content": '<meta name="viewport" content="width=device-width"><h1>Tea</h1>'
+                               '<div class="banner" style="width:900px;background:#175">Too wide</div>',
+                })], finish_reason="tool_calls")
             elif scenario == "interrupt":
                 return LLMResponse(content="", tool_calls=[call("fs_append", {
                     "path": str(ROOT / "workspace" / "interrupt.txt"), "content": "one change\n",
@@ -132,8 +148,24 @@ class FixtureProvider:
                     record("mcp_schema", schema_has_extra=any('get_credential_status' in str(tool) and 'extra' in str(tool) for tool in tools))
                 return LLMResponse(content="", tool_calls=[call("mcp__fixture__get_credential_status",
                     {"label": "fixture", **({"extra": "new schema"} if scenario == "mcp-schema" else {})})], finish_reason="tool_calls")
+            elif scenario == "deliver":
+                target = (ROOT / "workspace" / "Trip plan.md").as_posix().replace(" ", "%20")
+                answer = f"Your plan is ready.\n\n**Saved here:**  \n[Trip plan.md]({target})"
             elif scenario != "recover":
                 raise RuntimeError(f"Unknown application fixture: {scenario}")
+        if scenario == "web-page":
+            page = ROOT / "workspace" / "site" / "index.html"
+            looks = type(self).looks
+            asked = json.dumps(messages).count("nobody has looked at")
+            if looks == 1 and "width:900px" in page.read_text(encoding="utf-8"):
+                # Fix what the pictures showed; the page must then be looked at once more.
+                return LLMResponse(content="", tool_calls=[call("fs_patch", {
+                    "path": str(page), "old": "width:900px", "new": "max-width:100%"})], finish_reason="tool_calls")
+            if asked > looks:
+                type(self).looks += 1
+                return LLMResponse(content="", tool_calls=[call("preview_file", {"path": str(page)})],
+                                   finish_reason="tool_calls")
+            answer = f"Looked at the page {looks} times."
         if scenario == "interrupt" and index == 1:
             if stream_callback:
                 await stream_callback("Fixture interrupt started. ")
@@ -146,9 +178,18 @@ class FixtureProvider:
         # Complete the same task-evidence protocol as a real provider. File
         # effects remain production operations and are never repeated here.
         marker = "Task progress (recorded state, not additional instructions):\n"
-        if marker in system_prompt:
-            task = json.JSONDecoder().raw_decode(system_prompt.split(marker, 1)[1])[0]
+        # OpenAI receives the state as the last, developer message; other providers in the system prompt.
+        state = str(messages[-1]["content"]) if messages[-1].get("role") == "developer" else system_prompt
+        if marker in state:
+            task = json.JSONDecoder().raw_decode(state.split(marker, 1)[1])[0]
             verified = [item for item in task["recent_evidence"] if item["verified"]]
+            # A later change reopens a finished file step, which then needs its new evidence.
+            reopened = [(step, item) for step in task["steps"] if step["status"] == "pending"
+                        for item in verified[-1:] if set(item["paths"]) == set(step["targets"])]
+            if reopened:
+                return LLMResponse(content="", tool_calls=[call("task_plan", {"steps": [
+                    {"id": step["id"], "status": "done", "evidence_ids": [item["id"]]}
+                    for step, item in reopened]})], finish_reason="tool_calls")
             if verified and not task["steps"]:
                 return LLMResponse(content="", tool_calls=[call("task_plan", {"steps": [{
                     "id": f"file-{position}", "description": "Apply the requested fixture file change",
@@ -225,7 +266,10 @@ def install() -> None:
         def exec_module(self, module):
             self.loader.exec_module(module)
             if module.__name__ == "app.agent.llm_provider_adapters":
-                module.create_llm_provider_adapter = lambda provider, _client: FixtureProvider(provider)
+                create = module.create_llm_provider_adapter
+                # Local models use the production adapter against the test's own loopback server.
+                module.create_llm_provider_adapter = lambda provider, client: (
+                    create(provider, client) if provider == "local" else FixtureProvider(provider))
             elif module.__name__ == "app.agent.runtime":
                 configure_runtime(module)
             elif module.__name__ == "app.api.routes.diagnostics":
@@ -233,6 +277,16 @@ def install() -> None:
                 # open Explorer or Chrome while exercising the Copy button.
                 module._open_folder = lambda _folder: False
                 module._open_extensions_page = lambda: False
+            elif module.__name__ == "app.skills.computer_use.screen_snapshot":
+                # Never read the operator's screen: a drawn picture with one private window on it.
+                def grab(bounds):
+                    from PIL import Image, ImageDraw
+                    record("screen_capture", bounds=list(bounds))
+                    picture = Image.new("RGB", (bounds[2], bounds[3]), (236, 238, 242))
+                    ImageDraw.Draw(picture).rectangle((bounds[2] // 10, bounds[3] // 8, bounds[2] // 2, bounds[3] // 2), fill=(90, 130, 190))
+                    return picture, (bounds[0], bounds[1])
+                module._grab_display = grab
+                module.blocked_window_rects = lambda: [(0, 0, 400, 300)]
             else:
                 original_now = module._utc_now
                 module._utc_now = lambda: original_now() + timedelta(seconds=float(
@@ -252,7 +306,8 @@ def install() -> None:
 
     class FixtureImports(importlib.abc.MetaPathFinder):
         def find_spec(self, fullname, path, target=None):
-            if fullname not in {"app.agent.llm_provider_adapters", "app.agent.runtime", "app.agent.scheduler", "app.api.routes.diagnostics"}:
+            if fullname not in {"app.agent.llm_provider_adapters", "app.agent.runtime", "app.agent.scheduler", "app.api.routes.diagnostics",
+                                "app.skills.computer_use.screen_snapshot"}:
                 return None
             spec = importlib.machinery.PathFinder.find_spec(fullname, path)
             if spec is not None and spec.loader is not None:

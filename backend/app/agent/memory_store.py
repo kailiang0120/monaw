@@ -20,7 +20,7 @@ from app.agent.memory_models import (
     MAX_CONTENT_CHARS,
     MAX_LEARNING_CONTEXT_ENTRIES,
     MAX_LEARNING_INPUT_CHARS,
-    MIN_CONTENT_CHARS,
+    long_enough,
     MemoryEntry,
     MemoryWriteError,
     SCOPES,
@@ -97,7 +97,7 @@ class MemoryStore(MarkdownRepository, MemoryRetrieval, MemoryPromptPolicy):
 
     def _validate(self, content: str) -> str:
         text = _clean_content(content)
-        if len(text) < MIN_CONTENT_CHARS:
+        if not long_enough(text):
             raise MemoryWriteError("Memory is too short to be useful.")
         if len(text) > MAX_CONTENT_CHARS:
             raise MemoryWriteError(f"Keep each memory under {MAX_CONTENT_CHARS} characters; save separate facts separately.")

@@ -17,6 +17,7 @@ from app.api.routes.openai_account import router as openai_account_router
 from app.api.routes.privacy import router as privacy_router
 from app.api.routes.playbooks import router as playbooks_router
 from app.api.routes.sandbox import router as sandbox_router
+from app.api.routes.screen import router as screen_router
 from app.api.routes.settings import router as settings_router
 from app.api.routes.skills import router as skills_router
 from app.api.routes.mcp_credentials import router as mcp_credentials_router
@@ -47,6 +48,7 @@ router.include_router(sandbox_router)
 router.include_router(files_router)
 router.include_router(file_mutations_router)
 router.include_router(git_changes_router)
+router.include_router(screen_router)
 router.include_router(uploads_router)
 router.include_router(speech_to_text_router)
 router.include_router(storage_router)

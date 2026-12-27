@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Play, XCircle } from 'lucide-react'
+import { Icon, type IconName } from '../ui/Icon'
 import { ActionApprovalCard } from '../ActionApprovalCard'
 import { ApprovalActions, useApprovalDecision } from '../ApprovalActions'
 import { ExecutionEnvironment } from '../ExecutionEnvironment'
@@ -7,7 +7,14 @@ import { FileChangePreview } from '../FileChangePreview'
 import type { ApprovalNotice } from '../../hooks/useChat'
 import { normalizeFileChangePreview } from './MessageToolActivity'
 
-export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
+const CLOSED: Partial<Record<NonNullable<ApprovalNotice['decision']>, string>> = {
+  timed_out: 'Timed out waiting for approval · Not run',
+  withdrawn: 'No longer waiting for approval',
+  unavailable: 'Not run · Nobody could approve it here',
+}
+
+/** `waiting` is false once the reply has ended: nothing is left that an answer could resume. */
+export function ApprovalCard({ notice, waiting = true }: { notice: ApprovalNotice; waiting?: boolean }) {
   const [resolvedDecision, setResolvedDecision] = useState<'approved' | 'rejected' | null>(null)
   const [previewReadyId, setPreviewReadyId] = useState('')
   useEffect(() => {
@@ -22,60 +29,76 @@ export function ApprovalCard({ notice }: { notice: ApprovalNotice }) {
   }, [notice.ticket_id])
   const filePreview = useMemo(() => normalizeFileChangePreview(notice.file_preview), [notice.file_preview])
 
+  const closed = notice.type === 'required'
+    ? (waiting || resolvedDecision ? undefined : CLOSED.withdrawn)
+    : notice.decision && CLOSED[notice.decision]
+  if (closed) {
+    return (
+      <div className="action-card ui-flex ui-start ui-gap-2 ui-text-s">
+        <Icon name="clock" size={14} className="ui-shrink-0 ui-ink-2" style={{ marginTop: 2 }} />
+        <div className="ui-min-w-0">
+          <span className="ui-font-medium ui-ink">{closed}</span>
+          <p className="ui-mt-1 ui-ink-2">{notice.action}</p>
+        </div>
+      </div>
+    )
+  }
+
   if (notice.type !== 'required' || resolvedDecision !== null) {
     const denied = notice.decision === 'deny' || resolvedDecision === 'rejected'
     const resolved = !denied && (resolvedDecision === 'approved' || notice.type === 'resolved')
     const resumed = notice.type === 'resumed'
     const automatic = notice.resolved_by?.startsWith('auto_review')
-    const Icon = denied ? XCircle : resolved ? CheckCircle2 : resumed ? Play : XCircle
+    const iconName: IconName = denied ? 'error' : resolved ? 'success' : resumed ? 'play' : 'error'
     const label = denied ? (automatic ? 'Denied by Auto Review' : 'Rejected')
       : resolved ? (automatic ? 'Approved by Auto Review' : 'Approved') : resumed ? 'Executing' : 'Rejected'
-    const tone = !denied && (resolved || resumed)
-      ? 'border-st-ok-border bg-st-ok-soft text-st-ok'
-      : 'border-st-danger-border bg-st-danger-soft text-st-danger'
+    const okTone = !denied && (resolved || resumed)
+    const cardTone = okTone ? 'action-card action-card--ok' : 'action-card action-card--danger'
+    const textTone = okTone ? 'ui-ok-text' : 'ui-danger-text'
 
     return (
-      <div className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs ${tone}`}>
-        <Icon size={14} className="shrink-0" />
-        <div className="min-w-0">
-          <span className="font-medium">{label}</span>
-          <p className="mt-1 text-st-text-muted">{notice.action}</p>
-          <ExecutionEnvironment environment={notice.execution_environment} />
+      <div className={`${cardTone} ui-flex ui-start ui-gap-2 ui-text-s`}>
+        <Icon name={iconName} size={14} className={`ui-shrink-0 ${textTone}`} style={{ marginTop: 2 }} />
+        <div className="ui-min-w-0">
+          <span className={`ui-font-medium ${textTone}`}>{label}</span>
+          <p className="ui-mt-1 ui-ink-2">{notice.action}</p>
+          <ExecutionEnvironment environment={notice.execution_environment} compact />
           <ActionApprovalCard action={notice.action_descriptor} />
-          {(denied || automatic) && notice.reason && <p className="mt-1 text-st-text-muted">{notice.reason}</p>}
+          {(denied || automatic) && notice.reason && <p className="ui-mt-1 ui-ink-2">{notice.reason}</p>}
         </div>
       </div>
     )
   }
 
   return (
-    <div className="rounded-xl border border-st-warn-border bg-st-warn-soft p-3.5">
-      <div className="mb-3 flex items-start gap-3">
-        <AlertTriangle size={16} className="mt-0.5 shrink-0 text-st-warn" />
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-st-warn">Approval required</p>
-          <p className="mt-1 text-[11px] leading-relaxed text-st-text">{notice.action}</p>
+    <div className="action-card action-card--warn">
+      <div className="ui-mb-3 ui-flex ui-start ui-gap-3">
+        <Icon name="warning" size={16} className="ui-shrink-0 ui-warn-text" style={{ marginTop: 2 }} />
+        <div className="ui-min-w-0 ui-flex-1">
+          <p className="ui-text-s ui-font-strong ui-warn-text">Approval required</p>
+          <p className="ui-mt-1 ui-text-s ui-ink">{notice.action}</p>
           <ExecutionEnvironment environment={notice.execution_environment} />
           <ActionApprovalCard action={notice.action_descriptor} ticketId={notice.ticket_id} onPreviewReady={onPreviewReady} />
           {notice.reason && (
-            <p className="mt-1 text-[10px] text-st-text-faint">{notice.reason}</p>
+            <p className="ui-mt-1 ui-text-s ui-ink-2">{notice.reason}</p>
           )}
         </div>
       </div>
       {filePreview && (
-        <div className="mb-3 pl-7">
+        <div className="ui-mb-3" style={{ paddingLeft: '1.75rem' }}>
           <FileChangePreview preview={filePreview} />
         </div>
       )}
-      <ApprovalActions
-        className="pl-7"
-        status={status}
-        approveLabel={notice.action_descriptor ? 'Approve once' : 'Approve'}
-        approveDisabled={Boolean(notice.action_descriptor?.preview_required && previewReadyId !== notice.ticket_id)}
-        onApprove={() => void approve()}
-        onReject={() => void reject()}
-        error={error}
-      />
+      <div style={{ paddingLeft: '1.75rem' }}>
+        <ApprovalActions
+          status={status}
+          approveLabel={notice.action_descriptor ? 'Approve once' : 'Approve'}
+          approveDisabled={Boolean(notice.action_descriptor?.preview_required && previewReadyId !== notice.ticket_id)}
+          onApprove={() => void approve()}
+          onReject={() => void reject()}
+          error={error}
+        />
+      </div>
     </div>
   )
 }

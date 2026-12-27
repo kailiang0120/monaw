@@ -16,8 +16,10 @@ From the repository root on Windows, with the development prerequisites installe
 
 Before building Electron, the script runs `backend/packaging/smoke_backend.py`
 through the frozen executable. It loads the browser skill from disk, parses a
-small HTML fixture, and registers `browser_fetch`; missing frozen dependencies
-such as `html.parser` stop the build. This also runs with `-SkipBackend`. The
+small HTML fixture, and registers `browser_fetch`. A disposable profile also
+exercises the bundled `openpyxl` dependency, database migrations, the native
+CSV writer and report history after reopening. Missing dependencies or failed
+verification stop the build. This also runs with `-SkipBackend`. The
 launcher encodes the smoke script before passing it to the frozen interpreter
 so Windows PowerShell 5.1 preserves embedded quotes and multiline Python source.
 
@@ -43,6 +45,15 @@ contains the installer SHA-512; mismatches reject the download. Do not publish a
 release until its matching files have been attached and checked. Draft releases
 and prereleases are not the stable update feed. Existing v1.0 installs need one
 manual upgrade to an updater-enabled version.
+
+### v1.3.0
+
+`1.3.0` is the version in `frontend/package.json`, `backend/pyproject.toml`, `backend/uv.lock` and
+`backend/app/__init__.py`; the browser extension has its own version. The Electron publisher's
+`releaseType` is `release` again. Publish the three matching Windows files plus
+`SHA256SUMS-1.3.0.txt` under the tag `v1.3.0`, as a normal release: the stable updater of installed
+v1.2 apps then offers it. A prerelease needs `releaseType` set to `prerelease` and a version such as
+`1.4.0-beta.1`, which the Python project writes as `1.4.0b1`.
 
 The current builds have no Windows code-signing certificate or configured
 publisher identity. A checksum detects corruption but does not authenticate the

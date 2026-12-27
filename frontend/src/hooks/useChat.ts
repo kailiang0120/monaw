@@ -1,6 +1,8 @@
 import { useState, useCallback, useRef, useEffect, useLayoutEffect } from 'react'
 import { chatStream, type BrowserPreview, type PlaybookStreamEvent, type UserInputRequest } from '../lib/api/chatStream'
 import { ApiError } from '../lib/api/client'
+import { notifyApprovalNeeded } from '../lib/approvalNotification'
+import type { BrowserActionOutcome } from '../lib/browserAction'
 import { fetchChatRuns, newRunId, sendSteeringMessage, stopChatRun } from '../lib/api/steering'
 import { fetchMessages } from '../lib/api/conversations'
 import {
@@ -34,6 +36,7 @@ export interface ToolCall {
   browserPreview?: BrowserPreview
   // From history, where the output may be a preview too short to parse.
   onHost?: boolean
+  browserOutcome?: BrowserActionOutcome
 }
 
 export type ActivityItem =
@@ -91,6 +94,8 @@ export interface Message {
   steeringStatus?: 'queued' | 'applied'
   playbookRun?: PlaybookRunProgress
   inputRequest?: UserInputRequest
+  /** A limit that applied to this reply, such as a local model without tools. */
+  notice?: string
 }
 
 /** A message waiting to be sent as the next turn once the current one ends. */
@@ -121,6 +126,7 @@ function savedMessageToMessage(m: SavedMessage): Message {
     content: m.content,
     attachments: m.attachments?.length ? m.attachments : undefined,
     thinking: m.thinking || undefined,
+    notice: m.notice || undefined,
     runStatus: m.role === 'assistant' ? normalizeRunStatus(m.status) : undefined,
     responseDurationMs: m.response_duration_ms ?? undefined,
     toolCalls: m.tool_calls.length
@@ -133,6 +139,7 @@ function savedMessageToMessage(m: SavedMessage): Message {
           status: tc.status,
           previewOnly: tc.preview_only ?? false,
           onHost: tc.on_host ?? false,
+          browserOutcome: tc.browser_outcome ?? undefined,
         }))
       : undefined,
   }
@@ -575,6 +582,7 @@ export function useChat(conversationId: string | null) {
 
       const addApprovalNotice = (data: ApprovalEvent, type: ApprovalNotice['type']) => {
         if (typewriter.stopped || !data.ticket_id) return
+        if (type === 'required') notifyApprovalNeeded(data.ticket_id)
         const notice: ApprovalNotice = { ...data, type }
         setMessages((prev) =>
           prev.map((m) => {
@@ -596,10 +604,14 @@ export function useChat(conversationId: string | null) {
         updateMsg((m) => ({ ...m, thinking: (m.thinking ?? '') + content }))
       }
 
-      const handleProgress = (content: string) => {
+      const handleProgress = (content: string, notice = false) => {
         const trimmed = content.trim()
         if (!trimmed) return
         resetIdleTimer()
+        if (notice) {
+          updateMsg((m) => ({ ...m, notice: trimmed, contentRevision: (m.contentRevision ?? 0) + 1 }))
+          return
+        }
         updateMsg((m) => ({
           ...m,
           previewContent: '',
@@ -793,7 +805,6 @@ export function useChat(conversationId: string | null) {
           setIsStreaming(false)
           const isPause = data?.code?.startsWith('iteration_limit_')
             || data?.code === 'iteration_budget_exhausted'
-            || data?.code === 'token_budget_exhausted'
             || data?.code === 'model_output_truncated'
             || data?.code === 'stalled_repeat_detected'
           setMessages((prev) =>

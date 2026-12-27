@@ -26,7 +26,7 @@ from app.agent.tool_cancellation import (
     finish_cancellation,
     current_tool_scope,
 )
-from app.agent.harness.tool_protocol import ToolCallResult, ToolStatus
+from app.agent.harness.tool_protocol import ToolCallResult, ToolStatus, payload_status
 from app.agent.harness.workers import mark_stopping, resource_keys, resource_lock, unfinished_workers
 from app.agent.run_context import current_conversation_id
 from app.agent.action_security.sensitive_data import redact_tool_output
@@ -49,12 +49,7 @@ def _status_from_output(output: str, fallback: ToolStatus = "ok") -> ToolStatus:
         payload = json.loads(output) if isinstance(output, str) else output
     except (json.JSONDecodeError, TypeError):
         return fallback
-    if not isinstance(payload, dict):
-        return fallback
-    status = str(payload.get("status") or "").lower()
-    if status in {"ok", "error", "blocked", "denied", "failed", "cancelled", "pending_approval", "pending_access_grant"}:
-        return status  # type: ignore[return-value]
-    return fallback
+    return payload_status(payload) or fallback  # type: ignore[return-value]
 
 
 def _normalized_output(output: str) -> dict[str, Any] | None:

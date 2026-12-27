@@ -193,6 +193,23 @@ describe('RecoveryPanel Undo controls', () => {
     expect(screen.queryByRole('group', { name: 'Undo confirmation preview' })).not.toBeInTheDocument()
   })
 
+  it('rejects capability and preview responses for other changes', async () => {
+    vi.mocked(fetchUndoCapability)
+      .mockResolvedValueOnce({ ...capability('available'), operation_id: 'different-write' })
+      .mockResolvedValueOnce(capability('available'))
+    vi.mocked(previewUndoFileMutation).mockResolvedValueOnce({ ...undoPreview(), conversation_id: 'another-chat' })
+    const onUndo = vi.fn()
+    render(<RecoveryPanel snapshot={snapshot} operations={[operation]} onUndo={onUndo} />)
+
+    await screen.findByText(/Undo status could not be checked/)
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The Undo preview does not match this change.')
+    expect(screen.queryByRole('group', { name: 'Undo confirmation preview' })).toBeNull()
+    expect(onUndo).not.toHaveBeenCalled()
+  })
+
   it('keeps Undo unavailable when the route reports no safe inverse action', async () => {
     vi.mocked(fetchUndoCapability).mockResolvedValue(capability('unavailable'))
     render(<RecoveryPanel snapshot={snapshot} operations={[operation]} onUndo={vi.fn().mockResolvedValue(undoResult('undone'))} />)

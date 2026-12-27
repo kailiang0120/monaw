@@ -181,7 +181,7 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
       {
         slug: 'browser_use',
         name: 'browser-use',
-        display_name: 'Browser automation',
+        display_name: 'Browser use',
         summary: 'Browse and interact with websites.',
         description: 'Browser automation',
         version: '1.0.0',
@@ -229,7 +229,7 @@ function buildSettings(overrides: Record<string, unknown> = {}) {
       {
         slug: 'computer_use',
         name: 'computer-use',
-        display_name: 'Windows computer use',
+        display_name: 'Computer use',
         summary: 'Control native Windows applications.',
         description: 'Computer use',
         version: '1.0.0',
@@ -529,7 +529,7 @@ describe('SettingsModal', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
     expect(screen.getByRole('tab', { name: 'Skills' })).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByText('Notion sync')).toBeInTheDocument()
-    expect(screen.queryByText('Browser automation')).not.toBeInTheDocument()
+    expect(screen.queryByText('Browser use')).not.toBeInTheDocument()
     expect(screen.queryByText('Core utilities')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Use skill defaults' })).not.toBeInTheDocument()
 
@@ -563,18 +563,6 @@ describe('SettingsModal', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Skills' }))
 
     expect(await screen.findByText('No skills added yet. Ask Monaw to create one, and it will appear here.')).toBeInTheDocument()
-  })
-
-  it('saves the token limit per message from the Model page', async () => {
-    render(<SettingsModal onClose={() => {}} />)
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Tokens per message' }))
-    fireEvent.click(screen.getByRole('option', { name: 'No limit' }))
-    fireEvent.click(screen.getByRole('button', { name: /Save/i }))
-
-    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
-      llm: expect.objectContaining({ max_tokens_per_turn: 0 }),
-    })))
   })
 
   it('shows which saved API key voice input uses', async () => {

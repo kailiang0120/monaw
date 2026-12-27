@@ -9,12 +9,14 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from app.agent.settings_store import MCPServerConfig
+from app.agent.tool_cancellation import cancellation_requested
 from app.agent.ui_events import publish_ui_event
 from app.security.mcp_credentials import child_environment, resolved_fields, remember_secrets, SECRET_NAME
 from app.agent.action_security.sensitive_data import redact_sensitive
@@ -35,6 +37,14 @@ def validate_mcp_endpoint(cfg: MCPServerConfig) -> None:
         raise ValueError("mcp_destination_not_allowed")
 
 MCP_SERVER_STATES = {"stopped", "starting", "connected", "unhealthy", "failed", "credentials_unavailable"}
+
+# How long a stopped browser call may take to report what it had already sent.
+STOP_REPLY_SECONDS = 5.0
+
+
+class _StopUnconfirmed(Exception):
+    pass
+
 
 _ACTIVE_MANAGERS: dict[str, "ServerManager"] = {}
 _ACTIVE_LOCK = threading.RLock()
@@ -328,7 +338,20 @@ class ServerManager:
                 self._call_tool(tool_name, arguments, expected_scope=_expected_scope),
                 self._loop,
             )
-            result = future.result(timeout=self.cfg.call_timeout_ms / 1000)
+            result = self._wait_for_call(future, self._browser_call_id(tool_name, arguments))
+        except _StopUnconfirmed:
+            future.cancel()
+            # Ending the server is the only certain way to stop its input now.
+            self._mark_unhealthy("The browser server did not confirm Stop", failed_call=True)
+            with self._lifecycle_lock:
+                self._stop_current_runtime_locked(join_timeout=5)
+            return _err(
+                "browser_stop_unconfirmed",
+                "Stopped by the user. The browser connection was closed because it did not confirm the stop. "
+                "Input already sent may have taken effect; observe the page before continuing.",
+                server=self.cfg.name,
+                tool=tool_name,
+            )
         except concurrent.futures.TimeoutError:
             future.cancel()
             self._mark_unhealthy(
@@ -387,6 +410,41 @@ class ServerManager:
             **({"images": images} if images else {}),
             **({"raw": extra} if extra else {}),
         )
+
+    def _browser_call_id(self, tool_name: str, arguments: dict[str, Any]) -> str:
+        if not is_builtin_server(self.cfg.name):
+            return ""
+        if tool_name == "__monaw_action_context":
+            return str(arguments.get("call_id") or "")
+        return str((arguments.get("__monaw_authorization") or {}).get("action_id") or "")
+
+    def _wait_for_call(self, future: concurrent.futures.Future, call_id: str) -> Any:
+        """Wait for a result, passing the user's Stop on to the browser server.
+
+        The server keeps the call open after Stop just long enough to release
+        held input and report whether anything had already been sent.
+        """
+        deadline = time.monotonic() + self.cfg.call_timeout_ms / 1000
+        if not call_id:
+            return future.result(timeout=self.cfg.call_timeout_ms / 1000)
+        stopping = False
+        while True:
+            remaining = deadline - time.monotonic()
+            try:
+                return future.result(timeout=max(0.0, min(0.05, remaining)))
+            except concurrent.futures.TimeoutError:
+                if future.done():  # It finished just now, or failed with its own timeout.
+                    return future.result()
+                if remaining <= 0:
+                    if stopping:
+                        raise _StopUnconfirmed from None
+                    raise
+            if not stopping and cancellation_requested():
+                stopping = True
+                deadline = min(deadline, time.monotonic() + STOP_REPLY_SECONDS)
+                asyncio.run_coroutine_threadsafe(
+                    self._session.call_tool("__monaw_stop", arguments={"call_id": call_id}), self._loop,
+                )
 
     def refresh_tools(self) -> bool:
         if getattr(self, "_credential_retired", False):

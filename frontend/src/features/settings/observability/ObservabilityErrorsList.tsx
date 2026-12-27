@@ -11,36 +11,36 @@ export function ObservabilityErrorsList({
 }) {
   if (errors.length === 0 && !loading) {
     return (
-      <div className="st-card px-4 py-10 text-center">
-        <p className="st-desc mx-auto">No structured errors recorded.</p>
+      <div className="st-card ui-p-5 ui-text-center">
+        <p className="st-desc ui-mx-auto">No structured errors recorded.</p>
       </div>
     )
   }
 
   return (
-    <div className="st-card max-h-[420px] overflow-auto">
+    <div className="st-card" style={{ maxHeight: 420, overflow: 'auto' }}>
       {errors.map((item, index) => (
         <Disclosure
           key={item.error_id}
           className={index > 0 ? 'st-divider-t' : ''}
           showChevron={false}
-          summaryClassName="flex items-center gap-2 px-3.5 py-2.5 text-xs hover:bg-st-hover"
+          summaryClassName="st-disclosure-summary"
           summary={
-            <div className="flex w-full min-w-0 items-center gap-2">
+            <div className="ui-flex ui-w-full ui-min-w-0 ui-center ui-gap-2">
               <Badge tone="danger">{item.level || 'error'}</Badge>
-              <span className="shrink-0 font-medium text-st-text">
+              <span className="ui-shrink-0 ui-font-medium ui-ink">
                 {item.error_type || item.logger_name || 'error'}
               </span>
-              <span className="min-w-0 flex-1 truncate text-st-text-muted">
+              <span className="ui-min-w-0 ui-flex-1 ui-truncate ui-ink-2">
                 {item.message}
               </span>
-              <span className="shrink-0 text-[11px] tabular-nums text-st-text-faint">
+              <span className="ui-shrink-0 ui-text-s ui-tabular ui-ink-2">
                 {formatTime(item.created_at)}
               </span>
             </div>
           }
         >
-          <pre className="st-code max-h-72 overflow-auto whitespace-pre-wrap break-words">
+          <pre className="st-code ui-pre-wrap ui-break-words" style={{ maxHeight: '18rem', overflow: 'auto' }}>
             {item.traceback || jsonText(item.metadata)}
           </pre>
         </Disclosure>

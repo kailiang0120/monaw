@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowDown, Loader2 } from 'lucide-react'
+import { Icon, Spinner } from './ui/Icon'
 import { ChatWelcomeHero } from './ChatWelcome'
 import { MessageBubble } from './MessageBubble'
 import type { Message } from '../hooks/useChat'
@@ -192,19 +192,16 @@ export function ChatWindow({
 
 
   return (
-    <section className="chat-surface relative flex min-h-0 flex-1 flex-col">
-      {/* The title lives in the app bar; this only fades the transcript under it. */}
-      <div className="chat-title-fade pointer-events-none absolute inset-x-0 top-0 z-20 h-8" aria-hidden="true" />
-
+    <section className="chat-surface ui-relative">
       {isLoadingHistory && messages.length === 0 ? (
-        <div className="flex flex-1 select-none flex-col items-center justify-center gap-3 text-st-text-faint">
-          <Loader2 size={24} className="animate-spin text-st-text-faint" />
-          <p className="text-sm font-medium">Loading conversation</p>
+        <div className="ui-flex ui-flex-1 ui-col ui-center ui-justify-center ui-gap-3 ui-ink-2" style={{ userSelect: 'none' }}>
+          <Spinner size={24} />
+          <p className="ui-text-m ui-font-medium">Loading conversation</p>
         </div>
       ) : messages.length === 0 ? (
-        <div className="flex min-h-0 flex-1 select-none flex-col overflow-y-auto px-5 py-4 sm:px-6">
+        <div className="ui-flex ui-min-h-0 ui-flex-1 ui-col ui-overflow-y-auto ui-px-5 ui-py-4" style={{ userSelect: 'none' }}>
           {/* Auto margins centre the content but keep its top reachable when the guide overflows. */}
-          <div className="my-auto">
+          <div style={{ marginBlock: 'auto' }}>
             <ChatWelcomeHero
               assistantLabel={assistantLabel}
               emptyState={emptyState}
@@ -224,18 +221,19 @@ export function ChatWindow({
             }
           }}
           onScroll={(event) => handleTranscriptScroll(event.currentTarget)}
-          className="flex-1 overflow-y-auto scroll-pb-20 px-5 pb-16 pt-8 focus:outline-none sm:px-6"
+          className="chat-scroll"
+          style={{ scrollPaddingBottom: '5rem', paddingBottom: '4rem', outline: 'none' }}
         >
-          <div ref={contentRef} className="mx-auto max-w-3xl">
+          <div ref={contentRef} className="chat-column">
             {hasMoreHistory && (
-              <div className="mb-5 flex justify-center">
+              <div className="ui-mb-4 ui-flex ui-justify-center">
                 <button
                   type="button"
                   onClick={onLoadOlderMessages}
                   disabled={isLoadingOlderHistory}
-                  className="inline-flex items-center gap-2 rounded-lg border border-st-border bg-st-surface px-3.5 py-1.5 text-xs font-medium text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text disabled:cursor-not-allowed disabled:opacity-60"
+                  className="st-btn st-btn-secondary"
                 >
-                  {isLoadingOlderHistory && <Loader2 size={13} className="animate-spin" />}
+                  {isLoadingOlderHistory && <Spinner size={13} />}
                   {isLoadingOlderHistory ? 'Loading earlier' : 'Load earlier messages'}
                 </button>
               </div>
@@ -252,16 +250,18 @@ export function ChatWindow({
       )}
 
       {messages.length > 0 && showJumpToLatest && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+        <div
+          className="chat-jump-wrap"
+          style={{ position: 'absolute', left: 0, right: 0, bottom: 'var(--space-3)', zIndex: 20 }}
+        >
           <button
             ref={jumpButtonRef}
             type="button"
             onClick={jumpToLatest}
-            className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-st-border-strong bg-st-surface/95 px-3.5 py-1.5 text-xs font-medium text-st-text shadow-md backdrop-blur-md transition-colors hover:bg-st-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+            className="chat-jump-btn"
           >
-            <ArrowDown size={13} aria-hidden="true" />
-            {pendingApproval ? 'Review pending approval'
-              : latestMessage?.streaming && latestMessage.inputRequest ? 'View question' : 'Jump to latest'}
+            <Icon name="arrow-down" size={13} />
+            {pendingApproval ? 'Review pending approval' : 'Jump to latest'}
           </button>
         </div>
       )}
@@ -450,7 +450,7 @@ function MeasuredMessageRow({
   }, [message.id, onHeightChange])
 
   return (
-    <div ref={rowRef} className="flow-root">
+    <div ref={rowRef} style={{ display: 'flow-root' }}>
       <MessageBubble message={message} agentName={agentName} foldLongContent={foldLongContent} />
     </div>
   )

@@ -19,10 +19,11 @@ from app.agent.harness.browser_workflow import BrowserWorkflow
 from app.agent.harness.tool_executor import ToolExecutor
 from app.agent.harness.tool_policy import ToolPolicy, ToolPolicyDecision
 from app.agent.harness.tool_recovery import ToolRecovery, GuardedToolResult
-from app.agent.harness.tool_protocol import ToolCallRequest as HarnessToolCallRequest, ToolCallResult
+from app.agent.harness.tool_protocol import ToolCallRequest as HarnessToolCallRequest, ToolCallResult, payload_status
 from app.agent.harness.turn_lifecycle import TurnLifecycle, TurnOutcome
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.harness.turn_transcript import TurnTranscript
+from app.agent.harness.visual_check import VisualCheck
 from app.agent.harness.workers import unfinished_workers
 from app.agent.iteration_budget import IterationBudget
 from app.agent.llm_client import LLMClient
@@ -69,6 +70,7 @@ class ToolBatchRunner:
         transcript: TurnTranscript, lifecycle: TurnLifecycle, observer: TurnObserver,
         steering: SteeringInbox | None, user_request: Callable[[], str], progress: Callable[[], str],
         max_parallel: int, max_identical_calls: int, stuck_rounds_limit: int, guard_blocks_limit: int,
+        visual_check: VisualCheck | None = None,
     ) -> None:
         self.registry, self.executor, self.execution_gate = registry, executor, execution_gate
         self.memory, self.llm_client, self.budget = memory, client, budget
@@ -94,6 +96,7 @@ class ToolBatchRunner:
         self._execution_plan: ExecutionPlan | None = None
         self._sync_plan_progress = getattr(memory, "sync_plan_progress", None)
         self.task_progress = None
+        self.visual_check = visual_check
 
     def initialize_review_history(self) -> None:
         build = getattr(self.memory, "build_approval_review_context", None)
@@ -149,9 +152,7 @@ class ToolBatchRunner:
             payload = json.loads(tool_output) if isinstance(tool_output, str) else tool_output
         except (json.JSONDecodeError, TypeError):
             return fallback
-        if not isinstance(payload, dict):
-            return fallback
-        status = str(payload.get("status") or "").lower()
+        status = payload_status(payload)
         if status == "cancelled":
             return "cancelled"
         if status in {"error", "blocked", "denied", "failed"}:
@@ -197,6 +198,11 @@ class ToolBatchRunner:
             self._call_states[key] = kind
         elif kind in {"approval_resolved", "tool_resumed"}:
             self._call_states[key] = "running"
+            if not {"approval_required", "access_grant_required"}.intersection(self._call_states.values()):
+                # A refused call never dispatches, so nothing else would end the wait.
+                approval_settled = getattr(getattr(self.lifecycle, "durable_run", None), "approval_settled", None)
+                if callable(approval_settled):
+                    approval_settled()
         self._refresh_phase()
         self.emit(event)
 
@@ -373,6 +379,10 @@ class ToolBatchRunner:
                 "status": tool_result.status, "result": tool_output, "task_evidence": evidence,
             }, ensure_ascii=False)
 
+        if (status == "ok" and tool_name.startswith("fs_") and not arguments.get("dry_run")
+                and ((prepared.tool_dict or {}).get("metadata") or {}).get("mutates_state") is True):
+            self.policy.note_file_change(tool_name, arguments)
+
         guarded = guarded or self.recovery.observe_result(
             tool_name=tool_name, arguments=arguments, call_id=call_id,
             tool_output=tool_output, status=self._tool_output_status(tool_output, status),
@@ -383,6 +393,10 @@ class ToolBatchRunner:
         self.ledger.record_output(prepared.active_key, raw_tool_output, status)
         active_call = self.ledger.get(prepared.active_key)
         image_attachments = extract_image_attachments(tool_name, raw_tool_output)
+        if self.visual_check is not None:
+            metadata = (prepared.tool_dict or {}).get("metadata", {}) or {}
+            self.visual_check.observe(tool_name, raw_tool_output, mutates=metadata.get("mutates_state") is True,
+                                      images=bool(image_attachments))
         if tool_name in {
             "computer_functions_get_window_state", "computer_functions_act", "mcp__chrome-devtools__take_screenshot",
         }:

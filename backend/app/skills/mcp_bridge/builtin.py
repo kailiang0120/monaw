@@ -93,6 +93,9 @@ BUILTIN_URL_TOOLS: dict[str, frozenset[str]] = {
 # backend's own Python from the backend folder.
 EXTENSION_SERVER_MODULE = "app.skills.browser_use.extension"
 _BACKEND_DIR = Path(__file__).resolve().parents[3]
+# Where Monaw's data lives. The server reads the extension's pairing from there,
+# and MCP servers do not inherit Monaw's environment.
+_DATA_LOCATION_ENV = ("MONAW_HOME", "AGENT_HOME", "AGENT_RUNTIME_DIR")
 
 
 def builtin_mcp_servers(settings: Any = None) -> list[MCPServerConfig]:
@@ -105,13 +108,16 @@ def builtin_mcp_servers(settings: Any = None) -> list[MCPServerConfig]:
         from app.agent.settings_store import load_agent_settings
 
         browser = load_agent_settings().browser
+    # The server runs from another folder, so a relative location must be fixed here.
+    locations = {name: str(Path(value).expanduser().absolute())
+                 for name in _DATA_LOCATION_ENV if (value := os.environ.get(name))}
     return [
         MCPServerConfig(
             name=CHROME_DEVTOOLS_SERVER,
             command=sys.executable,
             args=["-m", EXTENSION_SERVER_MODULE],
             cwd=str(_BACKEND_DIR),
-            env={PORT_ENV: str(int(getattr(browser, "extension_port", DEFAULT_PORT) or DEFAULT_PORT))},
+            env={PORT_ENV: str(int(getattr(browser, "extension_port", DEFAULT_PORT) or DEFAULT_PORT)), **locations},
             startup_timeout_ms=30000,
             call_timeout_ms=90000,
             description="Your Chrome, through the Monaw extension: page snapshots, clicks, typing, dialogs, uploads and screenshots.",

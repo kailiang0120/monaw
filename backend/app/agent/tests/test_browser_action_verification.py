@@ -133,3 +133,34 @@ def test_native_get_sensitive_controls_require_consequential_policy(field_type,a
         assert context['runtime_facts']['sensitive_data_submission'] is consequential
         assert ('never exposed' in json.dumps(context)) is False
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(("setup", "arguments", "reason"), [
+    ("none", {"uid": "1_3"}, "browser_snapshot_required"),
+    ("snapshot", {"uid": "9_9"}, "browser_stale_element"),
+    ("dialog", {"uid": "1_3"}, "browser_dialog_open"),
+    ("disconnected", {"uid": "1_3"}, "browser_connection_unavailable"),
+])
+def test_preflight_failures_carry_a_fixed_reason(setup, arguments, reason):
+    async def scenario():
+        chrome = FakeChrome()
+        tools = BrowserTools(chrome, require_authorization=False)
+        if setup != "none":
+            await tools.call("take_snapshot", {"pageId": 1})
+        if setup == "dialog":
+            chrome.emit("Page.javascriptDialogOpening", {"type": "alert", "message": "Chrome does not allow automation on this page"})
+        if setup == "disconnected":
+            async def lost(*_args, **_kwargs):
+                raise ExtensionError("extension_disconnected", "The extension disconnected.")
+            chrome.request = lost
+
+        async def listening():
+            return None
+
+        call = build_server(tools, listening).request_handlers[types.CallToolRequest]
+        response = await call(types.CallToolRequest(params=types.CallToolRequestParams(
+            name="__monaw_action_context", arguments={"tool_name": "click", "arguments": {"pageId": 1, **arguments}})))
+        assert response.root.isError
+        assert response.root.structuredContent == {
+            "action_preflight_failure": {"reason_code": reason, "action_executed": False}}
+    asyncio.run(scenario())

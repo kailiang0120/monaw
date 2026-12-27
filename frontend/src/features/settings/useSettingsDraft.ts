@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
 
 import { updateSettings } from '../../lib/api/settings'
-import type { AgentSettings } from '../../lib/api/types'
+import type { AgentSettings, LocalService, SettingsUpdatePayload } from '../../lib/api/types'
 import type { StoredCredentialStatus } from '../../lib/apiKeySync'
 import type { ConnectionSecretId, ConnectionSecretValues } from './connectionPortals/connectionPortalConfig'
 import { normalizeDraft, type ModelOptionsCatalog } from './settingsConfig'
 import { FOOTER_COPY } from './settingsCopy'
+import { isLocalProvider, localProvider } from '../../lib/modelSelection'
 
 export type SaveOutcome = 'saved' | 'keys_failed' | 'failed'
 
+const NO_SERVICES: LocalService[] = []
 const EMPTY_SECRETS: ConnectionSecretValues = { openai: '', google: '', tavily: '', keenable: '', telegramBot: '' }
 
 /** Outside Electron, edited keys travel with the settings request instead of the OS store. */
@@ -18,7 +20,7 @@ const BROWSER_SECRET_FIELDS = {
   tavily: 'tavily_api_key',
   keenable: 'keenable_api_key',
   telegramBot: 'telegram_bot_token',
-} as const satisfies Record<ConnectionSecretId, string>
+} as const
 
 /** The slice of settings that Save actually sends, used to detect edits. */
 export function draftSignature(settings: AgentSettings): string {
@@ -52,9 +54,20 @@ function withCredentialStatus(
       has_google_key: (merge && keys.has_google_key) || status.google,
       has_tavily_key: (merge && keys.has_tavily_key) || status.tavily,
       has_keenable_key: (merge && keys.has_keenable_key) || status.keenable,
+      local_services: [...new Set([...(merge ? keys.local_services ?? [] : []), ...(status.localServices ?? [])])],
       has_telegram_bot_token: (merge && Boolean(keys.has_telegram_bot_token)) || status.telegramBot,
     },
   }
+}
+
+/** The settings fields that carry edited keys when there is no OS store. */
+function secretPayload(edits: Map<ConnectionSecretId, string>): Partial<SettingsUpdatePayload> {
+  const payload: Partial<SettingsUpdatePayload> = {}
+  for (const [secret, value] of edits) {
+    if (isLocalProvider(secret)) payload.local_api_keys = { ...payload.local_api_keys, [secret.slice('local:'.length)]: value }
+    else payload[BROWSER_SECRET_FIELDS[secret]] = value
+  }
+  return payload
 }
 
 function errorText(error: unknown): string {
@@ -81,7 +94,10 @@ export function useSettingsDraft() {
 
   const isDirty = useMemo(() => {
     if (!draft || !savedSignature) return false
-    if (dirtySecrets.size > 0 || clearedSecrets.size > 0) return true
+    // A key typed for a service that was then removed has nothing to save.
+    const inUse = (secret: ConnectionSecretId) => !isLocalProvider(secret)
+      || draft.llm.local_services.some((service) => localProvider(service.id) === secret)
+    if ([...dirtySecrets, ...clearedSecrets].some(inUse)) return true
     return draftSignature(draft) !== savedSignature
   }, [draft, dirtySecrets, clearedSecrets, savedSignature])
 
@@ -175,16 +191,27 @@ export function useSettingsDraft() {
     setSaved((current) => current ? { ...current, settings_version: fresh.settings_version, mcp: fresh.mcp } : current)
   }
 
-  const writeElectronSecrets = async (): Promise<StoredCredentialStatus | null> => {
+  /** Edited keys by ID, '' to remove one, leaving out services that are not being saved. */
+  const secretEdits = (services: LocalService[]) => {
+    const edits = new Map<ConnectionSecretId, string>()
+    for (const secret of clearedSecrets) edits.set(secret, '')
+    for (const secret of dirtySecrets) edits.set(secret, secrets[secret] ?? '')
+    const kept = new Set<string>(services.map((service) => localProvider(service.id)))
+    for (const secret of [...edits.keys()]) if (isLocalProvider(secret) && !kept.has(secret)) edits.delete(secret)
+    return edits
+  }
+
+  const writeElectronSecrets = async (services: LocalService[]): Promise<StoredCredentialStatus | null> => {
     if (!window.electronAPI) return null
-    for (const secret of clearedSecrets) {
-      await window.electronAPI.deleteCredential(secret)
-    }
-    for (const secret of dirtySecrets) {
-      const value = secrets[secret]
+    for (const [secret, value] of secretEdits(services)) {
       if (value) await window.electronAPI.setCredential(secret, value)
+      else await window.electronAPI.deleteCredential(secret)
     }
-    return window.electronAPI.applyStoredCredentials()
+    const status = await window.electronAPI.applyStoredCredentials()
+    // Also covers a service whose key could not be deleted when it was removed.
+    const removed = (status.localServices ?? []).filter((id) => !services.some((service) => service.id === id))
+    for (const id of removed) await window.electronAPI.deleteCredential(localProvider(id))
+    return removed.length ? { ...status, localServices: status.localServices.filter((id) => !removed.includes(id)) } : status
   }
 
   /**
@@ -197,11 +224,7 @@ export function useSettingsDraft() {
     setSaving(true)
     setSaveError('')
     try {
-      const browserSecretPayload: Partial<Record<(typeof BROWSER_SECRET_FIELDS)[ConnectionSecretId], string>> = {}
-      if (!window.electronAPI) {
-        for (const secret of clearedSecrets) browserSecretPayload[BROWSER_SECRET_FIELDS[secret]] = ''
-        for (const secret of dirtySecrets) browserSecretPayload[BROWSER_SECRET_FIELDS[secret]] = secrets[secret]
-      }
+      const browserSecretPayload = window.electronAPI ? {} : secretPayload(secretEdits(draft.llm.local_services))
 
       let savedSettings: AgentSettings
       try {
@@ -235,7 +258,7 @@ export function useSettingsDraft() {
       }
 
       try {
-        const credentialStatus = await writeElectronSecrets()
+        const credentialStatus = await writeElectronSecrets(savedSettings.llm.local_services)
         if (credentialStatus) {
           setDraft((current) => (current ? withCredentialStatus(current, credentialStatus, { merge: false }) : current))
         }
@@ -254,6 +277,7 @@ export function useSettingsDraft() {
 
   return {
     draft,
+    savedLocalServices: saved?.llm.local_services ?? NO_SERVICES,
     isDirty,
     secrets,
     clearedSecrets,

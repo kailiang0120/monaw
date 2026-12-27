@@ -480,3 +480,53 @@ def test_non_edit_without_value_pattern_and_invoke_without_pattern_fail_cleanly(
     assert invoke_result["status"] == "error"
     assert invoke_result["reason_code"] == "uia_invoke_pattern_unavailable"
     assert control.clicks == 0
+
+
+@pytest.mark.parametrize("button,down,up", [("left", 0x2, 0x4), ("right", 0x8, 0x10), ("middle", 0x20, 0x40)])
+def test_clicks_and_drags_use_the_requested_button(inputs, button, down, up):
+    events, _, _ = inputs
+    assert json.loads(ops._screen_click(5, 6, button, target_hwnd=123, _bypass_gate=True))["status"] == "ok"
+    assert [event for event in events if event[0] == "mouse"] == [("mouse", down), ("mouse", up)]
+    events.clear()
+    assert json.loads(ops._ctrl_drag(0, 0, 50, 50, button=button, target_hwnd=123, _bypass_gate=True))["status"] == "ok"
+    assert [event for event in events if event[0] == "mouse"] == [("mouse", down), ("mouse", up)]
+
+
+def test_unknown_button_or_scroll_direction_sends_nothing(inputs):
+    events, _, _ = inputs
+    assert json.loads(ops._screen_click(5, 6, "back", target_hwnd=123, _bypass_gate=True))["status"] == "error"
+    assert json.loads(ops._ctrl_scroll(x=5, y=6, direction="sideways", target_hwnd=123, _bypass_gate=True))["status"] == "error"
+    assert events == []
+
+
+@pytest.mark.parametrize("direction,flag,delta", [
+    ("up", 0x800, 240), ("down", 0x800, -240), ("right", 0x1000, 240), ("left", 0x1000, -240),
+])
+def test_scroll_uses_the_requested_axis(inputs, direction, flag, delta):
+    events, _, user = inputs
+    user.mouse_event = lambda *args: events.append(args)
+    result = json.loads(ops._ctrl_scroll(x=5, y=6, direction=direction, clicks=2, target_hwnd=123, _bypass_gate=True))
+    assert result["status"] == "ok"
+    sent_flag, _x, _y, sent_delta, _extra = events[-1]
+    assert (sent_flag, ctypes.c_int32(sent_delta).value) == (flag, delta)
+
+
+def test_symbol_keys_hold_the_modifiers_the_layout_needs(inputs):
+    from app.skills.computer_use.tools import _normalize_key_chord
+    events, api, _ = inputs
+    api.VkKeyScan = lambda char: {"?": 0x1BF, "+": 0x1BB, "@": 0x651}[char]
+    for keys, expected in (("?", [0x10, 0xBF]), ("Control_L++", [0x11, 0x10, 0xBB]), ("+", [0x10, 0xBB]), ("@", [0x11, 0x12, 0x51])):
+        events.clear()
+        result = json.loads(ops._ctrl_hotkey(_normalize_key_chord(keys), target_hwnd=123, _bypass_gate=True))
+        assert result["status"] == "ok", keys
+        assert [vk for _, vk, flags in events if flags == 0] == expected
+        assert [vk for _, vk, flags in events if flags] == expected[::-1]
+
+
+@pytest.mark.parametrize("keys", ["ctrl+\u4e2d", "ctrl+notakey", "ctrl+", "\u4e2d"])
+def test_untypeable_keys_are_refused_before_any_input(inputs, keys):
+    from app.skills.computer_use.tools import _normalize_key_chord
+    events, _, _ = inputs
+    result = json.loads(ops._ctrl_hotkey(_normalize_key_chord(keys), target_hwnd=123, _bypass_gate=True))
+    assert (result["status"], result["reason_code"]) == ("error", "unsupported_key")
+    assert events == []

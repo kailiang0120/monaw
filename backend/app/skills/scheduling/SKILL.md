@@ -14,5 +14,6 @@ Use scheduled task tools when the user asks the agent to run a prompt later, rep
 Rules:
 - For natural-language scheduling requests, convert the request into a clear title, prompt, schedule kind, timezone, and cron expression or interval.
 - Use `scheduled_task_create` to create cron, interval, or one-time tasks.
-- If scheduled task tools are not visible, call `tool_search` with a query like `scheduled task cron`.
+- Use `scheduled_task_list` to find a task and its id, `scheduled_task_run_now` to run it at once, and `scheduled_task_delete` to remove it. No tool edits a task: the user can edit it under Scheduled in the sidebar, or you can delete it and create a new one when they agree.
+- These tools are hidden until needed: call `tool_search` with a query like `scheduled task cron`.
 - Keep confirmations short and include the next run time returned by the tool.

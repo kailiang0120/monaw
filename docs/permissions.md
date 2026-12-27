@@ -39,7 +39,7 @@ Auto Review cannot grant private-path/app access or override hard blocks. The co
 
 In Full Access, Monaw should make routine choices within the task you delegated and continue without an extra chat confirmation. The configured assistant name in Settings, **Monaw** by default, also applies to assistant profiles and proposed mailbox names. A specific alias you request for one account stays local to that account.
 
-If Monaw needs a fact or decision that only you can provide, **Needs your input** keeps the task open. Reply in the composer to continue the same run. For sign-in or verification, complete the private step in Chrome and choose **Done in Chrome**. Keep passwords and codes out of chat. Monaw can then inspect the page again.
+If Monaw needs a fact or decision that only you can provide, **Needs your input** appears above the message box and keeps the task open. Reply there to continue the same run. For sign-in or verification, complete the private step in Chrome and choose **Done in Chrome**. Keep passwords and codes out of chat. Monaw can then inspect the page again.
 
 These replies supply information. They cannot approve tools, grant access to a folder or remove a policy restriction. The usual Pause, Stop and run time limits still apply. Scheduled and other unattended tasks cannot open an interactive question.
 
@@ -181,6 +181,10 @@ Ticket statuses:
 | `superseded` | A newer matching ticket replaced this ticket; the original waiter is woken and no action runs. |
 | `expired` | The ticket passed its expiry time. |
 
+The chat shows how a request ended: approved, rejected, timed out, or no longer waiting because the run stopped. A ticket nobody waits for any more is closed as `rejected` with `resolved_by` set to `system:no_longer_waiting`; approving it later does not run the action. When Monaw is in the background, a new request also shows a system notification if the operating system allows it.
+
+A screenshot shared from the [mascot](companion.md) is answered without tools unless you allow them for that request. Text inside a picture or web page never counts as your approval.
+
 Approval tickets are persisted as JSONL so pending and historical approvals survive restarts.
 
 Pending shell and MCP approvals fetch a separate **Action details** preview from `GET /api/approvals/{ticket_id}/preview`. It contains the exact command/script or structured parameters bound to that action, with known credentials and all explicit environment values hidden. The endpoint rechecks the pending status, expiry, principal, permission profile, payload integrity, and owning control session. Its response is not cached. Ordinary tool inputs, audit events, approval history, and support reports continue to omit private action parameters.
@@ -211,17 +215,19 @@ changed workspace is rejected.
 Continue starts a new attempt from a safe checkpoint. It does not replay an
 interrupted Shell, Browser, MCP, or other opaque tool call. An effect without
 reliable evidence remains `needs_review`; inspect the external state before
-retrying an equivalent action. File Verify is a read-only check against saved
+retrying an equivalent action. A built-in tool that reports it changed nothing, or
+a command that ran to its own non-zero exit, is a failed step and needs no review. File Verify is a read-only check against saved
 file identity and fingerprints. It does not repair a file or override a denied
 permission.
 
-File Undo is offered only for supported, verified ordinary-file writes,
-deletes, and same-volume `fs_move` operations with a valid private snapshot and
+File Undo is offered only for supported, verified ordinary-file writes and
+edits, deletes, and same-volume `fs_move` operations with a valid private snapshot and
 no conflicting later change. The separate `fs_rename` tool is opaque and does
 not have Undo. Undo rechecks current READ and MUTATE permissions, including
 when its confirmed inverse removes a file created by the original operation. Folder
-trees, links, cross-volume changes, Copy, and Shell/Browser/MCP side effects do
-not have general Undo through the current API. If a user edits or replaces the
+trees, links, batch copy, move and delete, cross-volume changes, Copy, and
+Shell/Browser/MCP side effects do not have general Undo through the current API.
+Undoing a file written into a new folder removes the file and leaves the folder. If a user edits or replaces the
 target, changes its parent scope, or revokes permission, Monaw preserves the
 current file and marks Undo conflicted or unavailable.
 

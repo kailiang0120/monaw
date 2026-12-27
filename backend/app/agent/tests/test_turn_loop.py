@@ -4,6 +4,7 @@ import shutil
 import threading
 import time
 import pytest
+from copy import deepcopy
 from pathlib import Path
 from app.agent.iteration_budget import IterationBudget
 from app.agent.tool_registry import ToolRegistry
@@ -79,7 +80,8 @@ def test_concurrent_turns_keep_repetition_policy_isolated():
     async def collect():
         async def run(conversation):
             return [event async for event in loop.run("work", conversation, system_prompt="")]
-        return await asyncio.wait_for(asyncio.gather(run("isolated-a"), run("isolated-b")), timeout=2)
+        # The first turn in a process also loads modules, which takes seconds on a busy runner.
+        return await asyncio.wait_for(asyncio.gather(run("isolated-a"), run("isolated-b")), timeout=15)
 
     try:
         results = asyncio.run(collect())
@@ -360,41 +362,6 @@ def test_semantic_playbook_discards_choice_when_user_steers_during_matching():
     assert called == []
     assert not any(event.get("event") == "playbook_start" for event in events)
     assert any(event.get("event") == "steering_applied" for event in events)
-
-
-def test_semantic_playbook_does_not_dispatch_after_model_token_budget_is_exhausted():
-    from app.agent.database import get_db
-    from app.agent.playbooks import PlaybookStore
-    from app.agent.model_usage import current_model_budget
-    from app.agent.observability.recorder import UsageStats
-    store = PlaybookStore(get_db())
-    book = store.save({"name": "Status", "trigger_intent": "check status for budget test",
-        "parameters_schema": {"type": "object", "properties": {}, "x-monaw-semantic-routing": True},
-        "steps": [{"tool": "budget_status", "args_template": {}}]})
-    called = []
-    async def action():
-        called.append(True)
-        return '{"status":"ok"}'
-    class Model(LLMClient):
-        def __init__(self):
-            pass
-        async def chat(self, *_args, **_kwargs):
-            current_model_budget.get().usage = UsageStats(input_tokens=10, total_tokens=10)
-            return json.dumps({"matches": [{"id": book["id"], "parameters": {}}]})
-    loop = TurnLoop(llm_client=Model(), registry=ToolRegistry([{
-        "name": "budget_status", "callable": action, "execution_mode": "async",
-        "parameters": {"type": "object", "properties": {}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=10)
-    async def collect():
-        return [event async for event in loop.run("see budget test status", "semantic-budget", system_prompt="")]
-    try:
-        events = asyncio.run(collect())
-    finally:
-        loop.shutdown()
-        store.delete(book["id"])
-    assert not called
-    assert not any(event.get("event") == "playbook_start" for event in events)
-    assert any(event.get("data", {}).get("reason_code") == "token_budget_exhausted" for event in events)
 
 
 def test_ambiguous_exact_playbooks_never_call_semantic_router():
@@ -1143,46 +1110,7 @@ def test_durable_run_factory_waits_for_conversation_lock():
     assert all(result[-1]["data"]["status"] == "complete" for result in results)
 
 
-def test_turn_warns_then_pauses_at_its_token_limit():
-    from app.agent.observability.recorder import UsageStats
-
-    class TokenHungryLLM:
-        calls = 0
-
-        async def chat_with_tools(self, messages, tools, **kwargs):
-            self.calls += 1
-            usage = UsageStats(input_tokens=300, output_tokens=100, total_tokens=400)
-            if not tools:
-                return LLMResponse(content="Inspected three times; paused at the token limit.",
-                                   tool_calls=[], finish_reason="stop", usage=usage)
-            return LLMResponse(content="", tool_calls=[ToolCallRequest(
-                call_id=f"inspect-{self.calls}", tool_name="inspect", arguments={"step": self.calls})],
-                finish_reason="tool_calls", usage=usage)
-
-    llm = TokenHungryLLM()
-    loop = TurnLoop(llm_client=llm, registry=ToolRegistry([{
-        "name": "inspect", "callable": lambda step: f"step {step}",
-        "parameters": {"type": "object", "properties": {"step": {"type": "integer"}}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=1000)
-
-    async def collect():
-        return [event async for event in loop.run("inspect repeatedly", "token-limit", system_prompt="")]
-
-    try:
-        events = asyncio.run(collect())
-    finally:
-        loop.shutdown()
-    warnings = [event for event in events if event["event"] == "progress" and "token limit" in event["data"]["content"]]
-    assert [warning["data"]["content"] for warning in warnings] == [
-        "This task has used 800 of its 1,000-token limit and will pause when it reaches it."
-    ]
-    # Three tool rounds reach 1,200 tokens; the fourth round is replaced by a tool-less wrap-up.
-    assert llm.calls == 4
-    assert events[-1]["data"]["status"] == "paused"
-    assert events[-1]["data"]["summary"] == "Inspected three times; paused at the token limit."
-
-
-def test_turn_without_a_token_limit_runs_to_its_answer():
+def test_turn_runs_to_its_answer_however_many_tokens_it_uses():
     from app.agent.observability.recorder import UsageStats
 
     class LLM:
@@ -1200,7 +1128,7 @@ def test_turn_without_a_token_limit_runs_to_its_answer():
 
     loop = TurnLoop(llm_client=LLM(), registry=ToolRegistry([{
         "name": "inspect", "callable": lambda: "ok", "parameters": {"type": "object", "properties": {}},
-    }]), memory=PersistingFakeMemory(), observability=FakeObservability(), max_tokens_per_turn=0)
+    }]), memory=PersistingFakeMemory(), observability=FakeObservability())
 
     async def collect():
         return [event async for event in loop.run("inspect", "no-token-limit", system_prompt="")]
@@ -2222,6 +2150,9 @@ def test_user_input_waits_for_each_answer_and_saves_the_dialogue_once():
     ]
     assert events[-1]["data"]["status"] == "complete"
     for index, (messages, _, _) in enumerate(llm.requests[1:]):
+        # The current task state follows the conversation in every OpenAI request.
+        *messages, state = messages
+        assert state["role"] == "developer" and state["content"].startswith("Task progress")
         assert messages[-1] == {"role": "user", "content": answers[index]}
         assert {m["call_id"]: json.loads(m["output"])["status"] for m in messages[-3:-1]} == {
             "ask": "ok", "sibling": "cancelled",
@@ -2397,6 +2328,65 @@ def test_turn_loop_keeps_completed_tool_work_when_steered_during_execution():
     assert memory.tool_results == [("echo_tool", "echo:hello")]
     assert seen[1][-1]["content"] == "Include the completed result"
     assert any("echo:hello" in str(item) for item in seen[1])
+
+
+def test_turn_loop_adds_mid_turn_interruption_context_without_altering_user_message():
+    inbox = SteeringInbox("conv-steer-context", "session-a")
+    seen_prompts = []
+    seen_messages = []
+
+    async def echo_tool(text):
+        inbox.enqueue(SteeringMessage("steer-1", "Can you write an email?"))
+        return f"echo:{text}"
+
+    class InspectingLLM(FakeLLM):
+        async def chat_with_tools(self, messages, tools, system_prompt="", **kwargs):
+            seen_prompts.append(system_prompt)
+            seen_messages.append([dict(item) for item in messages])
+            return await super().chat_with_tools(messages, tools, system_prompt=system_prompt, **kwargs)
+
+    registry = ToolRegistry([{
+        "name": "echo_tool", "description": "Echo", "parameters": {"type": "object", "properties": {"text": {"type": "string"}}},
+        "callable": echo_tool, "domain": "general", "execution_mode": "async", "affinity_group": None,
+    }])
+    memory = FakeMemory()
+    loop = TurnLoop(llm_client=InspectingLLM(), registry=registry, memory=memory, observability=FakeObservability())
+
+    async def collect():
+        return [event async for event in loop.run(
+            "Check my Outlook inbox", inbox.conversation_id, system_prompt="system", steering=inbox,
+        )]
+
+    asyncio.run(collect())
+    assert "## Mid-Turn Interruption State" not in seen_prompts[0]
+    assert "## Mid-Turn Interruption State" in seen_prompts[1]
+    assert "Earlier unanswered request in this turn: Check my Outlook inbox" in seen_prompts[1]
+    assert "1 tool call has already run" in seen_prompts[1]
+    assert seen_messages[1][-1] == {"role": "user", "content": "Can you write an email?"}
+    assert ("user", "Can you write an email?") in memory.added_messages
+
+
+def test_solicited_user_input_reply_does_not_add_mid_turn_interruption_context():
+    from app.agent.memory_manager import MemoryManager
+
+    inbox = SteeringInbox("conv-solicited-reply", "session-a")
+    llm = _QuestionLLM({"kind": "answer", "question": "Which folder?"})
+    memory = MemoryManager(llm)
+    registry = ToolRegistry([{"name": "echo_tool", "callable": lambda text: text}])
+    loop = TurnLoop(llm, registry, memory, observability=FakeObservability())
+
+    async def collect():
+        async for event in loop.run("Check mail", inbox.conversation_id, system_prompt="system", steering=inbox):
+            if event["event"] == "user_input_required":
+                inbox.enqueue(SteeringMessage("reply-0", "Inbox", input_request_id=inbox.input_request_id))
+
+    try:
+        asyncio.run(asyncio.wait_for(collect(), timeout=5))
+    finally:
+        loop.shutdown()
+    assert len(llm.requests) == 2
+    assert "## Mid-Turn Interruption State" not in llm.requests[0][2]
+    assert "## Mid-Turn Interruption State" not in llm.requests[1][2]
 
 
 def test_turn_loop_overlaps_safe_tools_and_preserves_model_result_order():
@@ -4797,6 +4787,50 @@ def test_turn_loop_streams_openai_summary_before_answer_tokens():
     assert thinking_index < answer_index
     assert events[thinking_index]["data"]["content"] == "Checking context."
     assert memory.persisted_turns[-1]["thinking"] == "Checking context."
+
+
+def test_openai_sees_what_it_already_told_the_user_before_each_tool_call():
+    """Without its own words in the history, the model announces the same plan at every step."""
+    requests = []
+
+    class FakeResponses:
+        async def create(self, **kwargs):
+            requests.append(deepcopy(kwargs["input"]))
+            step = len(requests)
+
+            async def events():
+                said = {"type": "message", "id": f"msg_{step}", "status": "completed", "role": "assistant",
+                        "phase": "commentary" if step < 3 else "final_answer",
+                        "content": [{"type": "output_text", "text": f"Update {step}", "annotations": []}]}
+                call = {"type": "function_call", "id": f"fc_{step}", "status": "completed",
+                        "call_id": f"call_{step}", "name": "noop", "arguments": "{}"}
+                yield {"type": "response.completed", "response": {
+                    "status": "completed", "output": [said, call] if step < 3 else [said]}}
+
+            return events()
+
+    class FakeOpenAIClient:
+        responses = FakeResponses()
+
+    async def noop():
+        return json.dumps({"status": "ok"})
+
+    llm = LLMClient(provider="openai", model_name="gpt-6-luna", api_key="test-key")
+    llm._openai_client = FakeOpenAIClient()
+    registry = ToolRegistry([{
+        "name": "noop", "description": "noop", "parameters": {"type": "object", "properties": {}}, "callable": noop,
+    }])
+    loop_obj = TurnLoop(llm_client=llm, registry=registry, memory=PersistingFakeMemory())
+
+    async def collect():
+        return [event async for event in loop_obj.run("make slides", "conv-own-words", system_prompt="")]
+
+    asyncio.run(collect())
+    assert len(requests) == 3
+    replayed = [item for item in requests[2] if item.get("role") == "assistant" or item.get("type") in {"function_call", "function_call_output"}]
+    assert [item.get("type") for item in replayed] == ["message", "function_call", "function_call_output"] * 2
+    assert [item["content"][0]["text"] for item in replayed if item["type"] == "message"] == ["Update 1", "Update 2"]
+    assert all(item["phase"] == "commentary" for item in replayed if item["type"] == "message")
 
 
 def test_turn_loop_heartbeat_emitted_on_idle():

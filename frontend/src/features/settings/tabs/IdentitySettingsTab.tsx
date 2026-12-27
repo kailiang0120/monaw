@@ -1,4 +1,4 @@
-import { CheckCircle2, Loader2, RotateCcw } from 'lucide-react'
+import { Icon, Spinner } from '../../../components/ui/Icon'
 import { Note, PageHeader, SettingRow, SettingsCard, StackedRow, SwitchRow } from '../../../components/ui/Panel'
 import type { AgentSettings } from '../../../lib/api/types'
 import { DEFAULT_AGENT_NAME } from '../../../lib/identity'
@@ -33,7 +33,7 @@ export function IdentitySettingsTab({
   return (
     <>
       <PageHeader title={PAGE_COPY.identity.label} />
-      <div className="space-y-3">
+      <div className="ui-stack-3">
         <SettingsCard title="Names">
           <SettingRow label="Agent name">
             <input
@@ -75,7 +75,8 @@ export function IdentitySettingsTab({
                 identity: { ...current.identity, user_identity: e.target.value },
               }))}
               placeholder="Auditor at a mid-size firm. Windows only. Prefers Excel over CSV."
-              className="st-input resize-none leading-relaxed"
+              className="st-input"
+              style={{ resize: 'none' }}
             />
           </StackedRow>
           <StackedRow label="Reply style">
@@ -89,7 +90,8 @@ export function IdentitySettingsTab({
                 identity: { ...current.identity, communication_style: e.target.value },
               }))}
               placeholder="Short answers. Lead with the conclusion. No filler."
-              className="st-input resize-none leading-relaxed"
+              className="st-input"
+              style={{ resize: 'none' }}
             />
           </StackedRow>
           <SwitchRow
@@ -113,7 +115,7 @@ export function IdentitySettingsTab({
           title="Custom instructions"
           description={IDENTITY_COPY.customInstructions}
           action={
-            <div className="flex items-center gap-2">
+            <div className="ui-flex ui-center ui-gap-2">
               <button
                 type="button"
                 onClick={onResetCustomInstructions}
@@ -121,7 +123,7 @@ export function IdentitySettingsTab({
                 aria-label="Restore default custom instructions"
                 className="st-btn st-btn-ghost"
               >
-                {resettingCustomInstructions ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+                {resettingCustomInstructions ? <Spinner size={12} /> : <Icon name="undo" size={14} />}
                 Restore default
               </button>
               <button
@@ -131,19 +133,19 @@ export function IdentitySettingsTab({
                 aria-label="Apply custom instructions"
                 className="st-btn st-btn-primary"
               >
-                {savingCustomInstructions ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle2 size={13} />}
+                {savingCustomInstructions ? <Spinner size={12} /> : <Icon name="success" size={14} />}
                 {customInstructionsDirty ? 'Apply' : 'Applied'}
               </button>
             </div>
           }
           footnote={
             <>
-              <span className="block">{IDENTITY_COPY.customInstructionsLimit}</span>
-              <span className="mt-1 block break-all">Stored at {customInstructionsPath || 'AGENTS.md'}</span>
+              <span className="ui-block">{IDENTITY_COPY.customInstructionsLimit}</span>
+              <span className="ui-mt-1 ui-block ui-break-all">Stored at {customInstructionsPath || 'AGENTS.md'}</span>
             </>
           }
         >
-          <div className="p-4">
+          <div className="ui-p-4">
             <textarea
               aria-label="Custom instructions"
               value={customInstructions}
@@ -151,10 +153,11 @@ export function IdentitySettingsTab({
               rows={10}
               onChange={(e) => onCustomInstructionsChange(e.target.value)}
               placeholder="# AGENTS.md"
-              className="st-input resize-y font-mono text-xs leading-relaxed"
+              className="st-input ui-mono"
+              style={{ resize: 'vertical' }}
             />
             {customInstructionsError && (
-              <div className="mt-3">
+              <div className="ui-mt-3">
                 <Note tone="danger">{customInstructionsError}</Note>
               </div>
             )}

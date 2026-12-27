@@ -1,7 +1,9 @@
 import asyncio
 import logging
+from collections.abc import Coroutine
+from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 
 from app.agent.controller_policy import (
     AppEntry,
@@ -12,13 +14,18 @@ from app.agent.controller_policy import (
     save_policy,
     set_permission_mode,
 )
+from app.agent.local_model_check import check_payload, discover_payload
 from app.agent.model_catalog import model_options_payload
+from app.agent.model_registry import FIRST_LOCAL_SERVICE_ID
 from app.agent.settings_store import (
     api_settings_payload,
+    check_local_services,
     load_agent_settings,
+    local_api_keys,
     merge_agent_settings,
     save_agent_settings,
     settings_version,
+    telegram_allowlists,
 )
 from app.agent.ui_events import publish_ui_event
 from app.agent.speech_to_text import speech_to_text_status
@@ -35,6 +42,10 @@ from app.schemas import (
     ControllerPolicyOut,
     ControllerPolicyMarkdownPayload,
     ControllerPolicyUpdate,
+    LocalModelDiscoveryPayload,
+    LocalModelRequest,
+    LocalModelTestPayload,
+    LocalModelTestRequest,
     ModelOptionsPayload,
     OkResponse,
     SettingsUpdate,
@@ -46,6 +57,7 @@ from app.skills.mcp_bridge.connection import restart_enabled_mcp_servers
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
+_TELEGRAM_ALLOWLISTS = ("telegram_allowed_user_ids", "telegram_allowed_chat_ids")
 
 
 def reset_runtime_cache(*, reset_mcp: bool = True) -> None:
@@ -129,8 +141,25 @@ async def update_settings(body: SettingsUpdate):
                 },
             },
         )
+    # The Settings dialog sends both lists on every save. Keep only a changed one,
+    # so an untouched list goes on following the environment.
+    for name, saved in zip(_TELEGRAM_ALLOWLISTS, telegram_allowlists(settings, current)):
+        value = getattr(body, name)
+        if value is None or value.strip() == saved.strip():
+            continue
+        from app.integrations.telegram.bridge import _parse_id_set
+        try:
+            _parse_id_set(value, setting_name=name)
+        except RuntimeError as exc:
+            raise HTTPException(400, str(exc)) from None
+        patch[name] = value.strip()
+        telegram_changed = True
     updated = current
     if patch:
+        try:
+            check_local_services((patch.get("llm") or {}).get("local_services") or [])
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
         try:
             updated = merge_agent_settings(current, patch)
         except ValueError:
@@ -145,7 +174,7 @@ async def update_settings(body: SettingsUpdate):
             }
             # Execution detail affects the desktop presentation only, so it
             # should not flush the agent runtime cache or alter authorization.
-            runtime_changed = bool(changed_sections - {"execution_detail"})
+            runtime_changed = bool(changed_sections - {"execution_detail", *_TELEGRAM_ALLOWLISTS})
             mcp_changed = "mcp" in changed_sections or _browser_connection_changed(current, updated)
             if "memory" in changed_sections:
                 from app.agent.memory_store import get_memory_store
@@ -169,6 +198,18 @@ async def update_settings(body: SettingsUpdate):
     if assign_if_changed("google_api_key", body.google_api_key):
         changed = True
         runtime_changed = True
+    if body.local_api_keys is not None:
+        keys = {**settings.local_api_keys, **body.local_api_keys}
+        if keys != settings.local_api_keys:
+            settings.local_api_keys = keys
+            changed = True
+            runtime_changed = True
+    if "local_services" in (patch.get("llm") or {}):
+        # A removed service takes its key with it. IDs are not reused, except the first one.
+        kept = {service.id for service in updated.llm.local_services}
+        settings.local_api_keys = {key: value for key, value in settings.local_api_keys.items() if key in kept}
+        if FIRST_LOCAL_SERVICE_ID not in kept:
+            settings.local_api_key = ""
     if assign_if_changed("tavily_api_key", body.tavily_api_key):
         changed = True
         runtime_changed = True
@@ -178,12 +219,6 @@ async def update_settings(body: SettingsUpdate):
     if assign_if_changed("telegram_bot_token", body.telegram_bot_token):
         changed = True
         runtime_changed = True
-        telegram_changed = True
-    if assign_if_changed("telegram_allowed_user_ids", body.telegram_allowed_user_ids):
-        changed = True
-        telegram_changed = True
-    if assign_if_changed("telegram_allowed_chat_ids", body.telegram_allowed_chat_ids):
-        changed = True
         telegram_changed = True
     if assign_if_changed("model_name", body.model_name):
         changed = True
@@ -251,8 +286,46 @@ async def get_settings():
 
 @router.get("/settings/model-options", response_model=ModelOptionsPayload)
 async def get_model_options():
-    custom_models = load_agent_settings(settings).llm.custom_models
-    return await asyncio.to_thread(model_options_payload, custom_models, settings=settings)
+    llm = load_agent_settings(settings).llm
+    return await asyncio.to_thread(model_options_payload, llm.custom_models, settings=settings, llm=llm)
+
+
+async def _until_disconnected(request: Request, check: Coroutine[Any, Any, dict]) -> dict:
+    """Stop a check the user cancelled, so their model server stops working on it too."""
+    async def disconnected() -> None:
+        # Request.is_disconnected() never reports it behind the app's HTTP middleware.
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+    task, gone = asyncio.create_task(check), asyncio.create_task(disconnected())
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+        if not task.done():
+            raise HTTPException(499, "The check was cancelled.")
+        return task.result()
+    finally:
+        task.cancel()
+        gone.cancel()
+        await asyncio.gather(task, gone, return_exceptions=True)
+
+
+def _saved_local_service(service_id: str):
+    service = next((item for item in load_agent_settings(settings).llm.local_services if item.id == service_id), None)
+    return service, local_api_keys(settings).get(service_id, "") if service is not None else ""
+
+
+@router.post("/settings/local-models/discover", response_model=LocalModelDiscoveryPayload)
+async def discover_local_models(body: LocalModelRequest, request: Request):
+    return await _until_disconnected(
+        request, discover_payload(body, *_saved_local_service(body.service_id)),
+    )
+
+
+@router.post("/settings/local-models/test", response_model=LocalModelTestPayload)
+async def test_local_model(body: LocalModelTestRequest, request: Request):
+    """Load one model and check a reply and a tool call without running anything."""
+    return await _until_disconnected(
+        request, check_payload(body, *_saved_local_service(body.service_id)),
+    )
 
 
 @router.get("/settings/workspace-instructions", response_model=WorkspaceInstructionsPayload)

@@ -4,7 +4,7 @@ This is the shared runtime for GitHub and the categorized Composio app catalog. 
 
 ## Use a connected app in chat
 
-Type `/` in the composer to list connected, enabled apps with available capabilities. Each service has its own row, icon, and connected-account labels. Filter by typing its name, then choose a row with the pointer or the arrow keys and Enter/Tab. The selection becomes a removable chip beside the task text; choosing an app does not send a message or open setup. You can select multiple apps. Remove a chip with its × button, or press Backspace while the task text is empty.
+Type `/` in the composer to list connected, enabled apps with available capabilities, next to your [skills](skills.md#use-a-skill-in-chat). Each service has its own row, icon, and connected-account labels. Filter by typing its name, then choose a row with the pointer or the arrow keys and Enter/Tab. The selection becomes a removable chip beside the task text; choosing an app does not send a message or open setup. You can select multiple apps. Remove a chip with its × button, or press Backspace while the task text is empty.
 
 Type your task beside the chip and send it. Monaw passes an explicit request to use the selected connector through ordinary tool discovery and account-scoped permissions. A connector chip does not grant additional provider access. `/connector` is no longer a setup command; use Settings for connection management.
 

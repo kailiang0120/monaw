@@ -1,13 +1,12 @@
-import { AlertCircle, CheckCircle2, CircleDot, Loader2, Play, type LucideIcon } from 'lucide-react'
-
+import { Icon, Spinner, type IconName } from '../../components/ui/Icon'
 import type { SettingsPageId } from '../settings/settingsCopy'
 import { EXAMPLE_PROMPT, type GuideStep, type StepState } from './readiness'
 
-const STATE_ICON: Record<StepState, { icon: LucideIcon; className: string; label: string }> = {
-  ready: { icon: CheckCircle2, className: 'text-accent-light', label: 'Ready' },
-  action: { icon: CircleDot, className: 'text-st-warn', label: 'Needs setup' },
-  problem: { icon: AlertCircle, className: 'text-st-danger', label: 'Problem' },
-  checking: { icon: Loader2, className: 'animate-spin text-st-text-faint', label: 'Checking' },
+const STATE_ICON: Record<StepState, { icon: IconName | null; className: string; label: string }> = {
+  ready: { icon: 'success', className: 'ui-accent-text', label: 'Ready' },
+  action: { icon: 'warning', className: 'ui-warn-text', label: 'Needs setup' },
+  problem: { icon: 'error', className: 'ui-danger-text', label: 'Problem' },
+  checking: { icon: null, className: 'ui-ink-2', label: 'Checking' },
 }
 
 interface Props {
@@ -24,30 +23,34 @@ interface Props {
 /** First-run checklist: reach one harmless successful task, then show what else is turned on. */
 export function FirstRunGuide({ required, optional, modelReady, exampleDisabled, onOpenSettings, onRunExample, onDismiss }: Props) {
   return (
-    <section aria-labelledby="first-run-title" className="w-full max-w-2xl select-text text-left">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id="first-run-title" className="text-xs font-semibold uppercase tracking-[0.1em] text-st-text-faint">Get started</h2>
+    <section
+      aria-labelledby="first-run-title"
+      className="ui-w-full ui-text-left"
+      style={{ maxWidth: '42rem', userSelect: 'text' }}
+    >
+      <div className="ui-flex ui-center ui-justify-between ui-gap-3">
+        <h2 id="first-run-title" className="section-label" style={{ margin: 0 }}>Get started</h2>
         {onDismiss && (
-          <button type="button" onClick={onDismiss} className="rounded-md px-1.5 py-0.5 text-[11px] text-st-text-faint hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus">
+          <button type="button" onClick={onDismiss} className="ghost-button">
             Hide guide
           </button>
         )}
       </div>
 
-      <ol className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <ol className="ui-grid-2 ui-gap-2 ui-mt-2" style={{ listStyle: 'none', padding: 0, margin: 'var(--space-2) 0 0' }}>
         {required.map((step) => <StepRow key={step.id} step={step} onOpenSettings={onOpenSettings} />)}
-        <li className="flex items-start gap-2.5 rounded-xl border border-st-border bg-st-surface px-3 py-2">
-          <Play size={14} className="mt-0.5 shrink-0 text-st-text-faint" aria-hidden="true" />
-          <div className="min-w-0 flex-1">
-            <p className="text-[12px] font-medium text-st-text">Try a first task</p>
-            <p className="mt-0.5 text-[11px] text-st-text-muted">Summarize this workspace without changing any files.</p>
-            {!modelReady && <p className="mt-0.5 text-[11px] text-st-text-faint">Connect a model first.</p>}
+        <li className="ui-flex ui-start ui-gap-2 ui-border ui-radius ui-bg-raised ui-px-3 ui-py-2">
+          <Icon name="play" size={14} className="ui-shrink-0 ui-ink-2" style={{ marginTop: '2px' }} />
+          <div className="ui-min-w-0 ui-flex-1">
+            <p className="ui-text-s ui-font-medium ui-ink" style={{ margin: 0 }}>Try a first task</p>
+            <p className="ui-text-s ui-ink-2" style={{ margin: '2px 0 0' }}>Summarize this workspace without changing any files.</p>
+            {!modelReady && <p className="ui-text-s ui-ink-2" style={{ margin: '2px 0 0' }}>Connect a model first.</p>}
             <button
               type="button"
               title={EXAMPLE_PROMPT}
               disabled={!modelReady || exampleDisabled}
               onClick={() => onRunExample(EXAMPLE_PROMPT)}
-              className="mt-2 rounded-md border border-accent-border px-2 py-1 text-[11px] text-accent-light transition-colors hover:bg-accent-soft focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus disabled:cursor-not-allowed disabled:opacity-40"
+              className="st-btn st-btn-secondary ui-mt-2"
             >
               Run example
             </button>
@@ -57,8 +60,8 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
 
       {optional.length > 0 && (
         <>
-          <h3 className="mt-3 text-[11px] font-medium uppercase tracking-[0.12em] text-st-text-faint">Turned on</h3>
-          <ul className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <h3 className="section-label ui-mt-3" style={{ margin: 'var(--space-3) 0 0' }}>Turned on</h3>
+          <ul className="ui-grid-2 ui-gap-2 ui-mt-2" style={{ listStyle: 'none', padding: 0, margin: 'var(--space-2) 0 0' }}>
             {optional.map((step) => <StepRow key={step.id} step={step} onOpenSettings={onOpenSettings} />)}
           </ul>
         </>
@@ -68,23 +71,25 @@ export function FirstRunGuide({ required, optional, modelReady, exampleDisabled,
 }
 
 function StepRow({ step, onOpenSettings }: { step: GuideStep; onOpenSettings: (page: SettingsPageId) => void }) {
-  const { icon: Icon, className, label } = STATE_ICON[step.state]
+  const { icon, className, label } = STATE_ICON[step.state]
   return (
-    <li className="flex items-start gap-2.5 rounded-xl border border-st-border bg-st-surface px-3 py-2">
-      <Icon size={14} className={`mt-0.5 shrink-0 ${className}`} aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <p className="text-[12px] font-medium text-st-text">
+    <li className="ui-flex ui-start ui-gap-2 ui-border ui-radius ui-bg-raised ui-px-3 ui-py-2">
+      {icon
+        ? <Icon name={icon} size={14} className={`ui-shrink-0 ${className}`} style={{ marginTop: '2px' }} />
+        : <Spinner size={14} className={`ui-shrink-0 ${className}`} />}
+      <div className="ui-min-w-0 ui-flex-1">
+        <p className="ui-text-s ui-font-medium ui-ink" style={{ margin: 0 }}>
           {step.title}
           <span className="sr-only"> ({label})</span>
         </p>
-        <p className="mt-0.5 break-words text-[11px] text-st-text-muted">{step.detail}</p>
+        <p className="ui-break-words ui-text-s ui-ink-2" style={{ margin: '2px 0 0' }}>{step.detail}</p>
       </div>
       {step.settingsPage && step.actionLabel && (
         <button
           type="button"
           onClick={() => onOpenSettings(step.settingsPage!)}
           aria-label={`${step.actionLabel}: ${step.title}`}
-          className="shrink-0 rounded-md border border-st-border px-2 py-1 text-[11px] text-st-text-muted transition-colors hover:bg-st-hover hover:text-st-text focus:outline-none focus-visible:ring-2 focus-visible:ring-st-focus"
+          className="st-btn st-btn-secondary ui-shrink-0"
         >
           {step.actionLabel}
         </button>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Icon } from '../../components/ui/Icon'
 import { Dropdown, type DropdownOption } from '../../components/Dropdown'
 
 export function EditableList({
@@ -22,11 +22,11 @@ export function EditableList({
   onRemove: (index: number) => void
 }) {
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-3">
+    <div className="ui-stack-2">
+      <div className="ui-flex ui-center ui-justify-between ui-gap-3">
         <p className="st-label">{title}</p>
         <button type="button" onClick={onAdd} className="st-btn st-btn-ghost">
-          <Plus size={12} aria-hidden="true" />
+          <Icon name="add" size={14} />
           {addLabel}
         </button>
       </div>
@@ -34,21 +34,21 @@ export function EditableList({
         <p className="st-hint">{emptyText}</p>
       ) : (
         values.map((value, itemIndex) => (
-          <div key={`${title}-${itemIndex}`} className="flex gap-2">
+          <div key={`${title}-${itemIndex}`} className="ui-flex ui-gap-2">
             <input
               value={value}
               aria-label={`${title} ${itemIndex + 1}`}
               onChange={(e) => onChange(itemIndex, e.target.value)}
               placeholder={placeholder(itemIndex)}
-              className="st-input min-w-0 flex-1 font-mono text-xs"
+              className="st-input ui-min-w-0 ui-flex-1 ui-mono"
             />
             <button
               type="button"
               onClick={() => onRemove(itemIndex)}
-              className="st-btn st-btn-ghost st-btn-icon shrink-0"
+              className="st-btn st-btn-icon ui-shrink-0"
               aria-label={`Remove ${title} item ${itemIndex + 1}`}
             >
-              <Trash2 size={13} aria-hidden="true" />
+              <Icon name="delete" size={14} />
             </button>
           </div>
         ))
@@ -122,20 +122,20 @@ export function KeyValueEditor({
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between gap-3">
+    <div className="ui-stack-2">
+      <div className="ui-flex ui-center ui-justify-between ui-gap-3">
         <p className="st-label">{title}</p>
         <button
           type="button"
           onClick={() => setRows((current) => [...current, { id: ++nextRowId.current, key: '', value: defaultValue }])}
           className="st-btn st-btn-ghost"
         >
-          <Plus size={12} aria-hidden="true" />
+          <Icon name="add" size={14} />
           {addLabel}
         </button>
       </div>
       {duplicateKeys.length > 0 && (
-        <p role="alert" className="st-desc" style={{ color: 'var(--st-danger)' }}>
+        <p role="alert" className="st-desc ui-danger-text">
           Duplicate names are ignored until renamed: {duplicateKeys.join(', ')}
         </p>
       )}
@@ -145,7 +145,7 @@ export function KeyValueEditor({
         rows.map((row, entryIndex) => {
           const isDuplicate = row.key !== '' && (keyCounts[row.key] ?? 0) > 1
           return (
-            <div key={row.id} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+            <div key={row.id} className="ui-grid ui-gap-2" style={{ gridTemplateColumns: '1fr 1fr auto' }}>
               <input
                 value={row.key}
                 aria-label={`${title} name ${entryIndex + 1}`}
@@ -155,7 +155,7 @@ export function KeyValueEditor({
                   commitRows(rows.map((item) => (item.id === row.id ? { ...item, key } : item)))
                 }}
                 placeholder={keyPlaceholder}
-                className="st-input min-w-0 font-mono text-xs"
+                className="st-input ui-min-w-0 ui-mono"
               />
               {valueOptions ? (
                 <Dropdown
@@ -174,16 +174,16 @@ export function KeyValueEditor({
                     commitRows(rows.map((item) => (item.id === row.id ? { ...item, value } : item)))
                   }}
                   placeholder={valuePlaceholder}
-                  className="st-input min-w-0 font-mono text-xs"
+                  className="st-input ui-min-w-0 ui-mono"
                 />
               )}
               <button
                 type="button"
                 onClick={() => commitRows(rows.filter((item) => item.id !== row.id))}
-                className="st-btn st-btn-ghost st-btn-icon"
+                className="st-btn st-btn-icon"
                 aria-label={`Remove ${title} item ${entryIndex + 1}`}
               >
-                <Trash2 size={13} aria-hidden="true" />
+                <Icon name="delete" size={14} />
               </button>
             </div>
           )

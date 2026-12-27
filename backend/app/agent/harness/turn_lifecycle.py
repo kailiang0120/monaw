@@ -66,6 +66,8 @@ class TurnLifecycle:
         self.started_at = time.perf_counter()
         self.stop_reason: TurnStopReason | None = None
         self.outcome: TurnOutcome | None = None
+        # A limit that applies to the whole reply, however the turn ends.
+        self.notice = ""
         self._duration_ms: int | None = None
         self._finalization_task: asyncio.Task | None = None
         self._pause_requested = False
@@ -380,6 +382,7 @@ class TurnLifecycle:
             self.conversation_id, outcome.summary, outcome.status,
             attachments=outcome.attachments, duration_ms=duration_ms,
             incomplete=outcome.status != "complete", reason_code=outcome.reason_code,
+            notice=self.notice,
         ))
 
 

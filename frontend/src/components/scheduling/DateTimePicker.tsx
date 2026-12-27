@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
 import { getThemePortalContainer } from '../../lib/portal'
+import { Icon } from '../ui/Icon'
 
 const DAYS_ABBR = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MONTH_NAMES = [
@@ -83,7 +83,7 @@ export function DateTimePicker({ value, onChange }: Props) {
     const place = () => {
       const rect = triggerRef.current?.getBoundingClientRect()
       if (!rect) return
-      const width = 272
+      const width = 288
       const height = popupRef.current?.offsetHeight ?? 320
       const margin = 8
       const spaceBelow = window.innerHeight - rect.bottom - margin
@@ -183,7 +183,7 @@ export function DateTimePicker({ value, onChange }: Props) {
   const portalContainer = getThemePortalContainer(triggerRef.current)
 
   return (
-    <div className="relative">
+    <div className="ui-relative">
       <button
         ref={triggerRef}
         type="button"
@@ -194,11 +194,11 @@ export function DateTimePicker({ value, onChange }: Props) {
         onClick={() => setOpen((current) => !current)}
         className="st-select"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          <Calendar size={13} className="shrink-0" style={{ color: 'var(--st-text-faint)' }} aria-hidden="true" />
+        <span className="ui-flex ui-min-w-0 ui-center ui-gap-2">
+          <Icon name="calendar" size={13} className="ui-shrink-0 ui-ink-2" />
           <span
-            className="truncate text-left tabular-nums"
-            style={{ color: display ? 'var(--st-text)' : 'var(--st-text-faint)' }}
+            className="ui-truncate ui-text-left ui-tabular"
+            style={{ color: display ? 'var(--ink)' : 'var(--ink-2)' }}
           >
             {display ?? 'Pick date and time…'}
           </span>
@@ -215,46 +215,45 @@ export function DateTimePicker({ value, onChange }: Props) {
             position: 'fixed',
             top: dropPos?.top ?? -9999,
             left: dropPos?.left ?? -9999,
-            width: 272,
             visibility: dropPos ? 'visible' : 'hidden',
           }}
-          className="st-menu z-[200] p-3"
+          className="dtp-popover"
         >
-          <div className="mb-3 flex items-center justify-between">
+          <div className="ui-mb-3 ui-flex ui-center ui-justify-between">
             <button
               type="button"
               onClick={prevMonth}
-              className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
+              className="st-btn st-btn-icon st-btn-sm"
               aria-label="Previous month"
             >
-              <ChevronLeft size={14} aria-hidden="true" />
+              <Icon name="chevron-left" size={14} />
             </button>
-            <span className="st-label tabular-nums">
+            <span className="st-label ui-tabular">
               {MONTH_NAMES[vm - 1]} {vy}
             </span>
             <button
               type="button"
               onClick={nextMonth}
-              className="st-btn st-btn-ghost st-btn-icon st-btn-sm"
+              className="st-btn st-btn-icon st-btn-sm"
               aria-label="Next month"
             >
-              <ChevronRight size={14} aria-hidden="true" />
+              <Icon name="chevron-right" size={14} />
             </button>
           </div>
 
-          <div className="mb-1 grid grid-cols-7">
+          <div className="dtp-grid ui-mb-1">
             {DAYS_ABBR.map((d) => (
               <div
                 key={d}
-                className="flex h-6 items-center justify-center text-[10px] font-medium"
-                style={{ color: 'var(--st-text-faint)' }}
+                className="ui-flex ui-center ui-justify-center ui-text-s ui-font-medium ui-ink-2"
+                style={{ height: '1.5rem' }}
               >
                 {d}
               </div>
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-y-0.5">
+          <div className="dtp-grid">
             {Array.from({ length: firstDay }).map((_, i) => (
               <div key={`e${i}`} />
             ))}
@@ -272,13 +271,11 @@ export function DateTimePicker({ value, onChange }: Props) {
                   type="button"
                   aria-pressed={isSel}
                   onClick={() => pickDay(d)}
-                  className="flex h-7 w-full items-center justify-center rounded-md text-xs font-medium tabular-nums transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--st-focus)]"
+                  className={`dtp-day ${isSel ? 'dtp-day--selected' : ''}`.trim()}
                   style={
-                    isSel
-                      ? { background: 'var(--st-accent)', color: 'var(--st-on-accent)' }
-                      : isToday
-                        ? { color: 'var(--st-accent-text)', boxShadow: 'inset 0 0 0 1px var(--st-accent-border)' }
-                        : { color: 'var(--st-text-muted)' }
+                    !isSel && isToday
+                      ? { color: 'var(--accent)', boxShadow: 'inset 0 0 0 1px var(--accent)' }
+                      : undefined
                   }
                 >
                   {d}
@@ -287,9 +284,9 @@ export function DateTimePicker({ value, onChange }: Props) {
             })}
           </div>
 
-          <div className="st-divider-t mt-3 flex items-center gap-2 pt-3">
-            <span className="st-hint shrink-0">Time</span>
-            <div className="flex items-center gap-1">
+          <div className="st-divider-t ui-mt-3 ui-flex ui-center ui-gap-2" style={{ paddingTop: 'var(--space-3)' }}>
+            <span className="st-hint ui-shrink-0">Time</span>
+            <div className="ui-flex ui-center ui-gap-1">
               <input
                 type="number"
                 min={0}
@@ -297,10 +294,10 @@ export function DateTimePicker({ value, onChange }: Props) {
                 value={hourText}
                 onChange={(e) => handleHourChange(e.target.value)}
                 onBlur={() => setHourText(String(h).padStart(2, '0'))}
-                className="st-input st-input-number st-time-input tabular-nums"
+                className="st-input st-input-number st-time-input ui-tabular"
                 aria-label="Hour"
               />
-              <span className="st-hint font-semibold">:</span>
+              <span className="st-hint ui-font-strong">:</span>
               <input
                 type="number"
                 min={0}
@@ -308,7 +305,7 @@ export function DateTimePicker({ value, onChange }: Props) {
                 value={minuteText}
                 onChange={(e) => handleMinuteChange(e.target.value)}
                 onBlur={() => setMinuteText(String(mi).padStart(2, '0'))}
-                className="st-input st-input-number st-time-input tabular-nums"
+                className="st-input st-input-number st-time-input ui-tabular"
                 aria-label="Minute"
               />
             </div>
@@ -318,7 +315,7 @@ export function DateTimePicker({ value, onChange }: Props) {
                 setOpen(false)
                 triggerRef.current?.focus()
               }}
-              className="st-btn st-btn-secondary ml-auto"
+              className="st-btn st-btn-secondary ui-ml-auto"
             >
               Done
             </button>

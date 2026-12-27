@@ -13,17 +13,18 @@ tier: internal
 
 Use this skill to add or refresh the user's own Monaw skills. They are saved in the `skills` folder of the Monaw home
 (`~/.monaw/skills` by default), not in the application, so they survive upgrades. Built-in skill names cannot be reused.
-It is disabled by default and its mutating tools require explicit administrator approval.
+Its mutating tools require explicit administrator approval.
 
 Default created skills to optional:
 
 - `enabled_by_default: false`
 - `tier: optional`
 - `display_name` and a one-line `summary` for the Settings catalog
+- a `description` that says what the skill does and when to use it, in the user's own words. Monaw shows only this until the skill is needed, then loads the instructions with `skill_search`
 - concise `SKILL.md` instructions
 - optional `tools.py` only when deterministic tool code is actually useful
 
-Prefer `skill_create` for new skills and `skill_reload` after editing an existing skill by file tools. Use `backend_restart` only when a Python process restart is required, such as dependency or import-state changes that runtime reload cannot pick up. Created skills are staged and activated disabled; they must not be used in the same turn that created them.
+Check `skill_list` first so you do not duplicate a skill; overwrite one only when the user asks. Prefer `skill_create` for new skills and `skill_reload` after editing an existing skill by file tools. Use `backend_restart` only when a Python process restart is required, such as dependency or import-state changes that runtime reload cannot pick up. Created skills are staged and activated disabled; they must not be used in the same turn that created them. Tell the user to review the skill and turn it on under Settings -> Tools -> Skills. A skill that already exists as a folder, ZIP, or GitHub repository is imported on that page instead.
 
 When creating a skill with tools:
 

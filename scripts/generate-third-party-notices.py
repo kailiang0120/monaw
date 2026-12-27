@@ -33,9 +33,8 @@ DEFAULT_OUTPUT = FRONTEND_ROOT / "build" / "THIRD_PARTY_NOTICES.txt"
 LICENSE_FILE = re.compile(r"^(licen[cs]e|copying|notice|authors)", re.IGNORECASE)
 RULE = "=" * 78
 
-# Packages that write their own code into the renderer bundle without being imported:
-# Tailwind emits its base styles into the CSS.
-RENDERER_BUILD_PACKAGES = ("tailwindcss", "@iconify-json/logos")
+# Packages whose files end up in the renderer bundle without being imported by it.
+RENDERER_BUILD_PACKAGES = ("@iconify-json/logos",)
 
 
 class Component:
@@ -191,6 +190,10 @@ def npm_components() -> list[Component]:
             (path.name, read_text(path))
             for path in sorted(directory.iterdir())
             if path.is_file() and LICENSE_FILE.match(path.name)
+        ] + [
+            # Living Ink brings its own font, under a license of its own.
+            (path.relative_to(directory).as_posix(), read_text(path))
+            for path in sorted(directory.glob("assets/fonts/OFL*.txt"))
         ] + note("npm", package["name"])
         found[key] = Component(package["name"], package["version"], license_name, texts)
         if with_dependencies:
