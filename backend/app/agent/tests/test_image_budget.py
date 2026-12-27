@@ -84,7 +84,7 @@ def test_a_photo_keeps_its_orientation_and_format(tmp_path):
 
 def test_private_pixels_are_gone_before_the_window_picture_is_shrunk(monkeypatch, tmp_path):
     from app.agent.controller_policy import PermissionDecision
-    from app.skills.computer_use import window_ops as ops
+    from app.skills.computer_use import background_capture, window_ops as ops
 
     monkeypatch.setattr(ops, "_gate", lambda *a, **k: PermissionDecision(allowed=True))
     rect = {"x": -2560, "y": 0, "width": 2560, "height": 1440}
@@ -105,7 +105,7 @@ def test_private_pixels_are_gone_before_the_window_picture_is_shrunk(monkeypatch
         image.save(path)
         return 1
 
-    monkeypatch.setattr("app.skills.computer_use.background_capture.capture_background_window", capture)
+    monkeypatch.setattr(background_capture, "capture_background_window", capture)
     monkeypatch.setattr(ops, "redact_capture", redact)
     result = json.loads(ops._ctrl_screenshot_window(hwnd=5))
     assert (result["image_width"], result["image_height"]) == (1349, 758)

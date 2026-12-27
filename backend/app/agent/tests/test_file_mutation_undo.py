@@ -134,7 +134,7 @@ def _perform_mutation(
     overwrite_move: bool = False,
 ) -> tuple[str, dict[str, object]]:
     run = context["run"]
-    tool_name = {"write": "fs_write", "move": "fs_move", "delete": "fs_delete"}[kind]
+    tool_name = f"fs_{kind}"
     operation = prepare_tool_operation(run, tool_name=tool_name, trusted_builtin=True)
     assert operation is not None
     operation.begin_effect()
@@ -142,6 +142,10 @@ def _perform_mutation(
     try:
         if kind == "write":
             raw = file_ops.file_write(str(target), "after image\n", overwrite=True)
+        elif kind == "patch":
+            raw = file_ops.file_patch(str(target), "image", "picture")
+        elif kind == "append":
+            raw = file_ops.file_append(str(target), "one more line\n")
         elif kind == "move":
             destination = target.with_name("moved.txt")
             if overwrite_move:
@@ -284,8 +288,8 @@ def _recover_pending_undo(
     return report, recovery_owner
 
 
-@pytest.mark.parametrize("kind", ["write", "move", "delete"])
-def test_verified_write_move_and_delete_can_be_undone(undo_context, kind: str):
+@pytest.mark.parametrize("kind", ["write", "patch", "append", "move", "delete"])
+def test_verified_file_changes_can_be_undone(undo_context, kind: str):
     root = undo_context["root"]
     target = root / "target.txt"
     before = b"before image\n"
@@ -294,6 +298,10 @@ def test_verified_write_move_and_delete_can_be_undone(undo_context, kind: str):
     operation_id, _ = _perform_mutation(undo_context, kind, target)
     if kind == "write":
         assert target.read_bytes() == b"after image\n"
+    elif kind == "patch":
+        assert target.read_bytes() == b"before picture\n"
+    elif kind == "append":
+        assert target.read_bytes() == b"before image\none more line\n"
     elif kind == "move":
         assert not target.exists()
         assert target.with_name("moved.txt").read_bytes() == before

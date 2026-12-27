@@ -8,6 +8,7 @@ TASK_PROTOCOL = """## Task outcomes
 For a task with multiple requested outcomes or file changes, call task_plan before acting.
 List the user's requested outcomes, including checks and delivery, with stable IDs and clear criteria.
 Use kind=file_change and all target paths for native file edits; kind=answer for the final explanation;
+saving the final answer completes it, so leave it pending;
 use kind=general for reads, checks, and other work. Keep pending and failed outcomes until resolved.
 Shell, MCP, or other effects without native file verification need kind=general with independent checks.
 Tool results include task_evidence IDs. Mark outcomes done only with matching successful evidence;

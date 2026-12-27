@@ -904,12 +904,14 @@ class TurnLoop:
                     budget_exhausted=budget.exhausted, chat_only=bool(chat_only_notice),
                 )
                 if decision.action == "final" and task_progress is not None:
+                    unverified_files = task_progress.accept_unverified_changes()
                     blocker = task_progress.completion_blocker()
                     if blocker:
-                        from app.agent.harness.response_policy import ResponseDecision
-
                         if task_progress.repair_sent or budget.exhausted:
-                            decision = ResponseDecision("pause", f"Paused: {blocker}", "task_outcomes_incomplete")
+                            decision = ResponseDecision(
+                                # The user still gets the answer; it may hold the only account of the work.
+                                "pause", f"{decision.text}\n\nPaused: {blocker}", "task_outcomes_incomplete",
+                                attachment_paths=decision.attachment_paths)
                         else:
                             task_progress.repair_sent = True
                             decision = ResponseDecision("reprompt", messages=[*decision.messages, {

@@ -203,7 +203,7 @@ describe('InputBar model picker', () => {
     expect(screen.getByRole('button', { name: 'Pausing safely' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Stop response' })).toBeInTheDocument()
     rerender(<InputBar {...common} isStreaming={false} runControl="resume" />)
-    expect(screen.queryByRole('button', { name: 'Send message' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send message' })).not.toHaveClass('primary-button')
     expect(screen.getByRole('button', { name: 'Continue execution' })).toHaveClass('primary-button')
     fireEvent.click(screen.getByRole('button', { name: 'Continue execution' }))
     await waitFor(() => expect(control).toHaveBeenCalledTimes(2))

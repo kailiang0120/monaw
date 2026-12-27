@@ -244,6 +244,7 @@ test('rejected file action is visible and leaves the disposable file unchanged',
   await desktop.page.getByRole('button', { name: 'Reject', exact: true }).click()
   await expect(desktop.page.getByText('Rejected', { exact: true })).toBeVisible()
   await expect(desktop.page.getByText('Fixture deny completed.', { exact: false }).last()).toBeVisible()
+  await expect(desktop.page.getByText(/could not be saved/)).toHaveCount(0)
   expect(await readFile(target, 'utf8')).toBe('original\n')
   const rows = await toolRows(desktop)
   expect(rows.some((row: { tool_name: string; status: string }) => row.tool_name === 'fs_append' && row.status !== 'complete')).toBe(true)
@@ -350,10 +351,44 @@ test('backend interruption is visible and recovery does not repeat a completed f
   await desktop.signal('restart.request')
   await expect(desktop.page.getByText('Stopped with an error', { exact: true })).toBeVisible()
   await expect.poll(async () => desktop.api('/api/settings').then((r) => r.status, () => 0)).toBe(200)
+  // The finished file change is verified, so the run can continue; a typed message is still sent instead.
+  await expect(desktop.page.getByRole('button', { name: 'Continue execution', exact: true })).toBeVisible()
   await desktop.send('recover')
   await expect(desktop.page.getByText('Fixture recover completed.', { exact: false }).last()).toBeVisible()
   expect(await readFile(target, 'utf8')).toBe('one change\n')
   const events = await desktop.events()
   expect(events.filter((event) => event.kind === 'restart')).toHaveLength(1)
   expect(events.filter((event) => event.kind === 'model' && event.scenario === 'interrupt')).toHaveLength(2)
+})
+
+test('a page Monaw made is looked at, fixed and looked at again before the reply finishes', async ({ desktop }, testInfo) => {
+  await desktop.send('web-page')
+  const approve = desktop.page.getByRole('button', { name: 'Approve', exact: true })
+  await approve.click()
+  await expect(approve).toHaveCount(0)
+  await approve.click({ timeout: 45_000 })
+  await expect(desktop.page.getByText('Looked at the page 2 times.')).toBeVisible({ timeout: 45_000 })
+  await expect(desktop.page.getByText(/^Paused:/)).toHaveCount(0)
+  const rows = await toolRows(desktop)
+  const patch = rows.find((row: { tool_name: string }) => row.tool_name === 'fs_patch')
+  expect(JSON.parse(patch.output)).toMatchObject({ status: 'ok', verification_result: 'completed' })
+  const preview = rows.find((row: { tool_name: string }) => row.tool_name === 'preview_file')
+  // This PC may have neither Chrome nor Edge; the reply then still finishes.
+  if (!preview.output.includes('browser_not_found')) {
+    expect(preview.output).toContain('On a phone the page is')
+    const sent = (await desktop.events()).filter((event) => event.kind === 'pictures_sent').at(-1)
+    const look = [[1280, 800], [390, expect.any(Number)]]
+    expect(sent?.sizes).toEqual([...look, ...look])
+  }
+  await desktop.page.getByRole('button', { name: /tool calls?$/ }).click()
+  await expect(desktop.page.getByRole('button', { name: /^Looked at .*index\.html/ })).toHaveCount(2)
+  await expect(desktop.page.getByRole('button', { name: /^Wrote file .*index\.html/ })).toBeVisible()
+  await desktop.page.getByRole('button', { name: /^Edited .*index\.html/ }).click()
+  await expect(desktop.page.getByText('Changed 1 place in the file and checked.')).toBeVisible()
+  await expect(desktop.page.getByText('verification_result')).toBeHidden()
+  for (const theme of ['dark', 'light']) {
+    const toggle = desktop.page.getByRole('button', { name: `Switch to ${theme} mode`, exact: true }).last()
+    if (await toggle.isVisible()) await toggle.click()
+    await desktop.page.screenshot({ path: testInfo.outputPath(`tool-names-${theme}.png`) })
+  }
 })

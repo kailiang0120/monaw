@@ -198,6 +198,11 @@ class ToolBatchRunner:
             self._call_states[key] = kind
         elif kind in {"approval_resolved", "tool_resumed"}:
             self._call_states[key] = "running"
+            if not {"approval_required", "access_grant_required"}.intersection(self._call_states.values()):
+                # A refused call never dispatches, so nothing else would end the wait.
+                approval_settled = getattr(getattr(self.lifecycle, "durable_run", None), "approval_settled", None)
+                if callable(approval_settled):
+                    approval_settled()
         self._refresh_phase()
         self.emit(event)
 

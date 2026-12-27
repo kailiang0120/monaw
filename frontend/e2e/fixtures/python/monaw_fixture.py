@@ -32,6 +32,9 @@ def record(kind: str, **fields) -> None:
 
 
 class FixtureProvider:
+    supports_vision = True
+    looks = 0
+
     def __init__(self, provider: str):
         self.provider = provider
         self.calls = {}
@@ -126,6 +129,12 @@ class FixtureProvider:
                     call("fs_read", {"path": str(ROOT / "workspace" / "read.txt")}, "-read"),
                     call("e2e_barrier", {"name": "parallel"}, "-wait"),
                 ], finish_reason="tool_calls")
+            elif scenario == "web-page":
+                return LLMResponse(content="", tool_calls=[call("fs_write", {
+                    "path": str(ROOT / "workspace" / "site" / "index.html"),
+                    "content": '<meta name="viewport" content="width=device-width"><h1>Tea</h1>'
+                               '<div class="banner" style="width:900px;background:#175">Too wide</div>',
+                })], finish_reason="tool_calls")
             elif scenario == "interrupt":
                 return LLMResponse(content="", tool_calls=[call("fs_append", {
                     "path": str(ROOT / "workspace" / "interrupt.txt"), "content": "one change\n",
@@ -141,6 +150,19 @@ class FixtureProvider:
                     {"label": "fixture", **({"extra": "new schema"} if scenario == "mcp-schema" else {})})], finish_reason="tool_calls")
             elif scenario != "recover":
                 raise RuntimeError(f"Unknown application fixture: {scenario}")
+        if scenario == "web-page":
+            page = ROOT / "workspace" / "site" / "index.html"
+            looks = type(self).looks
+            asked = json.dumps(messages).count("nobody has looked at")
+            if looks == 1 and "width:900px" in page.read_text(encoding="utf-8"):
+                # Fix what the pictures showed; the page must then be looked at once more.
+                return LLMResponse(content="", tool_calls=[call("fs_patch", {
+                    "path": str(page), "old": "width:900px", "new": "max-width:100%"})], finish_reason="tool_calls")
+            if asked > looks:
+                type(self).looks += 1
+                return LLMResponse(content="", tool_calls=[call("preview_file", {"path": str(page)})],
+                                   finish_reason="tool_calls")
+            answer = f"Looked at the page {looks} times."
         if scenario == "interrupt" and index == 1:
             if stream_callback:
                 await stream_callback("Fixture interrupt started. ")
@@ -158,6 +180,13 @@ class FixtureProvider:
         if marker in state:
             task = json.JSONDecoder().raw_decode(state.split(marker, 1)[1])[0]
             verified = [item for item in task["recent_evidence"] if item["verified"]]
+            # A later change reopens a finished file step, which then needs its new evidence.
+            reopened = [(step, item) for step in task["steps"] if step["status"] == "pending"
+                        for item in verified[-1:] if set(item["paths"]) == set(step["targets"])]
+            if reopened:
+                return LLMResponse(content="", tool_calls=[call("task_plan", {"steps": [
+                    {"id": step["id"], "status": "done", "evidence_ids": [item["id"]]}
+                    for step, item in reopened]})], finish_reason="tool_calls")
             if verified and not task["steps"]:
                 return LLMResponse(content="", tool_calls=[call("task_plan", {"steps": [{
                     "id": f"file-{position}", "description": "Apply the requested fixture file change",

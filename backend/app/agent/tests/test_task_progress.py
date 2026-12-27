@@ -592,3 +592,14 @@ def test_durable_finalization_failure_cannot_leave_a_successful_turn(native_cont
     assert persisted_task == progress.snapshot()
     assert persisted_task["status"] == "working" and persisted_task["steps"][0]["status"] == "pending"
     assert cleared == []
+
+
+def test_marking_the_answer_done_early_does_not_fail_the_plan_update(native_context):
+    """The answer has no evidence before it is delivered, so it waits instead of failing the other outcomes."""
+    progress = TaskProgress(native_context["db"], "chat-native-file-integration", "Explain", str(native_context["root"]))
+    answer = {"id": "deliver", "description": "Explain", "criteria": "Deliver the answer", "kind": "answer"}
+    progress.update([answer])
+    task = progress.update([{"id": "deliver", "status": "done", "evidence_ids": []}])
+    assert task["steps"][0]["status"] == "pending"
+    progress.finish_answer("Here is the explanation.")
+    assert progress.data["steps"][0]["status"] == "done" and progress.data["status"] == "complete"

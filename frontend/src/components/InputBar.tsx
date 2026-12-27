@@ -658,6 +658,19 @@ export function InputBar({
                   <Icon name="stop" size={12} />
                 </button>
               )}
+              {/* A paused task can be continued, or left for the message just typed. */}
+              {runControl === 'resume' && !runBusy && !isStreaming && !inputRequest && !handoff && hasDraft && (
+                <button
+                  type="button"
+                  onClick={() => { void handleSend() }}
+                  disabled={!selectedModelAvailable || settingsSaving || disabled || uploading || recording || transcribing}
+                  className="chat-icon-btn"
+                  aria-label="Send message"
+                  title="Send message"
+                >
+                  <Icon name="arrow-up" size={15} />
+                </button>
+              )}
               {/* Keep the primary action in one place. Enter steers while work runs. */}
               {handoff ? (
                 <button type="button" onClick={() => { void confirmHandoff() }}

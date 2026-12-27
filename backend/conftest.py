@@ -114,6 +114,7 @@ TEST_GROUPS = {
         "test_file_mutation_preview.py",
         "test_file_mutation_evidence.py",
         "test_file_mutation_integration.py",
+        "test_file_edit_verification.py",
         "test_file_mutation_undo.py",
         "test_p7_process_recovery.py",
         "test_mcp_bridge.py",

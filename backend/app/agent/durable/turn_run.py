@@ -174,6 +174,13 @@ class DurableTurnRun:
         self.revision = int(updated["revision"])
         self.status = str(updated["status"])
 
+    def approval_settled(self) -> None:
+        """Return to running once no approval is open, whatever the user decided."""
+        if self.pause_requested or self.lease_lost:
+            return
+        if str(self._latest_owned()["status"]) == "waiting_approval":
+            self.begin_dispatch()
+
     def wait_for_approval(self) -> None:
         """Publish that execution is waiting on an interactive gate."""
         if self.pause_requested or self.lease_lost:

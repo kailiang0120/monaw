@@ -14,7 +14,7 @@ import threading
 import time
 import uuid
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -889,6 +889,18 @@ def _p3_legacy_text_bytes(text: str, encoding: str) -> bytes:
     return result
 
 
+def _append_text_bytes(data: bytes, text: str, encoding: str) -> bytes:
+    """The file after an append. As with a text stream, only an empty file gets a byte order mark."""
+    buffer = io.BytesIO(data)
+    buffer.seek(0, io.SEEK_END)
+    writer = io.TextIOWrapper(buffer, encoding=encoding, newline="")
+    writer.write(text)
+    writer.flush()
+    result = buffer.getvalue()
+    writer.detach()
+    return result
+
+
 def _with_newlines(text: str, newline: str) -> str:
     return text.replace("\r\n", "\n").replace("\n", newline)
 
@@ -1593,6 +1605,46 @@ def _remove_created_parents(created: list[Path]) -> None:
             return
 
 
+@dataclass(frozen=True)
+class _TextEdit:
+    """A change to part of a file, made and verified through the same path as a whole write."""
+
+    operation: str
+    tool_name: str
+    payload_args: dict[str, Any]
+    # From the current bytes (None when there is no file) to the new ones, facts for the result, or an error.
+    apply: Callable[[bytes | None], tuple[bytes, dict[str, Any], str | None]]
+
+
+def _edit_can_be_verified(path: Path) -> bool:
+    """Links and files too large for a private snapshot keep the plain, unverified edit."""
+    from app.agent.file_mutation.snapshot_store import MAX_BEFORE_FILE_BYTES
+
+    try:
+        before = _p3_metadata_state(path)
+    except (FingerprintError, OSError):
+        return False
+    return int(before.size or 0) <= MAX_BEFORE_FILE_BYTES
+
+
+def _bind_transient_grant(execution, pending: str, *, path: str, tool_name: str, payload_args: dict[str, Any]) -> None:
+    """Tie an approval to the one-time grant used to ask for it, so the approved change does not ask again."""
+    if execution is None:
+        return
+    try:
+        payload = json.loads(pending)
+    except (TypeError, json.JSONDecodeError):
+        return
+    if isinstance(payload, dict) and payload.get("status") == "pending_approval":
+        execution.bind_native_transient_grant_to_approval(
+            str(payload.get("ticket_id") or ""),
+            _p3_legacy_grant_binding(
+                execution, action=ActionType.MUTATE, path=str(_resolve_path(path)),
+                tool_name=tool_name, payload_args=payload_args,
+            ),
+        )
+
+
 @_mutation
 def file_write(
     path: str,
@@ -1605,9 +1657,30 @@ def file_write(
     _bypass_gate: bool = False,
     _expected_binding_digest: str = "",
 ) -> str:
+    return _write_file(
+        path, content, overwrite, create_parents, encoding, dry_run,
+        _bypass_gate=_bypass_gate, _expected_binding_digest=_expected_binding_digest,
+    ) or _error("operation_failed", "The file was not written.")
+
+
+def _write_file(
+    path: str,
+    content: str,
+    overwrite: bool,
+    create_parents: bool,
+    encoding: str,
+    dry_run: bool,
+    *,
+    _bypass_gate: bool = False,
+    _expected_binding_digest: str = "",
+    edit: _TextEdit | None = None,
+) -> str | None:
+    """Write a file, or apply an edit to it. None means the edit must use the plain, unverified path."""
+    tool_name = edit.tool_name if edit else "fs_write"
+    operation = edit.operation if edit else "write"
     if not path:
         return _json({"status": "error", "error": "path is required"})
-    shape_error = _validate_path_shape(path, operation="write") or _validate_encoding(content, encoding)
+    shape_error = _validate_path_shape(path, operation=operation) or _validate_encoding(content, encoding)
     if shape_error:
         return shape_error
     budget_error = _validate_write_budget(content, encoding)
@@ -1626,18 +1699,20 @@ def file_write(
         # The approval log needs only its identity, never the document body.
         payload_args.pop("content")
         payload_args["binding_digest"] = _expected_binding_digest
+    if edit is not None:
+        payload_args = edit.payload_args
     execution = _native_file_execution()
     use_preview_plan = execution is not None or dry_run
     if use_preview_plan:
         resolved = _resolve_path(path)
         action_targets = [(ActionType.MUTATE, str(resolved))]
-        description = f"Write file: {resolved}"
+        description = f"{operation.capitalize()} file: {resolved}"
         if execution is not None and not dry_run:
             eligible, gate_result = _p3_durable_eligibility(
                 execution=execution,
                 action_targets=action_targets,
                 read_paths=[resolved],
-                tool_name="fs_write",
+                tool_name=tool_name,
                 action_description=description,
                 payload_args=payload_args,
             )
@@ -1653,6 +1728,8 @@ def file_write(
                 # A session/once grant keeps the pre-P3 native path opaque so
                 # its established one-time consumption semantics stay intact.
                 use_preview_plan = False
+                if edit is not None:
+                    return None
         if use_preview_plan:
             revalidate = _revalidate_mutation_target(path)
             if revalidate:
@@ -1662,7 +1739,7 @@ def file_write(
             pending = _p3_initial_mutation_access(
                 execution=execution,
                 action_targets=action_targets,
-                tool_name="fs_write",
+                tool_name=tool_name,
                 action_description=description,
                 payload_args=payload_args,
             )
@@ -1684,8 +1761,8 @@ def file_write(
 
             read_authorized, read_result = _p3_read_access(
                 [resolved],
-                operation="write",
-                tool_name="fs_write",
+                operation=operation,
+                tool_name=tool_name,
                 action_description=description,
                 payload_args=payload_args,
                 dry_run=dry_run,
@@ -1701,12 +1778,24 @@ def file_write(
                 }:
                     execution.native_file_no_effect("operation_failed")
                 return read_result
+            current_bytes: bytes | None = None
+            edit_facts: dict[str, Any] = {}
+            if edit is not None:
+                try:
+                    current_bytes = resolved.read_bytes() if resolved.exists() else None
+                except OSError:
+                    execution.native_file_no_effect("operation_failed")
+                    return _error("file_unavailable", f"The file could not be read; it was not changed: {resolved}")
+                edited_bytes, edit_facts, edit_error = edit.apply(current_bytes)
+                if edit_error:
+                    execution.native_file_no_effect("operation_failed")
+                    return edit_error
             try:
-                after_bytes = str(content or "").encode(encoding or "utf-8")
+                after_bytes = edited_bytes if edit is not None else str(content or "").encode(encoding or "utf-8")
                 plan, before_bytes_by_path, before_fingerprint = _p3_plan_file_write(
                     path=resolved,
-                    operation="write",
-                    request={
+                    operation=operation,
+                    request={**payload_args, "path": str(resolved)} if edit is not None else {
                         "path": str(resolved),
                         "content": content,
                         "overwrite": overwrite,
@@ -1726,7 +1815,7 @@ def file_write(
                     try:
                         plan, before_bytes_by_path, before_fingerprint = _p3_plan_file_write(
                             path=resolved,
-                            operation="write",
+                            operation=operation,
                             request={
                                 "path": str(resolved), "content": content, "overwrite": overwrite,
                                 "create_parents": create_parents, "encoding": encoding or "utf-8",
@@ -1747,6 +1836,10 @@ def file_write(
                         "The native file preconditions could not be captured; no file change was made.",
                     )
 
+            if edit is not None and before_bytes_by_path.get(str(resolved)) != current_bytes:
+                execution.native_file_no_effect("operation_failed")
+                return _error("stale_precondition", "The file changed while it was being edited; nothing was written. Try again.")
+
             if _expected_binding_digest and not hmac.compare_digest(
                 plan.binding_digest, _expected_binding_digest
             ):
@@ -1761,7 +1854,7 @@ def file_write(
                 execution=execution,
                 plan=plan,
                 action_targets=action_targets,
-                tool_name="fs_write",
+                tool_name=tool_name,
                 action_description=description,
                 payload_args=payload_args,
                 bypass_gate=_bypass_gate,
@@ -1775,7 +1868,7 @@ def file_write(
                     execution.native_file_no_effect("operation_failed")
                 return _json({
                     "status": "ok",
-                    "operation": "write",
+                    "operation": operation,
                     "dry_run": True,
                     "path": str(resolved),
                     "before": before,
@@ -1803,8 +1896,8 @@ def file_write(
             if expected_before.exists and before_bytes_by_path.get(str(resolved)) == after_bytes:
                 execution.native_file_no_effect("operation_failed")
                 return _json({
-                    "status": "ok", "operation": "write", "path": str(resolved),
-                    "before": before, "after": before, "changed": False,
+                    "status": "ok", "operation": operation, "path": str(resolved),
+                    **edit_facts, "before": before, "after": before, "changed": False,
                     "preview": plan.to_preview_dict(),
                 })
 
@@ -1856,7 +1949,7 @@ def file_write(
                 execution=execution,
                 plan=snapshot_plan,
                 action_targets=action_targets,
-                tool_name="fs_write",
+                tool_name=tool_name,
                 action_description=description,
             )
             if boundary_error:
@@ -1895,8 +1988,9 @@ def file_write(
                 )
             return _json({
                 "status": "ok",
-                "operation": "write",
+                "operation": operation,
                 "path": str(resolved),
+                **edit_facts,
                 "before": before,
                 "after": _stat_payload(resolved),
                 **({"created_folders": [str(folder) for folder in created_parents]} if created_parents else {}),
@@ -1913,22 +2007,7 @@ def file_write(
             payload_args=payload_args,
         )
         if pending:
-            if execution is not None:
-                try:
-                    pending_payload = json.loads(pending)
-                except (TypeError, json.JSONDecodeError):
-                    pending_payload = {}
-                if isinstance(pending_payload, dict) and pending_payload.get("status") == "pending_approval":
-                    execution.bind_native_transient_grant_to_approval(
-                        str(pending_payload.get("ticket_id") or ""),
-                        _p3_legacy_grant_binding(
-                            execution,
-                            action=ActionType.MUTATE,
-                            path=str(_resolve_path(path)),
-                            tool_name="fs_write",
-                            payload_args=payload_args,
-                        ),
-                    )
+            _bind_transient_grant(execution, pending, path=path, tool_name="fs_write", payload_args=payload_args)
             return pending
 
     revalidate = _revalidate_mutation_target(path)
@@ -1986,6 +2065,15 @@ def file_append(
         "encoding": encoding,
         "dry_run": dry_run,
     }
+    execution = None if dry_run else _native_file_execution()
+    if execution is not None and _edit_can_be_verified(_resolve_path(path)):
+        result = _write_file(
+            path, "", True, create_parents, encoding, False, _bypass_gate=_bypass_gate,
+            edit=_TextEdit("append", "fs_append", payload_args,
+                           lambda data: (_append_text_bytes(data or b"", content, encoding or "utf-8"), {}, None)),
+        )
+        if result is not None:
+            return result
     if not _bypass_gate:
         pending = _gate_path(
             ActionType.MUTATE,
@@ -1995,6 +2083,7 @@ def file_append(
             payload_args=payload_args,
         )
         if pending:
+            _bind_transient_grant(execution, pending, path=path, tool_name="fs_append", payload_args=payload_args)
             return pending
 
     revalidate = _revalidate_mutation_target(path)
@@ -2268,6 +2357,31 @@ def file_patch(
     if budget_error:
         return budget_error
     payload_args = {"path": path, "old": old, "new": new, "count": count, "encoding": encoding, "dry_run": dry_run}
+    not_decodable = _error(
+        "encoding_mismatch",
+        f"The file is not valid '{encoding or 'utf-8'}' text. Pass its real encoding; the file was not changed.",
+    )
+    max_count = _safe_int(count, 1, minimum=1, maximum=100000)
+
+    def apply(data: bytes | None) -> tuple[bytes, dict[str, Any], str | None]:
+        if data is None:
+            return b"", {}, _json({"status": "error", "error": f"File does not exist: {_resolve_path(path)}"})
+        try:
+            updated, replaced = _patch_text_bytes(data, old, new, max_count, encoding)
+        except UnicodeDecodeError:
+            return b"", {}, not_decodable
+        if replaced == 0:
+            return b"", {}, _error("patch_text_not_found", "old text was not found")
+        return updated, {"replacements": replaced}, None
+
+    execution = None if dry_run else _native_file_execution()
+    if execution is not None and _edit_can_be_verified(_resolve_path(path)):
+        result = _write_file(
+            path, "", True, True, encoding, False, _bypass_gate=_bypass_gate,
+            edit=_TextEdit("patch", "fs_patch", payload_args, apply),
+        )
+        if result is not None:
+            return result
     if not _bypass_gate:
         pending = _gate_path(
             ActionType.MUTATE,
@@ -2277,6 +2391,7 @@ def file_patch(
             payload_args=payload_args,
         )
         if pending:
+            _bind_transient_grant(execution, pending, path=path, tool_name="fs_patch", payload_args=payload_args)
             return pending
     revalidate = _revalidate_mutation_target(path)
     if revalidate:
@@ -2287,10 +2402,6 @@ def file_patch(
     if not resolved.is_file():
         return _json({"status": "error", "error": f"Not a file: {resolved}"})
     before = _stat_payload(resolved)
-    not_decodable = _error(
-        "encoding_mismatch",
-        f"The file is not valid '{encoding or 'utf-8'}' text. Pass its real encoding; the file was not changed.",
-    )
     if dry_run:
         try:
             plan, _before_state, replacements, preview_error = _p3_dry_run_text_plan(
@@ -2320,15 +2431,11 @@ def file_patch(
             "before": before,
             "preview": plan.to_preview_dict(),
         })
-    max_count = _safe_int(count, 1, minimum=1, maximum=100000)
-    try:
-        updated, replaced = _patch_text_bytes(resolved.read_bytes(), old, new, max_count, encoding)
-    except UnicodeDecodeError:
-        return not_decodable
-    if replaced == 0:
-        return _json({"status": "error", "error": "old text was not found", "reason_code": "patch_text_not_found"})
+    updated, facts, error = apply(resolved.read_bytes())
+    if error:
+        return error
     _write_file_bytes(resolved, updated)
-    return _json({"status": "ok", "operation": "patch", "path": str(resolved), "replacements": replaced, "before": before, "after": _stat_payload(resolved)})
+    return _json({"status": "ok", "operation": "patch", "path": str(resolved), **facts, "before": before, "after": _stat_payload(resolved)})
 
 
 @_mutation

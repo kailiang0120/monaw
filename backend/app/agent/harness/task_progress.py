@@ -199,8 +199,44 @@ class TaskProgress:
                 if latest.get(path) == item["id"]
             }
             missing = {self.path_key(path) for path in step["targets"]} - verified_paths
+            if missing and self._saved_without_proof(step):
+                raise ValueError(
+                    f"{step['id']}: the last change was saved, but Monaw cannot verify it. Do not write the file again. "
+                    "Leave this outcome pending, finish the rest, and give the final answer."
+                )
             if missing:
                 raise ValueError(f"{step['id']}: file changes need durable verification for every target.")
+
+    def _saved_without_proof(self, step: dict) -> list[str]:
+        """The latest evidence IDs, if every target was changed successfully but at least one change has no proof."""
+        latest = {path: item for item in self.data["evidence"] if item.get("mutates") for path in item["paths"]}
+        changes = [latest.get(self.path_key(path)) for path in step["targets"]]
+        if not changes or any(item is None or item["status"] != "ok" for item in changes):
+            return []
+        return [] if all(item["verified"] for item in changes) else list(dict.fromkeys(item["id"] for item in changes))
+
+    def accept_unverified_changes(self) -> list[str]:
+        """Close outcomes whose files were saved but cannot be verified; return every file still in that state.
+
+        Some files cannot be verified, such as links and very large ones. The work is done, so
+        the answer must reach the user, who is told what was not verified.
+        """
+        files, changed = [], False
+        for step in self.data["steps"]:
+            if step["kind"] != "file_change" or step["status"] not in {"pending", "done"}:
+                continue
+            evidence_ids = self._saved_without_proof(step)
+            if not evidence_ids:
+                continue
+            files += step["targets"]
+            if step["status"] == "pending":
+                step.update(status="done", evidence_ids=evidence_ids, reason="Saved, but not verified by Monaw.")
+                changed = True
+        if changed:
+            if all(step["status"] == "done" for step in self.data["steps"]) and self.data["status"] == "working":
+                self.data["status"] = "complete"
+            self._save()
+        return list(dict.fromkeys(files))
 
     def update(
         self,
@@ -264,7 +300,13 @@ class TaskProgress:
                 if step["kind"] == "answer" and step["targets"]:
                     raise ValueError(f"{identity}: answer-only outcomes cannot claim file targets.")
                 if step["status"] == "done":
-                    self._check_done(step)
+                    try:
+                        self._check_done(step)
+                    except ValueError:
+                        if step["kind"] != "answer":
+                            raise
+                        # The answer is not delivered yet; saving it completes this outcome.
+                        step.update(status="pending", evidence_ids=[], reason="Completes when the final answer is saved.")
                 merged[identity] = step
             if not merged or len(merged) > 32:
                 raise ValueError("A task needs between 1 and 32 outcomes.")
