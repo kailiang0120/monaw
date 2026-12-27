@@ -9,6 +9,7 @@ import { execFileSync } from 'node:child_process'
 import { randomInt } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
+const { QUIT_DONE } = require('../electron/final-exit.cjs') as { QUIT_DONE: string }
 const frontend = resolve(import.meta.dirname, '..')
 const temporaryRoot = realpathSync.native(tmpdir())
 // Playwright forces colour in workers; without --color never uv wraps these paths in escape codes.
@@ -60,6 +61,7 @@ export class Desktop {
   errors: string[] = []
   consoleErrors: string[] = []
   mainOutput = ''
+  private quitDone = false
   readonly venv = venv
   constructor(readonly root: string, readonly port: number) {}
 
@@ -85,7 +87,11 @@ export class Desktop {
       cwd: frontend, env, timeout: 45_000, chromiumSandbox: true,
     })
     this.appProcess = this.app.process()
-    const capture = (chunk: Buffer) => { this.mainOutput = (this.mainOutput + chunk.toString()).slice(-20_000) }
+    this.quitDone = false
+    const capture = (chunk: Buffer) => {
+      this.mainOutput = (this.mainOutput + chunk.toString()).slice(-20_000)
+      if (chunk.includes(QUIT_DONE)) this.quitDone = true
+    }
     this.app.process().stdout?.on('data', capture)
     this.app.process().stderr?.on('data', capture)
     this.page = await this.app.firstWindow()
@@ -140,7 +146,10 @@ export class Desktop {
         // The OS process handle survives Playwright's channel disposal. Allow
         // Windows process-tree cleanup time, then require a clean actual exit.
         await expect.poll(() => !running(), { timeout: 30_000 }).toBe(true)
-        expect(child!.exitCode).toBe(0)
+        // On Windows Monaw ends its own process, which always reports 1 (electron/final-exit.cjs).
+        // The line it logs first tells that from a crash.
+        expect(child!.exitCode).toBe(process.platform === 'win32' ? 1 : 0)
+        if (process.platform === 'win32') await expect.poll(() => this.quitDone).toBe(true)
       } catch (error) {
         if (running() && process.platform === 'win32') {
           try {

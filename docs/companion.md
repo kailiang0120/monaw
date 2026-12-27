@@ -71,6 +71,7 @@ The mascot remains within a display's usable area when opening or collapsing its
 ## Development and validation
 
 - `frontend/electron/companion.cjs` owns the window, tray, display selection, capture, and validated IPC handlers.
+- `frontend/electron/final-exit.cjs` saves page data and ends the process after the last quit step, because Electron's timers sometimes stopped at that point and left Monaw in the background. It works without timers, and app events after `will-quit`, such as `quit`, do not run on Windows.
 - `frontend/electron/close-behavior.cjs` decides what closing the full window does, and `genie.ts` draws the opening and closing motion.
 - `frontend/src/features/companion/Companion.tsx` owns the compact chat and unsent snapshot preview; `snapshotPicture.ts` makes the picture that is sent. `backend/app/agent/image_budget.py` limits every image again before a model request. It uses the existing authenticated uploads, chat stream, and Stop APIs.
 - The preload exposes fixed companion operations. IPC validates both renderer identity and the companion window for capture operations. No filesystem paths, arbitrary capture options, or continuous capture streams are exposed.

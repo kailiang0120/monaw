@@ -4,6 +4,7 @@ installStdioErrorHandlers()
 const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification, screen, desktopCapturer, Tray, Menu } = require('electron')
 const { createCompanion } = require('./companion.cjs')
 const { createCloseBehavior } = require('./close-behavior.cjs')
+const { endAfterSaving } = require('./final-exit.cjs')
 const path = require('path')
 const os = require('os')
 const { spawn } = require('child_process')
@@ -640,6 +641,8 @@ app.on('before-quit', () => {
   companion?.dispose()
   killBackend()
 })
+
+endAfterSaving({ app, getSession: () => session.defaultSession })
 
 let store = null
 function readLegacyStoreData() {
