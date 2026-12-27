@@ -39,7 +39,7 @@ Auto Review cannot grant private-path/app access or override hard blocks. The co
 
 In Full Access, Monaw should make routine choices within the task you delegated and continue without an extra chat confirmation. The configured assistant name in Settings, **Monaw** by default, also applies to assistant profiles and proposed mailbox names. A specific alias you request for one account stays local to that account.
 
-If Monaw needs a fact or decision that only you can provide, **Needs your input** keeps the task open. Reply in the composer to continue the same run. For sign-in or verification, complete the private step in Chrome and choose **Done in Chrome**. Keep passwords and codes out of chat. Monaw can then inspect the page again.
+If Monaw needs a fact or decision that only you can provide, **Needs your input** appears above the message box and keeps the task open. Reply there to continue the same run. For sign-in or verification, complete the private step in Chrome and choose **Done in Chrome**. Keep passwords and codes out of chat. Monaw can then inspect the page again.
 
 These replies supply information. They cannot approve tools, grant access to a folder or remove a policy restriction. The usual Pause, Stop and run time limits still apply. Scheduled and other unattended tasks cannot open an interactive question.
 
@@ -220,8 +220,8 @@ a command that ran to its own non-zero exit, is a failed step and needs no revie
 file identity and fingerprints. It does not repair a file or override a denied
 permission.
 
-File Undo is offered only for supported, verified ordinary-file writes,
-deletes, and same-volume `fs_move` operations with a valid private snapshot and
+File Undo is offered only for supported, verified ordinary-file writes and
+edits, deletes, and same-volume `fs_move` operations with a valid private snapshot and
 no conflicting later change. The separate `fs_rename` tool is opaque and does
 not have Undo. Undo rechecks current READ and MUTATE permissions, including
 when its confirmed inverse removes a file created by the original operation. Folder

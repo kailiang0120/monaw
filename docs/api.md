@@ -46,6 +46,7 @@ unauthenticated runtime endpoint.
 | `GET` | `/api/connectors/providers` | `settings:read` | `dict` |
 | `GET` | `/api/conversations` | `agent:run` | `list` |
 | `POST` | `/api/conversations` | `agent:run` | `ConversationOut` |
+| `POST` | `/api/conversations/workspace-files` | `agent:run` | `WorkspaceFiles` |
 | `POST` | `/api/conversations/workspace-validation` | `agent:run` | `ConversationWorkspace` |
 | `DELETE` | `/api/conversations/{conv_id}` | `agent:run` | `OkResponse` |
 | `PATCH` | `/api/conversations/{conv_id}` | `agent:run` | `ConversationOut` |
@@ -65,6 +66,7 @@ unauthenticated runtime endpoint.
 | `POST` | `/api/file-mutations/{operation_or_mutation_id}/undo` | `files:mutate` | `stream/file/none` |
 | `POST` | `/api/file-mutations/{operation_or_mutation_id}/undo-preview` | `files:mutate` | `stream/file/none` |
 | `GET` | `/api/files/{attachment_id}` | `files:read` | `stream/file/none` |
+| `GET` | `/api/files/{attachment_id}/location` | `files:locate` | `stream/file/none` |
 | `GET` | `/api/files/{attachment_id}/preview` | `files:read` | `stream/file/none` |
 | `GET` | `/api/memories` | `agent:run` | `list` |
 | `POST` | `/api/memories` | `agent:run` | `MemoryOut` |

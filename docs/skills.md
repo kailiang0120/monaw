@@ -13,6 +13,36 @@ A portable skill contains a UTF-8 `SKILL.md` with YAML `name` and `description` 
 
 Installation previews use a snapshot of the source and expire after 15 minutes. Existing and built-in skill names cannot be overwritten. Imported packages are treated as instruction skills: installation does not run their scripts, load `tools.py` as a native Monaw module, grant their `allowed-tools` requests, or install external dependencies. File access and script execution continue through Monaw's normal permissions.
 
+## Use a skill in chat
+
+Type `/` anywhere in a message to list the enabled skills: the ones you imported or created first, then Monaw's browser use, computer use, and skill creator. Its other built-in skills, such as files and web search, are not listed because Monaw uses them by itself. Type part of a name to filter, and choose with the pointer or the arrow keys and Enter or Tab. The skill becomes a removable chip; whatever you already typed stays as it is, and you can keep writing before you send. You can combine several skills and connected apps.
+
+Choosing a skill tells Monaw to use it for this message. It does not add permissions.
+
+You do not have to choose. Monaw sees the name and description of each skill you added, and looks for a fitting one before it starts a task. It loads the full instructions with its `skill_search` tool only when the skill is needed, so many installed skills do not fill every request. A clear description that says when to use the skill helps Monaw find it. The instructions of Monaw's built-in skills are always loaded.
+
+If a skill you turned off would fit the task, Monaw may mention it once at the end. It cannot turn a skill on.
+
+Skills need the full tools. A local model set to essential tools or chat only cannot use them. Turn skills on and off under **Settings → Tools → Skills**.
+
+## Visual results
+
+When Monaw makes a web page or a PowerPoint deck, it looks at the result before it finishes, fixes visible problems, and looks again. If it could not look, it is asked to tell you so.
+
+It uses the `preview_file` tool, which shows:
+
+- **Web pages** in a separate, hidden Chrome or Edge with an empty profile, at desktop and phone size. It also reports script errors, missing files, and sideways scrolling. The page can load only files from its own folder that Monaw may read, and it has no internet access, so fonts or images from other sites are missing in the preview.
+- **PowerPoint decks** through a copy opened in the installed PowerPoint, up to 18 slides.
+- **Pictures**, made smaller to save tokens.
+
+The pictures go to the model you selected, like other screenshots, and stay in the browser screenshots folder with them. A design skill you added, such as one for your house style, still helps: Monaw loads it when it fits. The reasoning effort in the chat composer matters too; the lowest level gives quick, simpler results.
+
+## Mention a project file
+
+Type `@` anywhere in a message to list the files and folders of the conversation's working folder, and keep typing to filter by name or path. Choosing one writes its path into the message, for example `@docs/api.md`. Only the path is added: Monaw opens the file with its normal tools and permissions when it needs to. A model that can only chat cannot open it, so attach the file instead.
+
+The list leaves out dependency, cache and version-control folders, files that usually hold credentials, and links to other places. In a very large folder it says when not every file is listed.
+
 ## Plugins from other products
 
 OpenAI/Codex and Claude plugins may bundle portable skills alongside MCP connections, hooks, agents, commands, authentication requirements, and host-specific features. Monaw can import the SKILL.md folders from a public source repository or downloaded archive. This imports the skills, not the complete store plugin.

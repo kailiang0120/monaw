@@ -111,8 +111,8 @@ Speech-to-text sends the audio to OpenAI or Google with the API key saved in Set
 
 | Provider | Model |
 | --- | --- |
-| OpenAI | `gpt-4o-mini-transcribe` |
-| Google | `gemini-2.5-flash` |
+| OpenAI | `gpt-transcribe` |
+| Google | `gemini-3.5-flash-lite` |
 
 Settings -> Model -> Voice input chooses the provider. Automatic, the default, uses the chat model's provider when its key is saved, then OpenAI, then Google. The desktop microphone uploads 16 kHz mono WAV; Telegram voice notes are sent in their own OGG format.
 

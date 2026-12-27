@@ -6,7 +6,7 @@ For first-time setup, use [Windows source setup and startup](source-setup.md). I
 
 ## Tech Stack
 
-- Frontend: Electron, React, Vite, TypeScript, Tailwind CSS.
+- Frontend: Electron, React, Vite, TypeScript, [Living Ink](https://living-ink.kailiang.dev/) for styles, icons and motion.
 - Backend: FastAPI, Uvicorn, Pydantic.
 - Python environment and dependencies: `uv`, `pyproject.toml`, and `uv.lock`.
 - LLM providers: OpenAI SDK with an API key or a Sign in with ChatGPT token (`app/agent/chatgpt_account.py`), and Google GenAI SDK.
@@ -257,9 +257,33 @@ their brand or name.
 The chat picker becomes a brain icon when its composer is at most 720px wide.
 Its menu and tooltip retain the full model and connection names.
 
-The catalog includes GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra and the Gemini 4
-Neon, Hydrogen, Carbon and Argon models. Existing default selections remain
-unchanged. Model IDs and reasoning levels follow the
+The OpenAI API offers four fixed choices. Their IDs are Monaw's own;
+`requested_model()` turns them into the name a request sends, so a new release
+changes only `OPENAI_LATEST` in `model_registry.py`:
+
+| Choice | Saved ID | Sent now |
+| --- | --- | --- |
+| Sol | `gpt-sol-latest` | `gpt-6.2-sol` |
+| Terra | `gpt-terra-latest` | `gpt-6.1-terra` |
+| Luna (default) | `gpt-luna-latest` | `gpt-6-luna` |
+| Astra | `gpt-astra-latest` | `gpt-6.3-astra` |
+
+A signed-in ChatGPT account offers every chat model that account lists, saved by
+version. Models for images, audio, search and embeddings are left out, and so is a
+dated copy of a model that is also listed. Google offers Gemini Helium, 4 Neon, 4
+Carbon, 4 Hydrogen, 4 Argon and 3.5 Flash-Lite. Google ended `gemini-4-argon` on 15 December
+2026 and answers it with Carbon, so Monaw sends `gemini-4-carbon` and labels the choice "now Carbon".
+
+Other known models, such as GPT-6.1 Sol or GPT-6.2 Astra, are not offered as new
+choices for the API. A chat, schedule or default that already uses one keeps it, and any
+name can be added under Settings > Connections > Extra models. A version added
+there stays on that version.
+
+From GPT-6.2 on, OpenAI reads top-level `instructions` after the conversation
+and never caches them. For those models the fixed prompt is therefore the first
+developer message, and `instructions` carries only the current task state.
+
+Model IDs and reasoning levels follow the
 [OpenAI model catalog](https://developers.openai.com/api/docs/models) and
 [Google's Gemini model documentation](https://aistudio.google.com/docs/latest-model).
 Gemini 4 uses `google-genai` 2.34.0 and preserves thought signatures across turns.
@@ -301,7 +325,7 @@ Default backend settings:
 
 ```text
 provider: openai
-model: gpt-6-luna
+model: gpt-luna-latest
 reasoning_effort: medium
 ```
 
@@ -333,6 +357,22 @@ period. Workers that remain active are tracked until they actually finish; furth
 actions in that conversation or on conflicting resources are blocked across cached
 runtimes. Python threads cannot be forcibly killed, so an interrupted action may
 still finish and must be verified before retrying.
+
+When a turn is about to finish, `harness/visual_check.py` checks whether an HTML page or
+PPTX deck that the turn made or changed was looked at since its last change, with
+`preview_file`, a browser screenshot, or a desktop screenshot. If not, the model is asked
+to look first, at most twice per turn. A failed preview counts as looked at, because its
+result tells the model to say so. Pages next to a `package.json` are left out: they need
+their dev server. The check does not run without the full tools.
+
+`fs_write`, `fs_patch`, and `fs_append` share one snapshot-backed path in `file_ops.py`,
+so an edit counts as proof for a `task_plan` file outcome just like a full write. A file
+that cannot be snapshotted (a link, or more than 4 MiB) is edited without proof. When the
+turn finishes, `TaskProgress.accept_unverified_changes` closes such an outcome and the
+answer names the files that were not verified. If outcomes are still open after one repair
+request, the turn pauses, and the model's last answer is shown together with the reason.
+An `answer` outcome that the model marks done early stays pending without an error, because
+saving the final answer completes it.
 
 Unexpected harness failures checkpoint the user request, accepted steering,
 partial response, and tool ledger. A subsequent turn restores bounded evidence

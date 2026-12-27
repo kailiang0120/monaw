@@ -161,9 +161,10 @@ action that could repeat them. A file operation can be verified only while its
 private evidence is valid and the current file still matches the expected
 identity and fingerprint.
 
-Undo is limited to verified native operations on ordinary files: creating or
-overwriting a file, deleting a file, or moving a file on the same volume with
-`fs_move`. It is not a general file restore. Copy, the separate `fs_rename`
+Undo is limited to verified native operations on ordinary files: creating,
+overwriting, editing (`fs_patch`), or adding to (`fs_append`) a file, deleting a
+file, or moving a file on the same volume with `fs_move`. An edit of a file larger
+than 4 MiB or of a linked file is saved without verification or Undo. It is not a general file restore. Copy, the separate `fs_rename`
 tool, folders and folder trees, links, cross-volume moves, shell commands,
 browser actions, MCP calls, and unsupported metadata changes do not have Undo
 through the current API. Undo checks the current read/write/delete permissions

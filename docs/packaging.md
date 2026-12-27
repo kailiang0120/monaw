@@ -46,15 +46,14 @@ release until its matching files have been attached and checked. Draft releases
 and prereleases are not the stable update feed. Existing v1.0 installs need one
 manual upgrade to an updater-enabled version.
 
-### v1.3 beta 1
+### v1.3.0
 
-The desktop and diagnostics display `1.3.0-beta.1`. The Python project uses
-the equivalent PEP 440 version `1.3.0b1`. The browser extension has its own
-version and has not changed. Publish the three matching Windows files plus
-`SHA256SUMS-1.3.0-beta.1.txt` under the **prerelease** tag
-`v1.3.0-beta.1`. Keep the latest stable release on v1.2.2. Before a future
-stable build, switch the Electron publisher's `releaseType` back to `release`.
-See the [beta notes](v1.3.0-beta.1-release-notes.md) for installation and rollback.
+`1.3.0` is the version in `frontend/package.json`, `backend/pyproject.toml`, `backend/uv.lock` and
+`backend/app/__init__.py`; the browser extension has its own version. The Electron publisher's
+`releaseType` is `release` again. Publish the three matching Windows files plus
+`SHA256SUMS-1.3.0.txt` under the tag `v1.3.0`, as a normal release: the stable updater of installed
+v1.2 apps then offers it. A prerelease needs `releaseType` set to `prerelease` and a version such as
+`1.4.0-beta.1`, which the Python project writes as `1.4.0b1`.
 
 The current builds have no Windows code-signing certificate or configured
 publisher identity. A checksum detects corruption but does not authenticate the
