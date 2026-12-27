@@ -3,6 +3,7 @@ installStdioErrorHandlers()
 
 const { app, BrowserWindow, ipcMain, dialog, session, shell, nativeTheme, safeStorage, clipboard, Notification, screen, desktopCapturer, Tray, Menu } = require('electron')
 const { createCompanion } = require('./companion.cjs')
+const { createCloseBehavior } = require('./close-behavior.cjs')
 const path = require('path')
 const os = require('os')
 const { spawn } = require('child_process')
@@ -49,6 +50,7 @@ const APP_THEME_COLORS = {
 const WINDOW_ACTIONS = new Set(['minimize', 'toggle-maximize', 'close'])
 
 let companion = null
+let closeBehavior = null
 let companionHandoff = ''
 let mainWindow = null
 let backendProcess = null
@@ -530,9 +532,7 @@ function createWindow() {
   const sendMaximized = () => mainWindow?.webContents.send('window:maximized', mainWindow.isMaximized())
   mainWindow.on('maximize', sendMaximized)
   mainWindow.on('unmaximize', sendMaximized)
-  mainWindow.on('close', event => {
-    if (companion?.enabled() && !appQuitting) { event.preventDefault(); mainWindow.hide() }
-  })
+  mainWindow.on('close', event => closeBehavior.onClose(event, mainWindow))
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
@@ -559,6 +559,14 @@ app.whenReady().then(async () => {
   }
   if (!currentBackendLaunch().frozen) backendUvCommand = await pickBackendUv()
   spawnBackend()
+  closeBehavior = createCloseBehavior({
+    store: await getStore().catch((err) => {
+      console.error('[main] Window settings are unavailable:', err.message)
+      return null
+    }),
+    ipcMain, assertTrusted: assertTrustedIpcSender, mainWindow: () => mainWindow,
+    trayInUse: () => Boolean(companion?.enabled()), quitting: () => appQuitting, quit: () => app.quit(),
+  })
   createWindow()
 
   ipcMain.handle('companion:take-handoff', event => {

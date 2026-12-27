@@ -222,11 +222,19 @@ export function subscribeThemeSync(handlers: {
       handlers.onInk?.(nextInk)
     }
   }
+  // Storage events reach other windows only. This one covers Settings and the sidebar switch in the same window.
+  const onThemeChange = () => {
+    const stored = document.documentElement.dataset.theme
+    const pref: ThemePreference = stored === 'light' || stored === 'dark' ? stored : 'system'
+    handlers.onTheme?.(pref, resolveTheme(pref))
+  }
   media?.addEventListener?.('change', onMediaChange)
   window.addEventListener('storage', onStorage)
+  document.addEventListener('themechange', onThemeChange)
   return () => {
     media?.removeEventListener?.('change', onMediaChange)
     window.removeEventListener('storage', onStorage)
+    document.removeEventListener('themechange', onThemeChange)
   }
 }
 

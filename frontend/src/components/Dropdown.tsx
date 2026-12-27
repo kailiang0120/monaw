@@ -10,6 +10,7 @@ export interface DropdownOption<T extends string> {
   meta?: string
   searchText?: string
   dotClassName?: string
+  icon?: ReactNode
   group?: string
   disabled?: boolean
   alwaysVisible?: boolean
@@ -284,6 +285,7 @@ export function Dropdown<T extends string>({
                     className="st-menu-item"
                   >
                     <span className="ui-flex ui-min-w-0 ui-center ui-gap-2">
+                      {option.icon}
                       {option.dotClassName && <span className={option.dotClassName} aria-hidden="true" />}
                       <span className="ui-truncate">{option.label}</span>
                     </span>

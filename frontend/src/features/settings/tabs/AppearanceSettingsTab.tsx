@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Dropdown } from '../../../components/Dropdown'
 import { PageHeader, SegmentedControl, SettingRow, SettingsCard } from '../../../components/ui/Panel'
 import {
   INK_PALETTES,
@@ -11,6 +12,7 @@ import {
   type ThemePreference,
 } from '../../../lib/theme'
 import { PAGE_COPY } from '../settingsCopy'
+import { CloseBehaviorSetting } from '../CloseBehaviorSetting'
 
 const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = [
   { value: 'light', label: 'Light' },
@@ -18,9 +20,14 @@ const THEME_OPTIONS: ReadonlyArray<{ value: ThemePreference; label: string }> = 
   { value: 'system', label: 'System' },
 ]
 
+const inkDrop = (id: InkId) => <span className="ink-drop appearance-ink-drop" data-ink={id} aria-hidden="true" />
+
+const INK_OPTIONS = INK_PALETTES.map(({ id, label }) => ({ value: id, label, icon: inkDrop(id) }))
+
 export function AppearanceSettingsTab() {
   const [themePref, setThemePref] = useState<ThemePreference>(() => readThemePreference())
   const [ink, setInk] = useState<InkId>(() => readInk())
+  const inkTriggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => subscribeThemeSync({
     onTheme: (nextPref) => setThemePref(nextPref),
@@ -34,9 +41,9 @@ export function AppearanceSettingsTab() {
     applyTheme(next, { persist: true })
   }
 
-  const handleInkChange = (next: InkId, originEl: Element | null) => {
+  const handleInkChange = (next: InkId) => {
     setInk(next)
-    applyInk(next, { originEl, persist: true, animate: true })
+    applyInk(next, { originEl: inkTriggerRef.current, persist: true, animate: true })
   }
 
   return (
@@ -54,44 +61,19 @@ export function AppearanceSettingsTab() {
               />
             </div>
           </SettingRow>
+          <SettingRow label="Ink palette" description={`${selectedPalette.note}.`} statusDescription>
+            <Dropdown<InkId>
+              ariaLabel="Ink palette"
+              value={ink}
+              options={INK_OPTIONS}
+              onChange={handleInkChange}
+              icon={inkDrop(ink)}
+              align="right"
+              buttonRef={inkTriggerRef}
+            />
+          </SettingRow>
         </SettingsCard>
-
-        <SettingsCard
-          title="Ink palette"
-          description="Monaw is the default. Choose any Living Ink palette to restyle surfaces, ink, and highlights."
-        >
-          <div className="st-row-stacked">
-            <div
-              className="inks appearance-inks"
-              role="radiogroup"
-              aria-label="Ink palette"
-            >
-              {INK_PALETTES.map((palette) => {
-                const checked = ink === palette.id
-                return (
-                  <label key={palette.id} className="ink-choice">
-                    <input
-                      type="radio"
-                      name="monaw-ink"
-                      value={palette.id}
-                      checked={checked}
-                      className="visually-hidden"
-                      onChange={(event) => {
-                        const drop = event.currentTarget.parentElement?.querySelector('.ink-drop') ?? null
-                        handleInkChange(palette.id, drop)
-                      }}
-                    />
-                    <span className="ink-drop" data-ink={palette.id} aria-hidden="true" />
-                    <span>{palette.label}</span>
-                  </label>
-                )
-              })}
-            </div>
-            <p className="appearance-ink-note" role="status">
-              <strong>{selectedPalette.label}:</strong> {selectedPalette.note}
-            </p>
-          </div>
-        </SettingsCard>
+        <CloseBehaviorSetting />
       </div>
     </>
   )

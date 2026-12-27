@@ -13,6 +13,8 @@ declare global {
     progress?: number
     error?: string
   }
+  /** What closing the main window does. "auto" quits, or hides to the tray once the mascot was used. */
+  type CloseBehavior = 'auto' | 'ask' | 'minimize' | 'quit'
   interface Window {
     electronAPI?: {
       isCompanion?: boolean
@@ -49,6 +51,12 @@ declare global {
       openAttachment?: (id: string, conversationId?: string) => Promise<string>
       writeClipboardText?: (text: string) => Promise<void>
       windowControl?: (action: 'minimize' | 'toggle-maximize' | 'close') => Promise<boolean>
+      getCloseBehavior?: () => Promise<CloseBehavior>
+      setCloseBehavior?: (value: CloseBehavior) => Promise<CloseBehavior>
+      /** The main window was closed while Settings says to ask. Returns a function that stops listening. */
+      onCloseRequested?: (listener: () => void) => () => void
+      /** "shown" says the question is on screen; the other answers settle it. */
+      answerClose?: (answer: 'shown' | 'cancel' | 'minimize' | 'quit', remember: boolean) => Promise<void>
       isWindowMaximized?: () => Promise<boolean>
       /** Returns a function that stops listening. */
       onWindowMaximized?: (listener: (maximized: boolean) => void) => () => void

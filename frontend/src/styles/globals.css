@@ -1126,13 +1126,10 @@ button.context-usage-ring:focus-visible {
 }
 
 /* ----------------------------------------------------------- appearance --- */
-.appearance-inks {
-  margin-top: var(--space-2);
-}
-.appearance-ink-note {
-  margin-top: var(--space-2);
-  font-size: var(--text-s);
-  color: var(--ink-2);
+.appearance-ink-drop {
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
 }
 
 /* Theme switch inside Appearance tab */
@@ -1150,14 +1147,6 @@ button.context-usage-ring:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-/* Living Ink color swatch button states inside Settings */
-.ink-choice {
-  padding: var(--space-1) 0;
-}
-.ink-choice:has(input:checked) {
-  color: var(--ink);
 }
 
 @media (max-width: 40rem) {

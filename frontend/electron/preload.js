@@ -11,6 +11,8 @@ const backendBaseUrl = /^http:\/\/(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(
 const credentialIds = new Set(['openai', 'google', 'tavily', 'keenable', 'telegramBot'])
 const localCredentialId = /^local:[a-z0-9]{1,32}$/
 const windowActions = new Set(['minimize', 'toggle-maximize', 'close'])
+const closeBehaviors = new Set(['auto', 'ask', 'minimize', 'quit'])
+const closeAnswers = new Set(['shown', 'cancel', 'minimize', 'quit'])
 
 function windowAction(value) {
   if (typeof value !== 'string' || !windowActions.has(value)) {
@@ -123,6 +125,21 @@ const electronAPI = Object.freeze({
   openAttachment: (id, conversationId = '') => ipcRenderer.invoke('files:open',
     safeString(id, 'file id', 128), optionalString(conversationId, 'conversation id', 128)),
   windowControl: (action) => ipcRenderer.invoke('window:control', windowAction(action)),
+  getCloseBehavior: () => ipcRenderer.invoke('window:get-close-behavior'),
+  setCloseBehavior: (value) => {
+    if (!closeBehaviors.has(value)) throw new TypeError('Invalid close behavior')
+    return ipcRenderer.invoke('window:set-close-behavior', value)
+  },
+  onCloseRequested: (listener) => {
+    if (typeof listener !== 'function') throw new TypeError('Invalid close listener')
+    const handler = () => listener()
+    ipcRenderer.on('window:close-requested', handler)
+    return () => ipcRenderer.removeListener('window:close-requested', handler)
+  },
+  answerClose: (answer, remember) => {
+    if (!closeAnswers.has(answer)) throw new TypeError('Invalid close answer')
+    return ipcRenderer.invoke('window:answer-close', answer, Boolean(remember))
+  },
   isWindowMaximized: () => ipcRenderer.invoke('window:is-maximized'),
   onWindowMaximized,
   clearAppCache: () => ipcRenderer.invoke('storage:clear-app-cache'),

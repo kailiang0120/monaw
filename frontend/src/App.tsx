@@ -35,6 +35,7 @@ import {
   updateScheduledTask,
 } from './lib/api/scheduledTasks'
 import { fetchSettings, updateSettings } from './lib/api/settings'
+import { CloseWindowDialog } from './components/CloseWindowDialog'
 import { selectModel } from './lib/modelSelection'
 import { useModelCatalogState, refreshModelCatalog } from './hooks/useModelCatalog'
 import type { SettingsPageId } from './features/settings/settingsCopy'
@@ -719,6 +720,7 @@ export default function App() {
         <StartupScreen key={startupAttempt} status={startupStatus} progress={startupProgress}
           onRetry={() => setStartupAttempt((attempt) => attempt + 1)}
           onContinue={() => setStartupDismissed(true)} />
+        <CloseWindowDialog />
       </div>
     )
   }
@@ -935,6 +937,7 @@ export default function App() {
           />
         </Suspense>
       )}
+      <CloseWindowDialog />
     </div>
   )
 }
