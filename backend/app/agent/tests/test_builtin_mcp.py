@@ -28,7 +28,8 @@ def _runtime(settings_data: AgentSettings):
 def test_browser_server_ships_as_a_builtin_served_by_the_extension(monkeypatch):
     import sys
 
-    monkeypatch.delenv(builtin.DISABLE_ENV, raising=False)
+    for name in (builtin.DISABLE_ENV, "MONAW_HOME", "AGENT_HOME", "AGENT_RUNTIME_DIR"):
+        monkeypatch.delenv(name, raising=False)
     settings_data = AgentSettings()
     settings_data.browser.extension_port = 8500
 

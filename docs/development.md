@@ -415,6 +415,8 @@ See `docs\sandboxing.md` for backend behavior and limitations.
 
 Electron's source launch uses `--no-dev`, which can remove pytest and other development-only packages from the shared backend environment. Run `uv sync --locked` in `backend` before invoking development tools directly. The repository's backend test script prepares its required test environment.
 
+Backend tests always run in a temporary Monaw folder that `backend/conftest.py` sets before the app is imported, so they never read or change your own settings, chats, or skills.
+
 Run the complete local verification workflow from the repository root:
 
 ```powershell

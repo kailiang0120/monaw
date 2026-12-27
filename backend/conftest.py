@@ -1,7 +1,18 @@
+import atexit
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 import pytest
+
+# Tests must never touch the developer's own Monaw. The app reads these when it is first
+# imported, so they are set here, before any test module loads.
+_TEST_HOME = Path(tempfile.mkdtemp(prefix="monaw-tests-")).resolve()
+os.environ["MONAW_HOME"] = str(_TEST_HOME)
+os.environ["AGENT_RUNTIME_DIR"] = str(_TEST_HOME / "runtime")
+os.environ["AGENT_WORKSPACE_DIR"] = str(_TEST_HOME / "workspace")
+atexit.register(shutil.rmtree, _TEST_HOME, ignore_errors=True)
 
 os.environ.setdefault("MONAW_CONTROL_SECRET", "test-control-secret-that-is-at-least-32-characters")
 # Never launch the built-in Chrome DevTools MCP server through npx from tests.
@@ -198,6 +209,15 @@ def isolate_browser_extension(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(extension_common, "installed_extension_dir", lambda: tmp_path / "browser-extension")
     monkeypatch.setattr(extension_common, "status_file", lambda: tmp_path / "browser-extension-status.json")
     yield
+
+
+@pytest.fixture(autouse=True)
+def isolate_settings():
+    """Start every test from default settings, not from what an earlier test saved."""
+    from app.agent.runtime_paths import RUNTIME_DIR
+
+    assert RUNTIME_DIR.is_relative_to(_TEST_HOME), "Tests must not use the developer's own Monaw folder"
+    (RUNTIME_DIR / "settings.json").unlink(missing_ok=True)
 
 
 @pytest.fixture(autouse=True)

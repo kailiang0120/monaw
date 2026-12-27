@@ -1016,7 +1016,7 @@ def test_automatic_features_stay_off_the_cloud_with_a_local_chat_model(choice):
 
 
 @pytest.fixture
-def agent(monkeypatch):
+def agent(monkeypatch, tmp_path):
     """The real instructions and tools for one local model, with permission to change files."""
     runtimes = []
 
@@ -1027,6 +1027,10 @@ def agent(monkeypatch):
             provider="local:a", model_name=MODEL, local_services=[service(server, options={MODEL: {"tool_mode": mode}})],
         )
         monkeypatch.setattr(base_settings, "local_api_keys", {})
+        # The permission check reads the saved file. Without this, tools here would wait for an approval forever.
+        saved.permissions.mode = "full_access"
+        saved.permissions.path_rules = [settings_store.PathRule(path=str(tmp_path), read=True, write=True)]
+        settings_store.save_agent_settings(saved)
         runtimes.append(AgentRuntime(settings_store.build_runtime_namespace(base_settings, saved)))
         asyncio.run(runtimes[-1].llm_client.prepare())
         return runtimes[-1]
