@@ -359,15 +359,16 @@ def test_model_options_endpoint_returns_backend_model_catalog():
     providers = {item["id"]: item for item in payload["providers"]}
     assert providers["openai"]["label"] == "OpenAI API"
     assert providers["openai"]["models"] == [
-        "gpt-6-luna", "gpt-6.1-sol", "gpt-6-astra",
-        "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra",
+        "gpt-sol-latest", "gpt-terra-latest", "gpt-luna-latest", "gpt-astra-latest",
+    ]
+    assert [providers["openai"]["labels"][model] for model in providers["openai"]["models"]] == [
+        "Sol (GPT-6.2)", "Terra (GPT-6.1)", "Luna (GPT-6)", "Astra (GPT-6.3)",
     ]
     assert providers["codex"]["label"] == "OpenAI account"
-    assert providers["codex"]["models"] == providers["openai"]["models"]
+    assert providers["codex"]["models"] == ["gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"]
     assert providers["gemini"]["label"] == "Google"
     assert providers["gemini"]["models"] == [
-        "gemini-pro-latest", "gemini-flash-latest", "gemini-flash-lite-latest",
-        "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon",
+        "gemini-helium", "gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-argon", "gemini-3.5-flash-lite",
     ]
     assert "deepseek" not in providers
     assert "vision_fallback_models" not in payload

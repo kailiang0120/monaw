@@ -11,8 +11,10 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from app.agent.llm_constants import CHAT_MODELS_BY_PROVIDER, DEFAULT_OPENAI_CHAT_MODEL
-from app.agent.model_registry import canonical_provider, is_local_provider, local_provider, local_service_id
+from app.agent.llm_constants import CHAT_MODELS_BY_PROVIDER, DEFAULT_OPENAI_CHAT_MODEL, normalize_chat_model
+from app.agent.model_registry import (
+    canonical_provider, is_local_provider, local_provider, local_service_id, normalize_reasoning_effort, reasoning_efforts,
+)
 from app.agent.database import get_db
 from app.agent.harness.run_outcome import with_notice
 from app.agent.response_attachments import collect_response_attachments
@@ -33,23 +35,15 @@ REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max",
 def _efforts_for_model(provider: str, model_name: str) -> tuple[str, ...]:
     if is_local_provider(provider):
         return ("medium",)  # Local servers share no effort control.
-    if provider in {"openai", "codex"} and model_name.startswith("gpt-6"):
-        efforts = ("none", "low", "medium", "high", "xhigh", "max")
-        return efforts[1:] if model_name in {"gpt-6-astra", "gpt-6.1-sol"} else efforts
-    if provider == "gemini" and model_name in {"gemini-pro-latest", "gemini-flash-latest"}:
-        return ("low", "medium", "high")
-    if provider == "gemini" and model_name == "gemini-flash-lite-latest":
-        return ("minimal", "low", "medium", "high")
-    return REASONING_EFFORTS
+    return tuple(reasoning_efforts(provider, model_name)) or REASONING_EFFORTS
 
 
 def _effort_for_model(effort: str, provider: str, model_name: str) -> str:
     options = _efforts_for_model(provider, model_name)
     if effort in options:
         return effort
-    if effort in {"minimal", "none"} and "low" in options:
-        return "low"
-    return "medium"
+    return "medium" if is_local_provider(provider) else normalize_reasoning_effort(provider, model_name, effort)
+
 
 EventCallback = Callable[[dict], Awaitable[None] | None]
 AgentRunner = Callable[..., AsyncIterator[dict]]
@@ -297,9 +291,8 @@ class TelegramAgentBridge:
         if not is_local_provider(provider) and provider not in CHAT_MODELS_BY_PROVIDER:
             provider = "openai"
         model_name = str(getattr(runtime_settings, "model_name", "") or "").strip()
-        provider_models = CHAT_MODELS_BY_PROVIDER.get(provider, ())
         if not model_name and not is_local_provider(provider):
-            model_name = provider_models[0] if provider_models else DEFAULT_OPENAI_CHAT_MODEL
+            model_name = normalize_chat_model(provider, "")
         return TelegramModelSummary(
             provider=provider, model_name=model_name,
             service_name=_service_name(provider, _local_services(runtime_settings)),

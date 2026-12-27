@@ -72,13 +72,19 @@ export function selectModel(current: ModelSelection, provider: ModelSelection['p
   return { provider, model_name, reasoning_effort }
 }
 
+/** A model that works on this connection but is no longer offered as a new choice. */
+export function isUnofferedModel(selection: Pick<ModelSelection, 'provider' | 'model_name'>, catalog: ModelOptions): boolean {
+  const connection = catalog.providers.find((entry) => entry.id === selection.provider)
+  return !!connection?.labels?.[selection.model_name] && !connection.models.includes(selection.model_name)
+}
+
 /** Explain an unavailable selection without replacing it with another model. */
 export function modelUnavailableReason(selection: ModelSelection, catalog: ModelOptions): string {
   const connection = catalog.providers.find((entry) => entry.id === selection.provider)
   if (isRemovedService(selection.provider, catalog)) return 'This local service was removed. Choose another model.'
   if (!connection) return 'Couldn’t load models.'
   if (connection.available === false) return connection.unavailable_reason || 'Configure this connection in Settings.'
-  if (!connection.models.includes(selection.model_name)) return 'Saved model is not listed.'
+  if (!connection.models.includes(selection.model_name) && !isUnofferedModel(selection, catalog)) return 'Saved model is not listed.'
   return ''
 }
 

@@ -4,6 +4,7 @@ import type { ModelOptions } from '../lib/api/types'
 import {
   connectionGroupLabel,
   isRemovedService,
+  isUnofferedModel,
   modelLabel,
   modelSelectionKey,
   modelUnavailableReason,
@@ -58,7 +59,8 @@ export function ModelPicker({
   const removed = isRemovedService(value.provider, catalog)
   const missingLabel = !selectedConnection
     ? 'catalog unavailable'
-    : selectedConnection.available === false ? 'unavailable' : 'not listed'
+    : selectedConnection.available === false ? 'unavailable'
+      : isUnofferedModel(value, catalog) ? 'your saved choice' : 'not listed'
   const options: DropdownOption<string>[] = choices.map(({ limit, ...choice }) => ({
     ...choice,
     label: `${choice.label}${limit ? ` · ${limit}` : ''}${choice.disabled ? ' · unavailable' : ''}`,
@@ -84,7 +86,8 @@ export function ModelPicker({
       : selectedConnection ? modelLabel(value, catalog) : value.model_name
   const effortOptions: DropdownOption<ModelSelection['reasoning_effort']>[] = efforts.map((effort) => ({
     value: effort,
-    label: effort === 'xhigh' ? 'Extra high' : effort[0].toUpperCase() + effort.slice(1),
+    // Codex shows "low" as Light, so a ChatGPT sign-in uses the same word.
+    label: effort === 'xhigh' ? 'Extra high' : effort === 'low' && value.provider === 'codex' ? 'Light' : effort[0].toUpperCase() + effort.slice(1),
   }))
   if (!efforts.includes(value.reasoning_effort)) {
     effortOptions.unshift({ value: value.reasoning_effort, label: `${value.reasoning_effort} · unavailable`, disabled: true })

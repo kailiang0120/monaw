@@ -24,6 +24,8 @@ it('keeps an unavailable selection unchanged and uses catalog reasoning capabili
   expect(onChange).toHaveBeenCalledWith({ provider: 'codex', model_name: 'model:one', reasoning_effort: 'low' })
   rerender(<ModelPicker value={{ ...initial, model_name: 'model:one', reasoning_effort: 'low' }} catalog={catalog} onChange={onChange} />)
   fireEvent.click(screen.getByRole('button', { name: 'Reasoning effort' }))
+  // The same word Codex uses for "low".
+  expect(screen.getByRole('option', { name: 'Light' })).toBeVisible()
   fireEvent.click(screen.getByRole('option', { name: 'High' }))
   expect(onChange).toHaveBeenLastCalledWith({ provider: 'codex', model_name: 'model:one', reasoning_effort: 'high' })
   rerender(<ModelPicker value={{ ...initial, model_name: 'model:two' }} catalog={catalog} onChange={onChange} />)
@@ -122,4 +124,21 @@ it('keeps startup quiet and offers retry without replacing the saved selection',
   rerender(<ModelPicker value={value} catalog={catalog} onChange={onChange} onRetry={onRetry} />)
   expect(screen.getByRole('button', { name: 'Model' })).toHaveTextContent('Saved choice · OpenAI API')
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
+})
+
+it('keeps a working model that is no longer offered, with its name and reasoning effort', () => {
+  const onChange = vi.fn()
+  const catalog: ModelOptions = { providers: [{
+    id: 'openai', label: 'OpenAI API', available: true, models: ['gpt-sol-latest'],
+    labels: { 'gpt-sol-latest': 'Sol (GPT-6.2)', 'gpt-6.1-sol': 'GPT-6.1 Sol' },
+    reasoning_efforts: { 'gpt-sol-latest': ['low', 'high'], 'gpt-6.1-sol': ['low', 'high'] },
+  }] }
+  render(<ModelPicker value={{ provider: 'openai', model_name: 'gpt-6.1-sol', reasoning_effort: 'high' }} catalog={catalog} onChange={onChange} />)
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Reasoning effort' })).toBeEnabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Model' }))
+  expect(screen.getByRole('option', { name: 'GPT-6.1 Sol · OpenAI API · your saved choice' })).toBeInTheDocument()
+  expect(onChange).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('option', { name: 'Sol (GPT-6.2) · OpenAI API' }))
+  expect(onChange).toHaveBeenCalledWith({ provider: 'openai', model_name: 'gpt-sol-latest', reasoning_effort: 'high' })
 })

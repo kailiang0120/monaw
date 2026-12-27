@@ -26,6 +26,7 @@ from app.agent.approval_broker import (
     ticket_validation_error,
 )
 from app.agent.identity import DEFAULT_AGENT_NAME
+from app.agent.model_registry import requested_model
 from app.agent.response_attachments import (
     attachment_handle,
     public_attachment_payload,
@@ -686,7 +687,9 @@ def _model_provider_label(provider: str) -> str:
 
 
 def _format_model_label(model: TelegramModelSummary) -> str:
-    return f"{model.service_name or _model_provider_label(model.provider)} - {model.model_name}"
+    label = f"{model.service_name or _model_provider_label(model.provider)} - {model.model_name}"
+    used = requested_model(model.provider, model.model_name)
+    return label if used == model.model_name else f"{label} (now {used})"
 
 
 def _format_effort_label(effort: str) -> str:

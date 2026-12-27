@@ -138,7 +138,7 @@ export default function App() {
   const [executionDetail, setExecutionDetail] = useState<AgentSettings['execution_detail']>('simple')
   const [draftFill, setDraftFill] = useState<{ text: string; key: number } | null>(null)
   const [modelSelection, setModelSelection] = useState<ModelSelection>({
-    provider: 'openai', model_name: 'gpt-6-luna', reasoning_effort: 'medium',
+    provider: 'openai', model_name: 'gpt-luna-latest', reasoning_effort: 'medium',
   })
   const { catalog: modelOptions, status: modelCatalogStatus } = useModelCatalogState()
   const [savingModelSelection, setSavingModelSelection] = useState(false)

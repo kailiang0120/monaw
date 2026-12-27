@@ -124,7 +124,8 @@ def test_transcribe_audio_sends_telegram_ogg_to_gemini_with_its_type(tmp_path, m
     assert sent["model"] == stt.GEMINI_STT_MODEL
     assert sent["part"].inline_data.mime_type == "audio/ogg"
     assert sent["part"].inline_data.data == b"OggS-voice"
-    assert sent["config"].thinking_config.thinking_budget == 0
+    assert sent["config"].thinking_config.thinking_level.value == "MINIMAL"
+    assert sent["config"].temperature is None  # Google asks to leave it out from Gemini 3.6 on.
 
 
 def test_settings_from_the_local_engine_migrate_to_a_cloud_provider():

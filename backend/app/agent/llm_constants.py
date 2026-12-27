@@ -1,8 +1,8 @@
 """Shared model identifiers for LLM settings and runtime wiring."""
 
-from app.agent.model_registry import CONNECTIONS, GEMINI_MODELS, OPENAI_MODELS, is_local_provider
+from app.agent.model_registry import CONNECTIONS, GEMINI_MODELS, OPENAI_LATEST, OPENAI_MODELS, is_local_provider
 
-DEFAULT_OPENAI_CHAT_MODEL = OPENAI_MODELS[0]
+DEFAULT_OPENAI_CHAT_MODEL = "gpt-luna-latest"
 OPENAI_CHAT_MODELS = OPENAI_MODELS
 
 DEFAULT_GEMINI_CHAT_MODEL = GEMINI_MODELS[0]
@@ -33,11 +33,14 @@ def normalize_chat_model(provider: str, model_name: str, custom_models: tuple[st
     if is_local_provider(provider):
         return model_name  # Empty stays empty: a missing local model never becomes a cloud one.
     if provider == "codex":
-        return model_name or DEFAULT_OPENAI_CHAT_MODEL
+        return model_name or OPENAI_LATEST[DEFAULT_OPENAI_CHAT_MODEL]
     if provider == "openai":
         # The API retired gpt-6-sol; a ChatGPT account still lists it.
         model = "gpt-6.1-sol" if model_name == "gpt-6-sol" else model_name
-        return model or DEFAULT_OPENAI_CHAT_MODEL
+        # The newest version of a family is saved as the family, so it stays the newest. An
+        # earlier version stays what the user chose.
+        families = {version: family for family, version in OPENAI_LATEST.items()}
+        return families.get(model, model) or DEFAULT_OPENAI_CHAT_MODEL
     if provider == "gemini":
         migrations = {
             "gemini-2.5-pro": "gemini-pro-latest",
@@ -52,8 +55,6 @@ def normalize_chat_model(provider: str, model_name: str, custom_models: tuple[st
             "gemini-2.5-flash-lite": "gemini-flash-lite-latest",
             "gemini-3.1-flash-lite": "gemini-flash-lite-latest",
             "gemini-3.1-flash-lite-preview": "gemini-flash-lite-latest",
-            "gemini-3.5-flash-lite": "gemini-flash-lite-latest",
         }
-        model = migrations.get(model_name, model_name)
-        return model or DEFAULT_GEMINI_CHAT_MODEL
+        return migrations.get(model_name, model_name) or DEFAULT_GEMINI_CHAT_MODEL
     return DEFAULT_OPENAI_CHAT_MODEL

@@ -19,6 +19,7 @@ from app.agent import llm_provider_requests as provider_requests
 from app.agent import llm_provider_responses as provider_responses
 from app.agent.llm_provider_adapters import create_llm_provider_adapter
 from app.agent.observability.recorder import UsageStats
+from app.agent.model_registry import requested_model
 from app.agent.model_usage import current_model_budget, current_output_limit, estimate_request_tokens, estimated_usage, settle_estimated_usage
 from app.agent.model_capabilities import output_allowance, resolve_model_capabilities
 from app.agent.action_security.sensitive_data import redact_tool_output
@@ -329,7 +330,7 @@ class LLMClient:
         local_silence_seconds: float = 600.0,
     ) -> None:
         self.provider = provider.lower()
-        self.model_name = model_name
+        self.model_name = requested_model(self.provider, model_name)
         self.api_key = api_key
         self.base_url = base_url.strip()
         self.reasoning_effort = reasoning_effort

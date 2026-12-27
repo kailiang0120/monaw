@@ -5,9 +5,10 @@ from __future__ import annotations
 import base64
 import logging
 import mimetypes
+import re
 from typing import Any
 from app.agent.image_budget import request_image
-from app.agent.model_registry import GEMINI_4_MODELS, normalize_reasoning_effort
+from app.agent.model_registry import GEMINI_LEVEL_MODELS, normalize_reasoning_effort
 from app.agent.model_usage import current_output_limit
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,8 @@ def openai_reasoning_effort(value: str, model_name: str = "") -> str:
             return "low"
         return effort if effort in {"none", "low", "medium", "high", "xhigh", "max"} else "medium"
     if effort in {"none", "minimal"}:
-        return "minimal"
+        # Only the first GPT-5 models take "minimal"; later ones and the o-series refuse it.
+        return "low" if re.match(r"gpt-5\.|o\d", model) else "minimal"
     if effort in {"low", "medium", "high"}:
         return effort
     if effort in {"xhigh", "max"}:
@@ -78,7 +80,7 @@ def gemini_thinking_config(model_name: str, reasoning_effort: str, types_mod):
     if not model.startswith("gemini-"):
         return None
 
-    if model in GEMINI_4_MODELS:
+    if model in GEMINI_LEVEL_MODELS:
         level = normalize_reasoning_effort("gemini", model, effort)
         return types_mod.ThinkingConfig(thinking_level=level.upper(), include_thoughts=True)
 

@@ -4,13 +4,16 @@ account's own list, and models the user added by name."""
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
 
 import httpx
 
-from app.agent.model_registry import CONNECTIONS, MODEL_LABELS, local_provider, reasoning_efforts
+from app.agent.model_registry import (
+    CONNECTIONS, MODEL_LABELS, local_provider, reasoning_efforts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +23,11 @@ ACCOUNT_MODELS_URL = "https://api.openai.com/v1/models"
 ACCOUNT_MODELS_TTL_SECONDS = 600
 # Levels Monaw sends; the account also lists "ultra", which requests map to "max".
 _REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+# The standard list has no field for what a model does, so its name decides.
+_CHAT_MODEL_RE = re.compile(r"(?:gpt-|chatgpt-|codex-|o\d)")
+_NOT_CHAT_RE = re.compile(r"image|audio|realtime|live|transcribe|translate|tts|search|research|instruct|embedding|moderation")
+_SNAPSHOT_DATE_RE = re.compile(r"-\d{4}-\d{2}-\d{2}$")
 
 _account_cache: tuple[float, list["AccountModel"]] | None = None
 _account_cache_identity = ""
@@ -40,16 +48,28 @@ def _account_identity() -> str:
     return chatgpt_account.catalog_identity()
 
 
+def _chat_model_ids(entries: list) -> list[str]:
+    """Every chat model in a standard list, newest version first."""
+    ids = dict.fromkeys(
+        entry["id"].strip() for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)
+    )
+    chat = [model for model in ids if _CHAT_MODEL_RE.match(model) and not _NOT_CHAT_RE.search(model)
+            # A dated copy of a model that is also listed is the same choice twice.
+            and _SNAPSHOT_DATE_RE.sub("", model) not in ids.keys() - {model}]
+
+    def version(model: str) -> tuple[int, int]:
+        match = re.match(r"gpt-(\d+)(?:\.(\d+))?", model)
+        return (int(match[1]), int(match[2] or 0)) if match else (0, 0)
+
+    return sorted(chat, key=version, reverse=True)
+
+
 def parse_account_models(payload: object) -> list[AccountModel]:
     """The models an account offers in its picker, in the account's order."""
     entries = payload.get("models") if isinstance(payload, dict) else None
     if not isinstance(entries, list) and isinstance(payload, dict) and isinstance(payload.get("data"), list):
-        # Standard /v1/models also lists embeddings/audio/image models. Only
-        # known chat IDs are eligible; no reasoning contract is implied.
-        chat_ids = set(CONNECTIONS["codex"].models)
-        return [AccountModel(id=entry["id"].strip(), label=MODEL_LABELS.get(entry["id"].strip(), entry["id"].strip()))
-                for entry in payload["data"] if isinstance(entry, dict)
-                and isinstance(entry.get("id"), str) and entry["id"].strip() in chat_ids]
+        # This form says nothing about reasoning, so no levels are claimed.
+        return [AccountModel(id=model, label=MODEL_LABELS.get(model, model)) for model in _chat_model_ids(payload["data"])]
     if not isinstance(entries, list):
         return []
     listed = [
@@ -149,11 +169,13 @@ def model_options_payload(custom_models: dict[str, list[str]] | None = None, *, 
             providers.extend(_local_provider_option(service) for service in getattr(llm, "local_services", ()))
             continue
         models = list(connection.models)
-        labels = {model: MODEL_LABELS.get(model, model) for model in models}
-        efforts = {model: reasoning_efforts(provider, model) for model in models}
+        # Labels also cover models that work but are not offered, so a saved one is not an error.
+        usable = [*models, *(model for model in connection.other_models if model not in models)]
+        labels = {model: MODEL_LABELS.get(model, model) for model in usable}
+        efforts = {model: reasoning_efforts(provider, model) for model in usable}
         source = "built_in"
         if provider == "codex" and live:
-            models = list(dict.fromkeys(model.id for model in live))
+            models = [model.id for model in live]
             labels = {model.id: model.label for model in live}
             efforts = {model.id: model.reasoning_efforts for model in live}
             source = "account"
