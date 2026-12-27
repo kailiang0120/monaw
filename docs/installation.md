@@ -125,7 +125,7 @@ API keys in the desktop store are encrypted using Windows data protection for yo
 
 **Settings > Storage** shows disk usage and cleanup options. Deleting chats or uploaded files requires confirmation and cannot be undone. Memory, the ChatGPT sign-in runtime and the workspace are shown separately.
 
-In the beta, report history includes mapped values, source rows and file paths. Monaw retains these results locally for 30 days. **Settings > Activity log > Delete Data** clears report history while keeping saved workflows and exported files. Deleting an export chat removes its Undo records. Keep a separate copy of any inputs and output files you need.
+Report history includes mapped values, source rows and file paths. Monaw retains these results locally for 30 days. **Settings > Activity log > Delete Data** clears report history while keeping saved workflows and exported files. Deleting an export chat removes its Undo records. Keep a separate copy of any inputs and output files you need.
 
 ## Upgrade
 
