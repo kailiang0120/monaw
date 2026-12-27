@@ -10,6 +10,7 @@ from typing import Callable, Literal
 from app.agent.harness.context_budget import ContextBudgetExceeded, fit_live_context
 from app.agent.harness.context_protection import PROTECTED_CONTEXT
 from app.agent.harness.tool_modes import context_hint
+from app.agent.chatgpt_account import ChatGPTAccountError
 from app.agent.chat_completions import may_end_reasoning, split_orphan_reasoning
 from app.agent.harness.turn_observer import TurnObserver
 from app.agent.llm_client import LLMClient, LLMResponse
@@ -139,6 +140,9 @@ class ModelRequestRunner:
                 message = f"Timed out: LLM call exceeded {self.timeout_seconds}s limit."
                 if self.local:
                     message += " The local model may still be loading or be too large for its computer; try again or choose a smaller one."
+            elif isinstance(exc, ChatGPTAccountError):
+                # Already written for the user.
+                code, message = "provider_error", str(exc)
             else:
                 code, message = "provider_error", f"Provider error: {exc}"
             self.observer.error(str(exc), error_type=code, metadata={"phase": "llm_call", **request.metadata})

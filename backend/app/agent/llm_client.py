@@ -574,6 +574,12 @@ class LLMClient:
                 if mapped is None:
                     raise
                 raise mapped from exc
+            except openai.APIError as exc:
+                # The SDK raises this for an error event in the middle of a stream.
+                mapped = plan_error_from_response(0, str(exc.code or ""), exc.message, str(exc.param or ""))
+                if mapped is None:
+                    raise
+                raise mapped from exc
         raise RuntimeError("unreachable")
 
     async def _gemini_chat(
@@ -821,6 +827,12 @@ class LLMClient:
                 item = _obj_get(event, "item", None)
                 if item is not None:
                     completed_items.append(item)
+            elif event_type == "error":
+                raise ResponseFailedError(
+                    str(_obj_get(event, "message", "") or "OpenAI response failed."),
+                    code=str(_obj_get(event, "code", "") or ""),
+                    param=str(_obj_get(event, "param", "") or ""),
+                )
             elif event_type in {"response.completed", "response.incomplete", "response.failed"}:
                 final_response = _obj_get(event, "response", None)
 

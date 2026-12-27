@@ -10,7 +10,9 @@ import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
 
+import httpx
 import jwt
+import openai
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -397,3 +399,36 @@ def test_a_usage_limit_mid_stream_stops_without_retrying(monkeypatch):
         asyncio.run(client.chat_with_tools([{"role": "user", "content": "x"}], []))
     assert "usage limit" in str(caught.value)
     assert len(sent) == 1
+
+
+LIMIT_TEXT = ("The ChatGPT user has reached their Subscription Sharing usage limit. "
+              "Ask the user to try again after their usage limit resets or use an API key instead.")
+
+
+@pytest.mark.parametrize("failure", [
+    ResponseFailedError(LIMIT_TEXT, code="rate_limit_exceeded"),
+    openai.APIError(LIMIT_TEXT, request=httpx.Request("POST", "https://api.openai.com/v1/responses"), body=None),
+])
+def test_a_usage_limit_without_its_own_code_is_still_explained(monkeypatch, failure):
+    """Seen live: the limit arrived with developer wording that reached the chat unchanged."""
+    client, sent = _client(monkeypatch, FakeAccount(["access-1"] * 4), [failure, LLMResponse(content="never")])
+    with pytest.raises(ChatGPTAccountError) as caught:
+        asyncio.run(client.chat_with_tools([{"role": "user", "content": "x"}], []))
+    assert "Settings > Usage" in str(caught.value) and "Ask the user" not in str(caught.value)
+    assert len(sent) == 1
+
+
+def test_an_error_event_in_the_stream_keeps_its_code_and_message():
+    class Stream:
+        async def __aiter__(self):
+            yield {"type": "error", "code": "server_error", "message": "Something broke", "param": None}
+
+    class Responses:
+        async def create(self, **_kwargs):
+            return Stream()
+
+    client = LLMClient("codex", "gpt-6.1-sol", "")
+    client._openai_client = type("Fake", (), {"responses": Responses()})()
+    with pytest.raises(ResponseFailedError) as caught:
+        asyncio.run(client._openai_responses_stream({}, None, None))
+    assert caught.value.code == "server_error" and "Something broke" in str(caught.value)
