@@ -24,6 +24,7 @@ READ_ONLY_TOOL_NAMES = frozenset(
         "fs_list",
         "fs_tree",
         "fs_read",
+        "preview_file",
         "fs_search",
         "fs_hash",
         "file_reader",

@@ -9,6 +9,8 @@ import json
 import logging
 from datetime import datetime, timezone
 from collections import defaultdict
+from dataclasses import replace
+from pathlib import Path
 from typing import AsyncIterator, Callable
 
 from app.agent.execution_gate import ExecutionGateService
@@ -51,7 +53,8 @@ from app.agent.harness.model_request import ModelRequestRunner, ModelRequestErro
 from app.agent.harness.turn_transcript import TurnTranscript
 from app.agent.harness.tool_protocol import ToolCallResult
 from app.agent.harness.turn_observer import TurnObserver
-from app.agent.harness.response_policy import TurnResponsePolicy
+from app.agent.harness.response_policy import ResponseDecision, TurnResponsePolicy
+from app.agent.harness.visual_check import PREVIEW_TOOL, VisualCheck
 from app.agent.harness.user_input import REQUEST_USER_INPUT, USER_INPUT_TOOL, user_input_prompt
 from app.agent.harness.task_tools import TASK_PROTOCOL, TaskToolRegistry
 from app.agent.harness.essential_tools import EssentialToolRegistry
@@ -245,6 +248,8 @@ class TurnLoop:
         transcript = TurnTranscript(provider=str(getattr(self.llm_client, "provider", "") or ""))
         response_policy = TurnResponsePolicy()
         task_progress = None
+        visual_check = VisualCheck()
+        unverified_files: list[str] = []
 
         def _current_user_request() -> str:
             applied = [item.message for item in steering.messages if item.applied] if steering is not None else []
@@ -288,6 +293,7 @@ class TurnLoop:
             memory=self.memory, client=self.llm_client, budget=budget, transcript=transcript,
             lifecycle=lifecycle, observer=observer, steering=steering,
             user_request=_current_user_request, progress=lambda: latest_progress_text,
+            visual_check=visual_check,
             max_parallel=self.max_parallel_tool_calls, max_identical_calls=self.max_identical_calls,
             stuck_rounds_limit=self.STUCK_ROUNDS_LIMIT, guard_blocks_limit=self.GUARD_BLOCKS_LIMIT,
         )
@@ -909,6 +915,21 @@ class TurnLoop:
                             decision = ResponseDecision("reprompt", messages=[*decision.messages, {
                                 "role": "user", "content": f"{blocker}\nUse task_plan to update recorded evidence, continue the work, or explicitly report a blocker or missing user input.",
                             }])
+                if (decision.action == "final" and not budget.exhausted
+                        and any(tool.get("name") == PREVIEW_TOOL for tool in visible_tools)):
+                    reminder = visual_check.reminder(
+                        decision.text, decision.attachment_paths,
+                        can_see=bool(getattr(self.llm_client, "supports_vision", False)),
+                    )
+                    if reminder:
+                        decision = ResponseDecision(
+                            "reprompt", messages=[*decision.messages, {"role": "user", "content": reminder}])
+                if decision.action == "final" and unverified_files:
+                    names = ", ".join(dict.fromkeys(Path(path).name for path in unverified_files))
+                    decision = replace(decision, text=(
+                        f"{decision.text}\n\nNote: Monaw saved {names} but could not verify the last change. "
+                        "Check it before you rely on it."
+                    ))
                 for index, call in enumerate(llm_response.tool_calls, 1):
                     if transcript.provider == "gemini" and call.tool_name == FINAL_ANSWER_TOOL_NAME:
                         transcript.add_tool_result(ToolCallResult.from_output(

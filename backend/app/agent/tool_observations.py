@@ -165,7 +165,7 @@ def _extract_mcp_image_attachments(tool_output: str) -> list[dict]:
 
 
 def extract_image_attachments(tool_name: str, tool_output: str) -> list[dict]:
-    if tool_name.startswith("mcp__"):
+    if tool_name.startswith("mcp__") or tool_name == "preview_file":
         return _extract_mcp_image_attachments(tool_output)
     if tool_name not in {"computer_functions_get_window_state", "computer_functions_act"}:
         return []

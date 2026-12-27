@@ -11,6 +11,7 @@ from app.agent.durable.operation_execution import without_effect
 from app.agent.execution_resume import register_executor
 from app.skills.computer_use import window_ops
 from app.skills.filesystem import file_ops
+from app.skills.filesystem.file_preview import preview_file
 
 
 _MAX_BATCH_ITEMS = 50
@@ -379,6 +380,20 @@ def register_tools(registry, _settings=None) -> None:
                 file_ops.file_read,
                 metadata=_READ_METADATA,
             ),
+            {
+                **_tool(
+                    "preview_file",
+                    "Look at a local web page (.html, .svg), PowerPoint deck (.pptx) or picture. Returns pictures of it, for a "
+                    "page on desktop and phone, plus script errors, missing files and sideways scrolling. Use it to check "
+                    "visual work before finishing.",
+                    _PATH_PARAMS,
+                    preview_file,
+                    metadata={**_READ_METADATA, "parallel_safe": False, "observation": True, "repeat_safe": True},
+                ),
+                "execution_mode": "async",
+                # PowerPoint alone may take 100 s to start and export.
+                "timeout_seconds": 130.0,
+            },
             _tool(
                 "fs_search",
                 "Search text files under a file or directory.",
