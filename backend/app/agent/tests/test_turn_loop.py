@@ -80,7 +80,8 @@ def test_concurrent_turns_keep_repetition_policy_isolated():
     async def collect():
         async def run(conversation):
             return [event async for event in loop.run("work", conversation, system_prompt="")]
-        return await asyncio.wait_for(asyncio.gather(run("isolated-a"), run("isolated-b")), timeout=2)
+        # The first turn in a process also loads modules, which takes seconds on a busy runner.
+        return await asyncio.wait_for(asyncio.gather(run("isolated-a"), run("isolated-b")), timeout=15)
 
     try:
         results = asyncio.run(collect())
