@@ -137,6 +137,7 @@ class OperationExecution:
         self._native_transient_grant_candidate = ""
         self._native_transient_grant_approvals: dict[str, str] = {}
         self._browser_outcome: dict[str, Any] | None = None
+        self._browser_stays_on_this_computer = False
         self._builtin_outcome = ""
 
     @property
@@ -557,8 +558,10 @@ class OperationExecution:
         )
         _block_run(self.run_id, self.lifecycle)
 
-    def attest_browser_outcome(self, outcome: dict[str, Any]) -> None:
+    def attest_browser_outcome(self, outcome: dict[str, Any], *, on_this_computer: bool = False) -> None:
         """Trusted built-in browser adapter records its validated runtime result.
+
+        ``on_this_computer``: the page and everything the action could reach are local addresses.
 
         Never call for third-party MCP result metadata. Output JSON itself is
         deliberately insufficient to establish this private attestation.
@@ -577,6 +580,7 @@ class OperationExecution:
                 "action_id": outcome["action_id"], "action_executed": outcome["action_executed"],
                 "verification_type": verification.get("type"), "verification_passed": verification.get("passed"),
                 "browser_reason_code": recovery.get("reason_code")})
+            self._browser_stays_on_this_computer = on_this_computer is True
 
     def settle(self, output: str | None = None, *, cancelled: bool = False) -> None:
         """Close read-only work; preserve uncertainty for unverified effects."""
@@ -601,7 +605,12 @@ class OperationExecution:
         if self._browser_outcome is not None and self.effect_class != "read_only":
             evidence = dict(self._browser_outcome)
             status = evidence["browser_status"]
-            if status == "uncertain" or (status == "failed" and evidence.get("action_executed") is True):
+            if status == "failed" and evidence.get("action_executed") is True and self._browser_stays_on_this_computer:
+                # A page the model is building or testing here. The input arrived and the page did not react as
+                # expected: that is a finding for the model to act on, not an unknown effect somewhere else.
+                self._transition("returned", reason_code="unknown",
+                    evidence={**evidence, "verification_result": "unknown"})
+            elif status == "uncertain" or (status == "failed" and evidence.get("action_executed") is True):
                 self._transition("uncertain", reason_code="verification_failed",
                     evidence={**evidence, "verification_result": "unknown"})
                 _block_run(self.run_id, self.lifecycle)

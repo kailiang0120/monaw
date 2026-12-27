@@ -6,7 +6,7 @@ import asyncio
 import json
 from copy import deepcopy
 
-from app.agent.harness.context_protection import PROTECTED_CONTEXT
+from app.agent.harness.context_protection import PROTECTED_CONTEXT, SHORTER_CONTEXT
 from app.agent.context_usage import (
     count_text_tokens, estimate_message_tokens, estimate_tool_schema_tokens,
     model_compaction_threshold, model_context_token_limit,
@@ -24,6 +24,11 @@ def input_budget(llm_client) -> int:
     limit = model_context_token_limit(llm_client)
     reply_reserve = min(16_384, max(128, limit // 16))
     return min(model_compaction_threshold(llm_client), limit - reply_reserve)
+
+
+def required_context(messages: list[dict]) -> list[dict]:
+    """The restored messages that no compaction may shorten or summarize."""
+    return [item for item in messages if SHORTER_CONTEXT not in item]
 
 
 def _is_user_instruction(message: dict) -> bool:
@@ -52,8 +57,9 @@ async def fit_live_context(
 
     Large observations are shortened only when needed. If that is insufficient,
     summarize the older complete rounds with a separately bounded request.
-    Never shorten protected failure records, silently send an oversized request,
-    or drop user instructions.
+    Successful steps of an unfinished earlier turn come next: otherwise a long
+    task that stopped once could never go on. Never shorten protected failure
+    records, silently send an oversized request, or drop user instructions.
     """
     fixed_tokens = count_text_tokens(system_prompt, llm_client=llm_client) + estimate_tool_schema_tokens(tools, llm_client=llm_client)
     budget = input_budget(llm_client)
@@ -88,6 +94,14 @@ async def fit_live_context(
         return bounded, latest_round_start, info
 
     prefix, tail = bounded[:latest_round_start], bounded[latest_round_start:]
+    shorter = [item for item in prefix if SHORTER_CONTEXT in item]
+    if shorter:
+        for item in shorter:
+            item["content"] = item.pop(SHORTER_CONTEXT)
+            item.pop(PROTECTED_CONTEXT, None)
+        after = info["tokens_after"] = measure(bounded)
+        if after <= budget:
+            return bounded, latest_round_start, info
     pinned = [item for item in prefix if _is_user_instruction(item) or item.get(PROTECTED_CONTEXT)]
     older_context = [
         item for item in prefix if not _is_user_instruction(item) and not item.get(PROTECTED_CONTEXT)

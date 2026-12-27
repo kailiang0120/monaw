@@ -14,6 +14,8 @@ import uuid
 from app.agent.action_security.sensitive_data import redact_sensitive
 from app.agent.file_mutation.snapshot_store import SnapshotStore
 
+_LOOKS_AT_FILE = {"fs_stat", "fs_read", "fs_hash", "preview_file"}
+
 
 class TaskProgress:
     """Own the active task; model updates cannot invent execution evidence."""
@@ -110,11 +112,11 @@ class TaskProgress:
             and operation["status"] == "verified"
             and operation["effect_class"] == "verifiable_write"
         )
-        paths = [
-            self.path_key(str(prepared.arguments[key]))
-            for key in ("path", "source", "destination")
-            if prepared.arguments.get(key)
-        ]
+        # A copy does not change its source.
+        keys = ("destination",) if prepared.tool_name == "fs_copy" else ("path", "source", "destination")
+        paths = [self.path_key(str(prepared.arguments[key])) for key in keys if prepared.arguments.get(key)]
+        if prepared.tool_name == "fs_rename" and paths and prepared.arguments.get("new_name"):
+            paths.append(self.path_key(str(Path(paths[0]).with_name(Path(str(prepared.arguments["new_name"])).name))))
         if verified:
             # Resolve proof targets from the authenticated native snapshot, not
             # model arguments or handler JSON. A copy does not mutate its source.
@@ -144,6 +146,9 @@ class TaskProgress:
             "operation_id": prepared.operation_id,
             "run_id": getattr(durable_run, "run_id", ""),
             "mutates": mutates,
+            # A command names no files, so it is only known that it may have made some.
+            "acted": bool(operation and operation["effect_class"] != "read_only" and result.status == "ok"),
+            "seen": prepared.tool_name in _LOOKS_AT_FILE and result.status == "ok" and output.get("exists") is not False,
             "recorded_at": datetime.now(timezone.utc).isoformat(),
             "digest": hashlib.sha256(result.output.encode("utf-8")).hexdigest(),
             "summary": str(
@@ -198,19 +203,44 @@ class TaskProgress:
                 for path in item["paths"]
                 if latest.get(path) == item["id"]
             }
-            missing = {self.path_key(path) for path in step["targets"]} - verified_paths
-            if missing and self._saved_without_proof(step):
-                raise ValueError(
-                    f"{step['id']}: the last change was saved, but Monaw cannot verify it. Do not write the file again. "
-                    "Leave this outcome pending, finish the rest, and give the final answer."
-                )
+            seen = self._seen_after_last_change(step)
+            targets = {self.path_key(path): path for path in step["targets"]}
+            missing = [name for path, name in targets.items() if path not in verified_paths and path not in seen]
             if missing:
-                raise ValueError(f"{step['id']}: file changes need durable verification for every target.")
+                raise ValueError(
+                    f"{step['id']}: Monaw has no proof yet for {', '.join(missing)}. Do not write these files again for "
+                    "this. If a command, copy, or rename made them, look at each one once with fs_stat, fs_read, or "
+                    "preview_file, then mark this outcome done again."
+                )
+            used = [seen[path] for path in targets if path not in verified_paths]
+            step["evidence_ids"] = list(dict.fromkeys([*step["evidence_ids"], *used]))
+
+    def _seen_after_last_change(self, step: dict) -> dict[str, str]:
+        """Targets a Monaw file tool found on disk after their last change, with that evidence ID.
+
+        A command, copy, or rename leaves no private snapshot to verify against. Finding the file
+        afterwards is the proof there can be. Only finding a file is not: this task must have changed
+        it, or have run something that names no files.
+        """
+        found: dict[str, str] = {}
+        targets = {self.path_key(path) for path in step["targets"]}
+        changed: set[str] = set()
+        ran_something = False
+        for item in self.data["evidence"]:
+            ran_something = ran_something or bool(item.get("acted") and not item["paths"])
+            for path in targets.intersection(item["paths"]):
+                if item.get("mutates"):
+                    changed.add(path)
+                    found.pop(path, None)
+                elif item.get("seen") and (ran_something or path in changed):
+                    found[path] = item["id"]
+        return found
 
     def _saved_without_proof(self, step: dict) -> list[str]:
         """The latest evidence IDs, if every target was changed successfully but at least one change has no proof."""
         latest = {path: item for item in self.data["evidence"] if item.get("mutates") for path in item["paths"]}
-        changes = [latest.get(self.path_key(path)) for path in step["targets"]]
+        seen = self._seen_after_last_change(step)
+        changes = [latest.get(self.path_key(path)) for path in step["targets"] if self.path_key(path) not in seen]
         if not changes or any(item is None or item["status"] != "ok" for item in changes):
             return []
         return [] if all(item["verified"] for item in changes) else list(dict.fromkeys(item["id"] for item in changes))
@@ -223,13 +253,18 @@ class TaskProgress:
         """
         files, changed = [], False
         for step in self.data["steps"]:
-            if step["kind"] != "file_change" or step["status"] not in {"pending", "done"}:
+            if step["kind"] != "file_change" or step["status"] not in {"pending", "active", "done"}:
+                continue
+            seen = self._seen_after_last_change(step)
+            if step["status"] != "done" and all(self.path_key(path) in seen for path in step["targets"]):
+                step.update(status="done", evidence_ids=list(dict.fromkeys(seen.values())), reason="Found after the last change.")
+                changed = True
                 continue
             evidence_ids = self._saved_without_proof(step)
             if not evidence_ids:
                 continue
             files += step["targets"]
-            if step["status"] == "pending":
+            if step["status"] != "done":
                 step.update(status="done", evidence_ids=evidence_ids, reason="Saved, but not verified by Monaw.")
                 changed = True
         if changed:
@@ -248,6 +283,8 @@ class TaskProgress:
         connection=None,
     ) -> dict:
         """Merge stable outcome IDs; omission never deletes unfinished work."""
+        if not (steps or status or reason or new_task or self.data["steps"]):
+            return self.snapshot()  # only a look, before anything was planned
         previous, previous_revision = deepcopy(self.data), self.revision
         try:
             if new_task:
@@ -331,6 +368,15 @@ class TaskProgress:
     def snapshot(self) -> dict:
         """Return task state and compact evidence references for the model."""
         return deepcopy(self.data)
+
+    def brief(self) -> dict:
+        """Task state for a reply to an update: the whole ledger grows with every tool call."""
+        task = self.snapshot()
+        total = len(task["evidence"])
+        task["evidence"] = task["evidence"][-8:]
+        if total > len(task["evidence"]):
+            task["evidence_note"] = f"The latest 8 of {total} records. Use steps=[] to list all."
+        return task
 
     def context(self) -> str:
         """Keep active outcomes outside lossy conversation compaction."""

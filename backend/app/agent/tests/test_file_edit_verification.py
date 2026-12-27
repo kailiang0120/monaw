@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,9 +17,13 @@ from app.agent.durable.operation_execution import (
     reset_current_operation_execution,
     set_current_operation_execution,
 )
+from app.agent.harness.task_progress import TaskProgress
+from app.agent.harness.tool_policy import ToolPolicy
+from app.agent.harness.tool_protocol import ToolCallRequest as HarnessToolCallRequest, ToolCallResult
 from app.agent.llm_client import LLMResponse, ToolCallRequest
 from app.agent.memory_manager import MemoryManager
 from app.agent.settings_store import PathRule
+from app.agent.tool_registry import ToolRegistry
 from app.agent.turn_loop import TurnLoop
 from app.skills.filesystem import file_ops
 
@@ -242,7 +247,7 @@ def test_a_page_that_was_written_looked_at_edited_and_looked_at_again_finishes(c
     assert done["summary"] == "The website is ready."
     assert page.read_text(encoding="utf-8") == "<h1>Welcome</h1>"
     assert (task["status"], task["steps"][0]["status"]) == ("complete", "done")
-    assert "durable verification" not in model.seen[-1]
+    assert "no proof yet" not in model.seen[-1]
 
 
 def test_an_answer_is_delivered_with_a_note_when_a_saved_file_cannot_be_verified(context, monkeypatch):
@@ -260,10 +265,100 @@ def test_an_answer_is_delivered_with_a_note_when_a_saved_file_cannot_be_verified
     )
 
     assert not model.turns
-    assert "Do not write the file again" in model.seen[-1]
+    assert "Do not write these files again" in model.seen[-1]
     assert done["summary"].startswith("The file is updated.")
     assert "Monaw saved notes.txt but could not verify the last change" in done["summary"]
     assert task["status"] == "complete"
+
+
+def _last_evidence(ledgers, tool):
+    return [item for item in ledgers[-1].data["evidence"] if item["tool"] == tool][-1]["id"]
+
+
+@pytest.mark.parametrize("finish", ["marked_done", "answered"])
+@pytest.mark.parametrize("tool", ["fs_copy", "fs_rename"])
+def test_a_finished_file_that_was_copied_or_renamed_into_place_counts_once_it_was_looked_at(
+        context, monkeypatch, tool, finish):
+    context["set_policy"](mode="full_access")
+    draft, page = context["root"] / "draft.md", context["root"] / "notes.md"
+    place = ("fs_copy", {"source": str(draft), "destination": str(page)}) if tool == "fs_copy" else (
+        "fs_rename", {"path": str(draft), "new_name": page.name})
+    mark = [lambda ledgers: ("task_plan", lambda: {"steps": [
+        {"id": "site", "status": "done", "evidence_ids": [_last_evidence(ledgers, tool)]}]})]
+
+    model, done, task = _run(
+        context, monkeypatch,
+        _plan(page),
+        ("task_plan", {"steps": [{"id": "site", "status": "active"}]}),
+        ("fs_write", {"path": str(draft), "content": "<h1>Hello</h1>"}),
+        place,
+        *mark,  # refused: nobody has looked at the finished page yet
+        ("fs_stat", {"path": str(page)}),
+        *(mark if finish == "marked_done" else []),
+        "The website is ready.",
+    )
+
+    assert not model.turns
+    assert "no proof yet for" in model.seen[5]
+    assert done["summary"] == "The website is ready."
+    assert (task["status"], task["steps"][0]["status"]) == ("complete", "done")
+
+
+def test_a_file_that_is_missing_or_was_never_touched_does_not_count(context, monkeypatch):
+    context["set_policy"](mode="full_access")
+    page = context["root"] / "index.html"
+    page.write_text("already here", encoding="utf-8")
+    ledger = TaskProgress(context["db"], CHAT, "Make me a website", str(context["root"]))
+    ledger.update(_plan(page)[1]["steps"])
+
+    def look(exists):
+        return ledger.record(
+            SimpleNamespace(call_id="look", tool_name="fs_stat", operation_id="", arguments={"path": str(page)}),
+            ToolCallResult.from_output(
+                call_id="look", name="fs_stat", output=json.dumps({"status": "ok", "exists": exists})),
+            None)
+
+    def ran_a_command():
+        ledger.data["evidence"].append({
+            "id": "command", "tool": "exec", "status": "ok", "verified": False, "paths": [], "mutates": False,
+            "acted": True, "seen": False})
+
+    def mark_done(evidence):
+        return ledger.update([{"id": "site", "status": "done", "evidence_ids": [evidence["id"]]}])
+
+    with pytest.raises(ValueError, match="no proof yet"):
+        mark_done(look(True))  # nothing in this task made it
+    ran_a_command()
+    with pytest.raises(ValueError, match="no proof yet"):
+        mark_done(look(False))  # the command did not make it either
+    assert mark_done(look(True))["status"] == "complete"
+
+
+def test_the_same_command_may_run_again_only_after_a_file_changed():
+    policy = ToolPolicy(max_identical_calls=2)
+    registry = ToolRegistry([
+        {"name": name, "description": "", "callable": lambda: "", "parameters": {}, "metadata": {"mutates_state": True}}
+        for name in ("exec", "fs_write")])
+
+    def allowed(name, arguments):
+        request = HarnessToolCallRequest("call", name, arguments)
+        return policy.decide(request=request, registry=registry, arguments=arguments).allowed
+
+    build = ("exec", {"command": "python build.py"})
+    assert [allowed(*build) for _ in range(3)] == [True, True, False]
+    for content in ("one", "two", "three"):
+        edit = ("fs_write", {"path": "build.py", "content": content})
+        assert allowed(*edit)
+        policy.note_file_change(*edit)
+        assert allowed(*build)
+    # Going back and forth between two versions still ends.
+    results = []
+    for content in ("one", "two") * 3:
+        edit = ("fs_write", {"path": "build.py", "content": content})
+        results.append(allowed(*edit))
+        if results[-1]:
+            policy.note_file_change(*edit)
+    assert results == [True, True, False, False, False, False]
 
 
 def test_a_paused_task_still_shows_what_the_model_answered(context, monkeypatch):

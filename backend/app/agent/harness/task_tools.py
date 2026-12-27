@@ -7,12 +7,13 @@ from app.agent.tool_registry import ToolRegistry
 TASK_PROTOCOL = """## Task outcomes
 For a task with multiple requested outcomes or file changes, call task_plan before acting.
 List the user's requested outcomes, including checks and delivery, with stable IDs and clear criteria.
-Use kind=file_change and all target paths for native file edits; kind=answer for the final explanation;
+Use kind=file_change and all target paths for files you create or change; kind=answer for the final explanation;
 saving the final answer completes it, so leave it pending;
 use kind=general for reads, checks, and other work. Keep pending and failed outcomes until resolved.
-Shell, MCP, or other effects without native file verification need kind=general with independent checks.
+Other shell, MCP, or external effects need kind=general with independent checks.
 Tool results include task_evidence IDs. Mark outcomes done only with matching successful evidence;
-file changes require verified_file_change evidence for every target. Do not invent evidence IDs.
+file changes require verified_file_change evidence for every target. For a file made by a command, copy, or rename,
+look at the finished file once with fs_stat, fs_read, or preview_file instead. Do not invent evidence IDs.
 Existing outcomes can be updated using only id, status, evidence_ids, and reason. Use steps=[] to inspect saved evidence.
 Correct an unfinished outcome's mistaken kind with a reason, preserving its criteria and targets.
 Existing work cannot become an answer-only outcome. Add a separate answer outcome for final delivery.
@@ -33,19 +34,15 @@ class TaskToolRegistry(ToolRegistry):
         async def update(steps, status=None, reason=None, new_task=False):
             """Return a bounded validation error without discarding current work."""
             try:
-                return json.dumps(
-                    {
-                        "status": "ok",
-                        "task": progress.update(steps, status=status, reason=reason, new_task=new_task),
-                    }
-                )
+                task = progress.update(steps, status=status, reason=reason, new_task=new_task)
+                return json.dumps({"status": "ok", "task": progress.brief() if steps else task})
             except ValueError as exc:
                 return json.dumps(
                     {
                         "status": "error",
                         "reason_code": "invalid_task_progress",
                         "error": str(exc),
-                        "task": progress.snapshot(),
+                        "task": progress.brief(),
                     }
                 )
 

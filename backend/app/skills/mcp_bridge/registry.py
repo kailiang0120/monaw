@@ -627,10 +627,19 @@ def _call_mcp_tool(manager, reflected_name: str, tool_name: str, arguments: dict
                 payload = json.loads(result)
                 outcome = (payload.get("structured_content") or payload.get("structuredContent") or {}).get("action_outcome")
                 if isinstance(outcome, dict) and outcome.get("action_id") == descriptor.action_id:
-                    operation.attest_browser_outcome(outcome)
+                    operation.attest_browser_outcome(outcome, on_this_computer=_stays_on_this_computer(context))
             except (ValueError, TypeError):
                 pass  # Unparseable responses provide no authoritative proof.
     return result
+
+
+def _stays_on_this_computer(context: dict[str, Any]) -> bool:
+    """Whether the page, its frames, and everything a browser action names are local addresses."""
+    from app.agent.local_models import is_loopback_url
+
+    addresses = [context.get("url"), context.get("destination"), *(context.get("frame_origins") or []),
+                 *(context.get("additional_destinations") or [])]
+    return all(is_loopback_url(str(address or "")) for address in addresses)
 
 
 def get_reflected_tool_map() -> dict[str, dict[str, Any]]:

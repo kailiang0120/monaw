@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app.agent.database import get_db
 from app.agent.harness import context_budget
 from app.agent.context_usage import estimate_message_tokens, count_text_tokens
 from app.agent.harness.context_protection import PROTECTED_CONTEXT
@@ -11,6 +12,7 @@ from app.agent.harness.model_request import ModelRequest, ModelRequestRunner
 from app.agent.harness.tool_protocol import ToolCallResult
 from app.agent.harness.turn_transcript import TurnTranscript
 from app.agent.llm_client import LLMResponse, ToolCallRequest
+from app.agent.memory_manager import MemoryManager
 
 
 def test_tool_capable_request_previews_text_before_completion():
@@ -220,3 +222,59 @@ def test_oversized_protected_failure_pauses_without_truncation_or_summary(monkey
             )
         )
     assert messages[1]["output"] == "error " * 10000
+
+
+def _stopped_long_turn(conversation: str) -> tuple[MemoryManager, str]:
+    """A long turn that stopped: many steps that worked around one that failed."""
+    get_db().create_conversation(conversation, "Long task")
+    manager = MemoryManager(llm_client=None)
+    failure = "FAILED-HERE " + "why " * 1500
+    calls = [
+        {"tool_name": f"step_{index}", "input": "{}", "output": f"result {index} " + "data " * 2000, "status": "complete"}
+        for index in range(12)
+    ]
+    calls.insert(6, {"tool_name": "export", "input": "{}", "output": failure, "status": "error"})
+    asyncio.run(manager.persist_turn(
+        conversation, "Build the report; keep the exact name Q4-Final", "Stopped.",
+        tool_calls=calls, status="paused", turn_id="long-turn",
+    ))
+    return manager, failure
+
+
+@pytest.mark.parametrize("budget, summarized", [(18_000, False), (6_000, True)])
+def test_long_stopped_task_can_continue_with_its_failures_exact(monkeypatch, budget, summarized):
+    manager, failure = _stopped_long_turn(f"long-{budget}")
+    monkeypatch.setattr(context_budget, "input_budget", lambda _client: budget)
+    sent = []
+
+    class Client:
+        async def chat(self, **kwargs):
+            sent.append(str(kwargs))
+            return "Steps 0 to 11 gave their results."
+
+    messages = manager.build_llm_messages(f"long-{budget}") + [{"role": "user", "content": "Continue"}]
+    assert context_budget.estimate_message_tokens(messages, llm_client=Client()) > budget
+    result, _, info = asyncio.run(context_budget.fit_live_context(
+        messages, [], "", llm_client=Client(), latest_round_start=len(messages) - 1, timeout_seconds=5,
+    ))
+    text = "\n".join(item["content"] for item in result)
+    assert failure in text and "keep the exact name Q4-Final" in text
+    assert info["tokens_after"] <= budget and bool(info.get("summarized")) is summarized
+    assert "FAILED-HERE" not in "".join(sent)
+    if not summarized:
+        order = [text.index(name) for name in ("step_0 ", "step_5 ", "Tool: export", "step_6 ", "step_11 ")]
+        assert order == sorted(order) and sent == []
+
+
+def test_long_stopped_task_is_not_refused_before_it_starts(monkeypatch):
+    from app.agent import memory_manager as memory_manager_mod
+
+    manager, _ = _stopped_long_turn("long-start")
+    used = manager.estimate_context_tokens("long-start")
+    monkeypatch.setattr(memory_manager_mod, "input_budget", lambda _client: used - 1000)
+    monkeypatch.setattr(memory_manager_mod, "model_compaction_threshold", lambda _client: used + 1000)
+    asyncio.run(manager.ensure_context_fits("long-start"))
+    # Instructions and failures alone still have to fit.
+    monkeypatch.setattr(memory_manager_mod, "input_budget", lambda _client: 500)
+    with pytest.raises(context_budget.ContextBudgetExceeded):
+        asyncio.run(manager.ensure_context_fits("long-start"))

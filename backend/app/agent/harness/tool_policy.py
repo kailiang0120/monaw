@@ -56,9 +56,19 @@ class ToolPolicy:
     def __init__(self, *, max_identical_calls: int = 2) -> None:
         self.max_identical_calls = max(1, max_identical_calls)
         self._call_counts: dict[str, int] = {}
+        self._file_changes: set[str] = set()
 
     def begin_turn(self) -> None:
         self._call_counts.clear()
+        self._file_changes.clear()
+
+    def note_file_change(self, tool_name: str, arguments: dict) -> None:
+        """Let the same command run again after a file changed: edit, run, edit, run is how work gets done.
+
+        Changes keep their own count, so writing the same thing over and over still ends.
+        """
+        self._file_changes.add(tool_call_signature(tool_name, arguments))
+        self._call_counts = {key: count for key, count in self._call_counts.items() if key in self._file_changes}
 
     def decide(
         self,

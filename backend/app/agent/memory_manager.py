@@ -23,6 +23,7 @@ from app.agent.context_usage import (
     DEFAULT_CONTEXT_TOKEN_LIMIT,
     build_context_usage_report,
     count_text_tokens,
+    estimate_message_tokens,
     model_compaction_threshold,
     model_context_token_limit,
 )
@@ -35,7 +36,7 @@ from app.agent.upload_files import delete_conversation
 from app.agent.response_attachments import SCREEN_SNAPSHOT, resolve_attachment_record, revalidate_attachment_path
 from app.agent.run_context import current_control_session_id, current_principal_id
 from app.agent.harness.context_protection import protected_failure_ranges
-from app.agent.harness.context_budget import ContextBudgetExceeded, input_budget
+from app.agent.harness.context_budget import ContextBudgetExceeded, input_budget, required_context
 
 _RUNTIME_DIR = RUNTIME_DIR
 _CONVERSATIONS_DIR = _RUNTIME_DIR / "conversations"
@@ -846,7 +847,13 @@ class MemoryManager:
             conversation_id, system_prompt, tools=tools,
             current_user_message=current_user_message,
         )
-        if used > input_budget(self.llm_client):
+        budget = input_budget(self.llm_client)
+        if used > budget:
+            # The live request can still shorten or summarize the steps that worked.
+            restored = self.build_llm_messages(conversation_id)
+            used -= estimate_message_tokens(restored, llm_client=self.llm_client)
+            used += estimate_message_tokens(required_context(restored), llm_client=self.llm_client)
+        if used > budget:
             raise ContextBudgetExceeded(
                 "Paused: the complete saved conversation and task instructions exceed the context budget. "
                 "Compaction could not fit them safely; use a larger-context model or reduce selected tools, "

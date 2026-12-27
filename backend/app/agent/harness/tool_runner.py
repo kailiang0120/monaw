@@ -379,6 +379,10 @@ class ToolBatchRunner:
                 "status": tool_result.status, "result": tool_output, "task_evidence": evidence,
             }, ensure_ascii=False)
 
+        if (status == "ok" and tool_name.startswith("fs_") and not arguments.get("dry_run")
+                and ((prepared.tool_dict or {}).get("metadata") or {}).get("mutates_state") is True):
+            self.policy.note_file_change(tool_name, arguments)
+
         guarded = guarded or self.recovery.observe_result(
             tool_name=tool_name, arguments=arguments, call_id=call_id,
             tool_output=tool_output, status=self._tool_output_status(tool_output, status),

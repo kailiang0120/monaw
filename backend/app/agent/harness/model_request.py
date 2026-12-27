@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Literal
 
 from app.agent.harness.context_budget import ContextBudgetExceeded, fit_live_context
-from app.agent.harness.context_protection import PROTECTED_CONTEXT
+from app.agent.harness.context_protection import INTERNAL_CONTEXT_KEYS
 from app.agent.harness.tool_modes import context_hint
 from app.agent.chatgpt_account import ChatGPTAccountError
 from app.agent.chat_completions import may_end_reasoning, split_orphan_reasoning
@@ -121,7 +121,7 @@ class ModelRequestRunner:
                 callback = self._preview if request.tools or self.local else self._answer
                 sent, system_prompt = place_turn_state(
                     str(getattr(self.client, "provider", "") or ""),
-                    [{key: value for key, value in item.items() if key != PROTECTED_CONTEXT} for item in messages],
+                    [{key: value for key, value in item.items() if key not in INTERNAL_CONTEXT_KEYS} for item in messages],
                     request.system_prompt, request.turn_state,
                 )
                 response = await self.client.chat_with_tools(
