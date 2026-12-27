@@ -4,6 +4,7 @@ import shutil
 import threading
 import time
 import pytest
+from copy import deepcopy
 from pathlib import Path
 from app.agent.iteration_budget import IterationBudget
 from app.agent.tool_registry import ToolRegistry
@@ -4859,6 +4860,50 @@ def test_turn_loop_streams_openai_summary_before_answer_tokens():
     assert thinking_index < answer_index
     assert events[thinking_index]["data"]["content"] == "Checking context."
     assert memory.persisted_turns[-1]["thinking"] == "Checking context."
+
+
+def test_openai_sees_what_it_already_told_the_user_before_each_tool_call():
+    """Without its own words in the history, the model announces the same plan at every step."""
+    requests = []
+
+    class FakeResponses:
+        async def create(self, **kwargs):
+            requests.append(deepcopy(kwargs["input"]))
+            step = len(requests)
+
+            async def events():
+                said = {"type": "message", "id": f"msg_{step}", "status": "completed", "role": "assistant",
+                        "phase": "commentary" if step < 3 else "final_answer",
+                        "content": [{"type": "output_text", "text": f"Update {step}", "annotations": []}]}
+                call = {"type": "function_call", "id": f"fc_{step}", "status": "completed",
+                        "call_id": f"call_{step}", "name": "noop", "arguments": "{}"}
+                yield {"type": "response.completed", "response": {
+                    "status": "completed", "output": [said, call] if step < 3 else [said]}}
+
+            return events()
+
+    class FakeOpenAIClient:
+        responses = FakeResponses()
+
+    async def noop():
+        return json.dumps({"status": "ok"})
+
+    llm = LLMClient(provider="openai", model_name="gpt-6-luna", api_key="test-key")
+    llm._openai_client = FakeOpenAIClient()
+    registry = ToolRegistry([{
+        "name": "noop", "description": "noop", "parameters": {"type": "object", "properties": {}}, "callable": noop,
+    }])
+    loop_obj = TurnLoop(llm_client=llm, registry=registry, memory=PersistingFakeMemory())
+
+    async def collect():
+        return [event async for event in loop_obj.run("make slides", "conv-own-words", system_prompt="")]
+
+    asyncio.run(collect())
+    assert len(requests) == 3
+    replayed = [item for item in requests[2] if item.get("role") == "assistant" or item.get("type") in {"function_call", "function_call_output"}]
+    assert [item.get("type") for item in replayed] == ["message", "function_call", "function_call_output"] * 2
+    assert [item["content"][0]["text"] for item in replayed if item["type"] == "message"] == ["Update 1", "Update 2"]
+    assert all(item["phase"] == "commentary" for item in replayed if item["type"] == "message")
 
 
 def test_turn_loop_heartbeat_emitted_on_idle():

@@ -317,8 +317,8 @@ def normalise_messages_for_openai_responses(
             else:
                 result.append({"type": item_type, "call_id": msg.get("call_id", ""), "output": output})
             continue
-        if item_type in {"function_call", "reasoning"}:
-            result.append(dict(msg))
+        if item_type in {"function_call", "message", "reasoning"}:
+            result.append({key: value for key, value in msg.items() if not key.startswith("_")})
             continue
 
         role = msg.get("role", "user")
@@ -461,6 +461,12 @@ def gemini_request_payload(
     return contents, config
 
 
+def _instructions_follow_input(model_name: str) -> bool:
+    """From GPT-6.2 on, OpenAI reads top-level instructions after the conversation."""
+    match = re.match(r"gpt-(\d+)(?:\.(\d+))?", str(model_name or "").strip().lower())
+    return bool(match) and (int(match[1]), int(match[2] or 0)) >= (6, 2)
+
+
 def openai_responses_kwargs(
     *,
     model_name: str,
@@ -470,7 +476,21 @@ def openai_responses_kwargs(
     reasoning_effort: str,
     include_images: bool,
     tool_choice: str | dict | None = None,
+    prompt_in_input: bool = True,
 ) -> dict:
+    if _instructions_follow_input(model_name):
+        # These instructions are never cached, so they suit only what this request needs:
+        # the state from place_turn_state. Left in the input, it would change the history
+        # before the model's next reasoning, which OpenAI then drops. The fixed prompt
+        # comes first in the input, where it is cached.
+        # https://developers.openai.com/api/docs/guides/prompt-caching
+        state = ""
+        if messages and messages[-1].get("role") == "developer":
+            *messages, last = messages
+            state = str(last.get("content") or "")
+        if system_prompt and prompt_in_input:
+            messages, system_prompt = [{"role": "developer", "content": system_prompt}, *messages], ""
+        system_prompt = join_prompts(system_prompt, state)
     kwargs: dict = {
         "model": model_name,
         "input": normalise_messages_for_openai_responses(

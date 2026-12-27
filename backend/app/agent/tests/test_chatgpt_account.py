@@ -286,12 +286,16 @@ def test_stateless_input_drops_unreplayable_reasoning_and_item_ids():
         {"role": "user", "content": "hi"},
         {"type": "reasoning", "id": "rs_1", "summary": []},
         {"type": "reasoning", "id": "rs_2", "summary": [], "encrypted_content": "enc"},
+        {"type": "message", "id": "msg_1", "status": "completed", "role": "assistant", "phase": "commentary",
+         "content": [{"type": "output_text", "text": "Searching."}]},
         {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "search", "arguments": "{}", "status": "completed"},
         {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
     ]
     assert _stateless_input(items) == [
         {"role": "user", "content": "hi"},
         {"type": "reasoning", "summary": [], "encrypted_content": "enc"},
+        {"type": "message", "role": "assistant", "phase": "commentary",
+         "content": [{"type": "output_text", "text": "Searching."}]},
         {"type": "function_call", "call_id": "call_1", "name": "search", "arguments": "{}"},
         {"type": "function_call_output", "call_id": "call_1", "output": "ok"},
     ]

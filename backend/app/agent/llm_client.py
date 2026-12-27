@@ -78,7 +78,7 @@ def _stateless_input(items: list[dict]) -> list[dict]:
     for item in items:
         if item.get("type") == "reasoning" and not item.get("encrypted_content"):
             continue
-        if item.get("type") in {"reasoning", "function_call"}:
+        if item.get("type") in {"reasoning", "function_call", "message"}:
             item = {key: value for key, value in item.items() if key not in {"id", "status"}}
         result.append(item)
     return result
@@ -536,6 +536,7 @@ class LLMClient:
             reasoning_effort="max" if self.reasoning_effort == "ultra" else self.reasoning_effort,
             include_images=self._supports_vision,
             tool_choice=tool_choice,
+            prompt_in_input=False,  # Not documented for the account route, so it keeps instructions.
         )
         kwargs["store"] = False
         # This account endpoint does not accept the API's output-limit field.

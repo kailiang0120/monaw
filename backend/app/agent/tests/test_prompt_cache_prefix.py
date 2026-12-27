@@ -11,6 +11,7 @@ from app.agent.harness import context_budget
 from app.agent.harness.model_request import ModelRequest, ModelRequestRunner
 from app.agent.harness.task_tools import TASK_PROTOCOL
 from app.agent.llm_client import LLMClient, LLMResponse, ToolCallRequest
+from app.agent.llm_provider_requests import openai_responses_kwargs
 from app.agent.memory_manager import MemoryManager
 from app.agent.steering import SteeringInbox, SteeringMessage
 from app.agent.tests.test_turn_loop import FakeObservability
@@ -174,3 +175,29 @@ def test_state_counts_in_the_budget_but_is_never_summarized_or_kept(monkeypatch)
     assert summarized and not any("OUTCOME-STATE" in text for text in summarized)
     assert sent["messages"][-1] == {"role": "developer", "content": state}
     assert "OUTCOME-STATE" not in json.dumps(result.messages)
+
+
+def test_gpt_6_2_caches_the_fixed_prompt_and_never_edits_its_history():
+    """From GPT-6.2 instructions follow the input uncached, and edited history loses its reasoning."""
+    def request(model, messages, **options):
+        return openai_responses_kwargs(
+            model_name=model, messages=messages, tools=[], system_prompt="STABLE", reasoning_effort="low",
+            include_images=False, **options,
+        )
+
+    first = [{"role": "user", "content": "Go"}]
+    then = [*first, {"type": "reasoning", "id": "r1", "summary": []},
+            {"type": "function_call", "call_id": "c1", "name": "noop", "arguments": "{}"},
+            {"type": "function_call_output", "call_id": "c1", "output": "ok"}]
+    one = request("gpt-6.2-sol", [*first, {"role": "developer", "content": "STATE 1"}])
+    two = request("gpt-6.2-sol", [*then, {"role": "developer", "content": "STATE 2"}])
+    assert one["input"][0] == {"role": "developer", "content": "STABLE"}
+    assert two["input"][:len(one["input"])] == one["input"]
+    assert (one["instructions"], two["instructions"]) == ("STATE 1", "STATE 2")
+    assert "instructions" not in request("gpt-6.2-sol", first)
+    # The ChatGPT account route keeps its instructions.
+    account = request("gpt-6.2-sol", [*first, {"role": "developer", "content": "STATE 1"}], prompt_in_input=False)
+    assert account["instructions"] == "STABLE\n\nSTATE 1" and len(account["input"]) == 1
+    for model in ("gpt-6.1-sol", "gpt-6-luna", "gpt-6.1-terra"):
+        earlier = request(model, [*first, {"role": "developer", "content": "STATE 1"}])
+        assert earlier["instructions"] == "STABLE" and earlier["input"][-1]["content"] == "STATE 1"
