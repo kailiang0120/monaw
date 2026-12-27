@@ -73,3 +73,13 @@ test('typing / lists skills and @ lists the files of the working folder', async 
   await expect(composer).toHaveValue('[e2e:recover] look at @')
   expect(desktop.errors).toEqual([])
 })
+
+test('an API key saved seconds after the first start survives quitting at once', async ({ desktop }) => {
+  // Chromium writes the encryption key to disk about ten seconds after it is made.
+  await desktop.page.evaluate(() => window.electronAPI!.setCredential('google', 'e2e-first-start-key'))
+  await desktop.close()
+  await desktop.start()
+  await desktop.page.evaluate(() => window.electronAPI!.applyStoredCredentials())
+  expect((await desktop.api('/api/runs')).status).not.toBe(403)
+  expect(desktop.mainOutput).not.toMatch(/decrypt/)
+})

@@ -147,9 +147,13 @@ export class Desktop {
         // Windows process-tree cleanup time, then require a clean actual exit.
         await expect.poll(() => !running(), { timeout: 30_000 }).toBe(true)
         // On Windows Monaw ends its own process, which always reports 1 (electron/final-exit.cjs).
-        // The line it logs first tells that from a crash.
-        expect(child!.exitCode).toBe(process.platform === 'win32' ? 1 : 0)
-        if (process.platform === 'win32') await expect.poll(() => this.quitDone).toBe(true)
+        // The line it logs first tells that from a crash. In the first seconds of a new profile
+        // Electron exits normally instead, with 0.
+        if (child!.exitCode !== 0) {
+          expect(process.platform).toBe('win32')
+          expect(child!.exitCode).toBe(1)
+          await expect.poll(() => this.quitDone).toBe(true)
+        }
       } catch (error) {
         if (running() && process.platform === 'win32') {
           try {
